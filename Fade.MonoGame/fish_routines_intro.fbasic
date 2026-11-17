@@ -161,7 +161,7 @@ setup_intro:
 
     ` the three key hints of the game, and the undo of a puzzle. they look the same as the text that the
     ` other screens write theirs on.
-    for hintI = 0 to 3
+    for hintI = 0 to 4
         reserve text id(HINT_PART_TEXTS(hintI))
         text HINT_PART_TEXTS(hintI), 0, WORLD_HEIGHT - 2, SCORE_FONT, " "
         order text HINT_PART_TEXTS(hintI), ORDER_HUD_TEXT
@@ -180,6 +180,8 @@ setup_intro:
     set text loc HINT_PART_TEXTS(2), "intro.hint.info"
     set text loc HINT_PART_TEXTS(3), "angler.puzzle.hint.undo"
     HINT_PART_ALPHA#(3) = 0
+    set text loc HINT_PART_TEXTS(4), "quest.q2.hint.leave"
+    HINT_PART_ALPHA#(4) = 0
 
     ` the jumps of the pictures of keys in the words of the tutorial. see ICON_PUNCH_TWEENS in fish_headers.
     ` the ids are the ones that frame_input_icons gives them, whatever is being played with.
@@ -337,7 +339,13 @@ return
 ` has settled, the next one comes in, or the whole board does. and once info mode has been closed at
 ` the end of the tutorial, the game is the player's.
 tutorial_advance:
-    if QB_ON then return `see fish_headers_qboard
+    ` the quest board: a swap that is taken back, or started over, while it is still playing out. the combo checks
+    ` for itself (_combos_stopped). see UNDO AND START OVER CUT THROUGH EVERYTHING in fish_headers_puzzle.
+    if QB_ON
+        taCutBack = puzzleWantsBack()
+        if taCutBack then gosub puzzle_stop_move
+        return
+    endif
     if PUZZLE_ON
         gosub puzzle_advance
         return
@@ -945,8 +953,11 @@ frame_hints:
     if new action down(ACT_INFO)
         create basic tween HINT_SHAKE_TWEENS(2), 1, 0, HINT_SHAKE_MS, 0
     endif
-    if PUZZLE_ON
+    if PUZZLE_ON or QB_HINTS
         if new action down(ACT_ABILITY(0)) then create basic tween HINT_SHAKE_TWEENS(3), 1, 0, HINT_SHAKE_MS, 0
+    endif
+    if QB_HINTS
+        if new action down(ACT_ABILITY(1)) then create basic tween HINT_SHAKE_TWEENS(4), 1, 0, HINT_SHAKE_MS, 0
     endif
 
     ` the pictures of keys in the words of the tutorial jump when their key is pressed, the swap
@@ -981,6 +992,12 @@ frame_hints:
         hintWidth3# = get text size x(HINT_PART_TEXTS(3))
         hintRow# = hintRow# + hintWidth3# + HINT_PART_GAP
     endif
+    ` and so is the way out of a quest's board, after it
+    hintWidth4# = 0
+    if HINT_PART_ALPHA#(4) > 0
+        hintWidth4# = get text size x(HINT_PART_TEXTS(4))
+        hintRow# = hintRow# + hintWidth4# + HINT_PART_GAP
+    endif
     hintHalf# = hintRow# / 2
     hintX# = WORLD_WIDTH / 2 - hintHalf#
 
@@ -1008,6 +1025,8 @@ frame_hints:
     set text position HINT_PART_TEXTS(2), hintX# + hintWave# * tweenVal(HINT_SHAKE_TWEENS(2)), WORLD_HEIGHT + hintKeyBob - 2
     hintX# = hintX# + hintWidth2# + HINT_PART_GAP
     set text position HINT_PART_TEXTS(3), hintX# + hintWave# * tweenVal(HINT_SHAKE_TWEENS(3)), WORLD_HEIGHT - 2
+    if HINT_PART_ALPHA#(3) > 0 then hintX# = hintX# + hintWidth3# + HINT_PART_GAP
+    set text position HINT_PART_TEXTS(4), hintX# + hintWave# * tweenVal(HINT_SHAKE_TWEENS(4)), WORLD_HEIGHT - 2
 
     ` in the very first game, info mode opened by itself, and the only hint is the one to close it.
     ` if it has been left open for a while, that hint bobs the same way, to ask for the key.
@@ -1063,7 +1082,7 @@ endfunction
 ` the three key hints of the game are only there while the hints are showing, and the game is what
 ` they are for. this only decides where each one is headed. stepHintFade() takes it there.
 function applyHints()
-    for hintI = 0 to 3
+    for hintI = 0 to 4
         show text HINT_PART_TEXTS(hintI) `one that has faded all the way out is hidden again by stepHintFade()
     next
 endfunction
@@ -1091,7 +1110,11 @@ function hintPartWant(part)
 
     ` the undo is only a key in a puzzle
     if part = 3
-        if PUZZLE_ON = 0 then want = 0
+        if PUZZLE_ON = 0 and QB_HINTS = 0 then want = 0
+    endif
+    ` and the way out is only a key on a quest's board
+    if part = 4
+        if QB_HINTS = 0 then want = 0
     endif
 endfunction want
 
@@ -1111,7 +1134,7 @@ function stepHintFade()
 
     fadeStep# = (fadeElapsed# * 255) / HINT_FADE_MS#
 
-    for hintI = 0 to 3
+    for hintI = 0 to 4
         want# = hintPartWant(hintI)
         alpha# = HINT_PART_ALPHA#(hintI)
         if alpha# < want#

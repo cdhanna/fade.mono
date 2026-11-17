@@ -13,6 +13,13 @@ endfunction qbtSum
 
 
 test qboard_round_trip_keeps_the_game from fishBoard
+    global qbtKey = -1
+    function qbtPressed(qbtAct)
+        qbtIs = 0
+        if qbtAct = qbtKey then qbtIs = 1
+    endfunction qbtIs
+    mock new action down(qbtAct)
+    endmock qbtPressed(qbtAct)
     QUEST2_ON = 1
 
     ` a game with something of everything on its board, and in its numbers
@@ -33,7 +40,7 @@ test qboard_round_trip_keeps_the_game from fishBoard
     qbEnter(QUEST_LOST_PAIR)
     qbtFrames = 0
     while QB_PHASE <> 2 and qbtFrames < 600
-        runto _loop
+        runto update_frame
         qbtFrames = qbtFrames + 1
     endwhile
     assert QB_PHASE = 2, "the board turns over to the quest"
@@ -44,10 +51,14 @@ test qboard_round_trip_keeps_the_game from fishBoard
     assert INK(20) = 0, "nor its ink"
     assert CELL_COLUMN_COUNT = QB_W and CELL_ROW_COUNT = QB_H, "the quest board is the puzzle's own size"
 
-    qbLeave()
+    ` the second move key leaves. see THE WAY OUT.
+    qbtKey = ACT_ABILITY(1)
+    runto update_frame
+    qbtKey = -1
+    assert QB_PHASE = 3, "the second move key leaves the quest's board"
     qbtFrames = 0
     while QB_PHASE <> 0 and qbtFrames < 600
-        runto _loop
+        runto update_frame
         qbtFrames = qbtFrames + 1
     endwhile
     assert QB_PHASE = 0, "the board turns back"
@@ -81,16 +92,29 @@ test qboard_puzzles_are_made_from_the_seed from fishBoard
     qbtWorst = 0
     qbtSame = 0
     qbtWall = wall ms()
-    for qbtRun = 1 to 6
-        qbtLevel = 1 + (qbtRun mod 2)
-        qbtQuest = QUEST_HATCH
-        if qbtRun >= 3 then qbtQuest = QUEST_SHARK
-        if qbtRun >= 5 then qbtQuest = QUEST_WAKE
+    qbtFellBack = 0
+    for qbtRun = 0 to QS_READY_N * 7 - 1
+        qbtLevel = 1 + (qbtRun mod 7)
+        qbtQuest = qsReady(1 + qbtRun / 7)
         qbtLastSum = -1
-        for qbtSeed = 1 to 12
+        qbtKindWall = wall ms()
+        qbtKindWorst = 0
+        qbtFill = 0
+        qbtRainbows = 0
+        for qbtSeed = 1 to 8
             GAME_SEED = qbtSeed * 7
             qbMakePuzzle(qbtQuest, qbtLevel)
+            if QB_MADE_TRIES > qbtKindWorst then qbtKindWorst = QB_MADE_TRIES
+            for qbtFi = 0 to QB_W * QB_H - 1
+                if QB_START_G(qbtFi) > 0 then qbtFill = qbtFill + 1
+                if QB_START_G(qbtFi) >= QB_RAINBOW_MARK then qbtRainbows = qbtRainbows + 1
+            next
             if QB_MADE_TRIES > qbtWorst then qbtWorst = QB_MADE_TRIES
+            ` every level up to 7, the hardest tier, is made at its own level, not the one under it
+            if QB_MADE_LEVEL <> qbtLevel
+                qbtFellBack = qbtFellBack + 1
+                print "qboard: fell back a level, quest " + str$(qbtQuest) + " level " + str$(qbtLevel) + " seed " + str$(GAME_SEED)
+            endif
             ` the puzzle that was kept plays out the way that its answer says
             qbgOk = qgCheck()
             if qbgOk = 0 then qbtFails = qbtFails + 1
@@ -105,8 +129,10 @@ test qboard_puzzles_are_made_from_the_seed from fishBoard
                 print "qboard: no puzzle for quest " + str$(qbtQuest) + " level " + str$(qbtLevel) + " seed " + str$(GAME_SEED) + " after " + str$(QB_MADE_TRIES)
             endif
         next
+        print "qboard: quest " + str$(qbtQuest) + " level " + str$(qbtLevel) + ": " + str$(QB_W) + "x" + str$(QB_H) + ", " + str$(qbtFill / 8) + " fish, " + str$(qbtRainbows / 8) + " rainbow, most tries " + str$(qbtKindWorst) + ", " + str$(wall ms() - qbtKindWall) + " ms for 8"
     next
-    print "qboard: 72 puzzles made, the most tries " + str$(qbtWorst) + ", " + str$(wall ms() - qbtWall) + " ms in all"
+    print "qboard: " + str$(QS_READY_N * 56) + " puzzles made, the most tries " + str$(qbtWorst) + ", " + str$(wall ms() - qbtWall) + " ms in all"
+    assert qbtFellBack = 0, "every level is made at its own level"
     assert qbtFails = 0, "every puzzle that is made can be done with its answer"
     assert qbtSame = 0, "and the puzzle is different from one game to the next"
 
@@ -132,7 +158,7 @@ test qboard_hatch_answer_plays_in_the_game from fishBoard
     qbtSeedsWon = 0
     for qbtRun = 1 to 3
         GAME_SEED = 300 + qbtRun * 11
-        QB_LEVEL_OF(QUEST_HATCH) = 1 + (qbtRun = 3)
+        QB_LEVEL_OF(QUEST_HATCH) = qbtRun * 2 - 1 `levels 1, 3 and 5
         qbtDoneBefore = QUESTS_DONE
         SCORE_BAR.endVal = CURRENT_SCORE + 1000000
         PROGRESS_BARS(0) = SCORE_BAR
@@ -158,6 +184,7 @@ test qboard_hatch_answer_plays_in_the_game from fishBoard
                 runto _loop
                 qbtF = qbtF + 1
                 qbtBusy = REQUEST_COMBO_CHECK + LIVE_MOVE_ACTIVE + QUEUED_MOVE_NUM + COMBO_PHASE
+                if QB_ECHO_ANIM_MS >= 0 then qbtBusy = qbtBusy + 1 `the ghost's two fish are sliding
                 if qbtBusy = 0
                     qbtCalm = qbtCalm + 1
                     if qbtCalm < 3 then qbtBusy = 1
@@ -169,10 +196,15 @@ test qboard_hatch_answer_plays_in_the_game from fishBoard
         next
         assert QB_LOST = 0, "the answer loses nothing"
 
+        ` a puzzle that is done waits in its talk, for its reward to be taken. see A PUZZLE THAT IS DONE.
         qbtF = 0
         while QB_PHASE <> 0 and qbtF < 900
             runto _loop
             qbtF = qbtF + 1
+            if QD_ON and QD_MODE = QD_MODE_WON
+                qdMenu()
+                qdChoose()
+            endif
         endwhile
         assert QB_PHASE = 0, "a puzzle that is done turns the board back"
         assert QUESTS_DONE = qbtDoneBefore + 1, "and the quest is finished"
@@ -206,6 +238,9 @@ test qboard_stack_talk_take_and_finish from fishBoard
     QTALK_ENABLED = 1
     GAME_SEED = 77
     qsReset()
+    for tqdI = 1 to 3
+        QUEST_EVER_DONE(qsReady(tqdI)) = 0
+    next
     CURRENT_MOVE_COUNT = 20
     SCORE_MULTIPLIER = 3
     tqdDoneBefore = QUESTS_DONE
@@ -222,19 +257,19 @@ test qboard_stack_talk_take_and_finish from fishBoard
     testCursor(CELL_COLUMN_COUNT - 1, qsRow(0))
     testQueueMove(1, 0, 0, -1)
     for tqdF = 1 to 20
-        runto _loop
+        runto update_frame
     next
     assert QUEST_CURSOR_OUT = 1 and QS_FOCUS = 0, "the cursor steps out onto the quest beside its row"
     assert QUEST_ID = QUEST_HATCH and QUEST_STATE = QSTATE_OFFERED, "and that is the quest that is being looked at"
     testQueueMove(0, -1, 0, -1)
     for tqdF = 1 to 20
-        runto _loop
+        runto update_frame
     next
     assert QS_FOCUS = 1 and QUEST_ID = QUEST_SHARK, "up goes to the quest over it"
     assert SELECTION_POS.y = qsRow(1), "and the cursor goes with it"
     testQueueMove(0, 1, 0, -1)
     for tqdF = 1 to 20
-        runto _loop
+        runto update_frame
     next
     assert QS_FOCUS = 0, "and down comes back"
 
@@ -242,25 +277,33 @@ test qboard_stack_talk_take_and_finish from fishBoard
     testQueueMove(0, 1, 1, -1)
     tqdF = 0
     while QD_ON = 0 and tqdF < 200
-        runto _loop
+        runto update_frame
         tqdF = tqdF + 1
     endwhile
     assert QD_ON = 1, "the swap onto the check mark opens the talk"
     assert QD_LINE_N = 4, "the first time, it says who it is, the rules, and what it gives"
-    assert QB_PHASE = 0, "and nothing has been taken yet"
+    assert QB_PHASE = 1, "the board turns over to the puzzle as the talk opens"
+    assert QUEST_STATE = QSTATE_OFFERED, "and nothing has been taken yet"
+    tqdF = 0
+    while QB_PHASE <> 2 and tqdF < 600
+        runto update_frame
+        tqdF = tqdF + 1
+    endwhile
+    assert QB_PHASE = 2 and QD_ON = 1, "the puzzle is up under the talk"
+    tqdCursor = SELECTION_POS.x + SELECTION_POS.y * CELL_COLUMN_COUNT
     testQueueMove(-1, 0, 0, -1)
     for tqdF = 1 to 20
-        runto _loop
+        runto update_frame
     next
-    assert QUEST_CURSOR_OUT = 1, "the cursor stays where it is while the talk is open"
+    assert SELECTION_POS.x + SELECTION_POS.y * CELL_COLUMN_COUNT = tqdCursor, "the cursor stays where it is while the talk is open"
 
     ` the key says a line at once, and goes on to the next, and then the list is up
     tqdN = 0
     while QD_STAGE = 0 and tqdN < 20
         tqdKey = ACT_CONFIRM
-        runto _loop
+        runto update_frame
         tqdKey = -1
-        runto _loop
+        runto update_frame
         tqdN = tqdN + 1
     endwhile
     assert QD_STAGE = 1, "after the lines, the list"
@@ -276,12 +319,24 @@ test qboard_stack_talk_take_and_finish from fishBoard
     tqdN = 0
     while QD_STAGE = 0 and tqdN < 10
         tqdKey = ACT_CONFIRM
-        runto _loop
+        runto update_frame
         tqdKey = -1
-        runto _loop
+        runto update_frame
         tqdN = tqdN + 1
     endwhile
     assert QD_STAGE = 1 and QD_ON = 1, "and the list comes back"
+
+    ` once a quest has been finished, the questions that every quest answers the same way are not on the list
+    QUEST_EVER_DONE(QUEST_WAKE) = 1
+    qdMenu()
+    assert QD_CHOICE_N = 2, "Mama Pearl has nothing of her own to ask about: take it, and not now"
+    qdScript(QUEST_SHARK)
+    qdMenu()
+    assert QD_CHOICE_N = 3, "Finn still says how to lead him"
+    assert QD_CHOICE_DO(1) = 2, "which is that one"
+    QUEST_EVER_DONE(QUEST_WAKE) = 0
+    qdScript(QD_QUEST)
+    qdMenu()
 
     ` taking it turns the board over, and the puzzle's keys bounce in
     QD_PICK = 0
@@ -291,18 +346,18 @@ test qboard_stack_talk_take_and_finish from fishBoard
     assert QD_ON = 0, "taking it closes the talk"
     tqdF = 0
     while QB_PHASE <> 2 and tqdF < 600
-        runto _loop
+        runto update_frame
         tqdF = tqdF + 1
     endwhile
     assert QB_PHASE = 2, "and turns the board over"
     assert QUEST_ID = QUEST_HATCH and QUEST_STATE = QSTATE_ACTIVE, "the quest is being played"
-    assert QB_BTN_SHOWN = 1, "the keys of the puzzle are in the list of moves"
+    assert QB_HINTS = 1, "the keys of the puzzle are in the line of key hints"
 
     ` the first swap of the answer, an egg lost, and the swap taken back
     testCursor(QB_PLAN_A(1) mod CELL_COLUMN_COUNT, QB_PLAN_A(1) / CELL_COLUMN_COUNT)
     testQueueMove((QB_PLAN_B(1) mod CELL_COLUMN_COUNT) - (QB_PLAN_A(1) mod CELL_COLUMN_COUNT), (QB_PLAN_B(1) / CELL_COLUMN_COUNT) - (QB_PLAN_A(1) / CELL_COLUMN_COUNT), 1, -1)
     for tqdF = 1 to 300
-        runto _loop
+        runto update_frame
     next
     assert QB_UNDO_N = 1, "the swap was made"
     qbLose(-1, loc$("quest.say.broken"), 1)
@@ -310,20 +365,53 @@ test qboard_stack_talk_take_and_finish from fishBoard
     assert QTALK_ON = 1 and QTALK_ID = QUEST_HATCH, "and Mama Pearl says so"
     QB_UNDO_WANT = 1
     for tqdF = 1 to 30
-        runto _loop
+        runto update_frame
     next
     assert QB_LOST = 0 and QB_UNDO_N = 0, "taking the swap back takes the loss back too"
+
+    ` THE WAY OUT. the swap down from the question mark, onto the one whose quest it is, opens the talk again
+    testCursor(CELL_COLUMN_COUNT - 1, QUEST_PICK_CELL / CELL_COLUMN_COUNT)
+    testQueueMove(1, 0, 0, -1)
+    for tqdF = 1 to 20
+        runto update_frame
+    next
+    assert QUEST_CURSOR_OUT = 1, "the cursor is out on the question mark"
+    testQueueMove(0, 1, 1, -1)
+    tqdF = 0
+    while QD_ON = 0 and tqdF < 200
+        runto update_frame
+        tqdF = tqdF + 1
+    endwhile
+    assert QD_ON = 1 and QD_MODE = QD_MODE_ASK and QB_PHASE = 2, "the talk opens again, on the quest's board"
+    qdMenu()
+    assert QD_CHOICE_DO(QD_CHOICE_N - 2) = QD_DO_BACK, "with back to it"
+    assert QD_CHOICE_DO(QD_CHOICE_N - 1) = QD_DO_LEAVE, "and the way out, last"
+    QD_PICK = QD_CHOICE_N - 2
+    tqdKey = ACT_CONFIRM
+    runto _loop
+    tqdKey = -1
+    runto _loop
+    assert QD_ON = 0 and QB_PHASE = 2, "back to it closes the talk, and the puzzle stays"
+    assert QUEST_CURSOR_OUT = 1, "with the cursor still out on the question mark"
+
+    ` and the pause menu has the way out, while the quest's board is up
+    setMenuPage(MENU_PAGE_PAUSE)
+    tqdLeaveLine = 0
+    for tqdN = 0 to MENU_PAGE_LENGTH - 1
+        if MENU_PAGE_ITEMS(tqdN) = MENU_ITEM_LEAVE_QUEST then tqdLeaveLine = 1
+    next
+    assert tqdLeaveLine = 1, "the pause menu can leave the quest"
 
     ` out through the X: the game's board comes back, and the quest is still waiting
     testCursor(CELL_COLUMN_COUNT - 1, QUEST_PICK_CELL / CELL_COLUMN_COUNT)
     testQueueMove(1, 0, 0, -1)
     for tqdF = 1 to 20
-        runto _loop
+        runto update_frame
     next
     testQueueMove(0, -1, 1, -1)
     tqdF = 0
     while QB_PHASE <> 0 and tqdF < 600
-        runto _loop
+        runto update_frame
         tqdF = tqdF + 1
     endwhile
     assert QB_PHASE = 0, "the swap onto the X turns the board back"
@@ -333,21 +421,57 @@ test qboard_stack_talk_take_and_finish from fishBoard
     testCursor(CELL_COLUMN_COUNT - 1, qsRow(0))
     testQueueMove(1, 0, 0, -1)
     for tqdF = 1 to 20
-        runto _loop
+        runto update_frame
     next
     testQueueMove(0, 1, 1, -1)
     tqdF = 0
     while QD_ON = 0 and tqdF < 200
-        runto _loop
+        runto update_frame
         tqdF = tqdF + 1
     endwhile
     assert QD_ON = 1 and QD_LINE_N = 2, "the second time, hello again and what it gives"
+
+    ` not now: the board turns back, and the quest still waits
     tqdN = 0
     while QD_STAGE = 0 and tqdN < 20
         tqdKey = ACT_CONFIRM
-        runto _loop
+        runto update_frame
         tqdKey = -1
-        runto _loop
+        runto update_frame
+        tqdN = tqdN + 1
+    endwhile
+    QD_PICK = QD_CHOICE_N - 1
+    assert QD_CHOICE_DO(QD_PICK) = QD_DO_LATER, "the last on the list is not now"
+    tqdKey = ACT_CONFIRM
+    runto _loop
+    tqdKey = -1
+    tqdF = 0
+    while QB_PHASE <> 0 and tqdF < 900
+        runto update_frame
+        tqdF = tqdF + 1
+    endwhile
+    assert QD_ON = 0 and QB_PHASE = 0 and QB_ON = 0, "not now turns the board back"
+    assert QS_N = 2 and QUESTS_DONE = tqdDoneBefore, "and the quest waits in the stack"
+
+    ` and again, to take it
+    testCursor(CELL_COLUMN_COUNT - 1, qsRow(0))
+    testQueueMove(1, 0, 0, -1)
+    for tqdF = 1 to 20
+        runto update_frame
+    next
+    testQueueMove(0, 1, 1, -1)
+    tqdF = 0
+    while QD_ON = 0 and tqdF < 200
+        runto update_frame
+        tqdF = tqdF + 1
+    endwhile
+    assert QD_ON = 1, "the talk opens again"
+    tqdN = 0
+    while QD_STAGE = 0 and tqdN < 20
+        tqdKey = ACT_CONFIRM
+        runto update_frame
+        tqdKey = -1
+        runto update_frame
         tqdN = tqdN + 1
     endwhile
     QD_PICK = 0
@@ -356,7 +480,7 @@ test qboard_stack_talk_take_and_finish from fishBoard
     tqdKey = -1
     tqdF = 0
     while QB_PHASE <> 2 and tqdF < 600
-        runto _loop
+        runto update_frame
         tqdF = tqdF + 1
     endwhile
     assert QB_PHASE = 2, "taken again"
@@ -383,20 +507,48 @@ test qboard_stack_talk_take_and_finish from fishBoard
             endif
         endwhile
     next
-    assert QB_WON = 1 or QB_PHASE <> 2, "every egg hatched"
+    assert QB_WON = 1, "every egg hatched"
+
+    ` it does not turn back by itself: its talk opens, and the only thing on the list takes what it gives
+    tqdF = 0
+    while QD_ON = 0 and tqdF < 600
+        runto update_frame
+        tqdF = tqdF + 1
+    endwhile
+    assert QD_ON = 1 and QD_MODE = QD_MODE_WON and QB_PHASE = 2, "a puzzle that is done opens its talk, on its board"
+    assert QUESTS_DONE = tqdDoneBefore, "and nothing is given yet"
+    tqdN = 0
+    while QD_STAGE = 0 and tqdN < 20
+        tqdKey = ACT_CONFIRM
+        runto update_frame
+        tqdKey = -1
+        runto update_frame
+        tqdN = tqdN + 1
+    endwhile
+    assert QD_STAGE = 1 and QD_CHOICE_N = 1 and QD_CHOICE_DO(0) = QD_DO_CLAIM, "the list has the reward on it, and nothing else"
+    tqdKey = ACT_CONFIRM
+    runto update_frame
+    tqdKey = -1
+    assert QD_ON = 0, "taking it closes the talk"
     tqdF = 0
     while QB_PHASE <> 0 and tqdF < 900
-        runto _loop
+        runto update_frame
         tqdF = tqdF + 1
     endwhile
     assert QB_PHASE = 0, "the board turns back"
     assert QUESTS_DONE = tqdDoneBefore + 1, "the quest is finished"
+    assert QS_N = 2 and QS_PAY_MS >= 0, "but its box waits a moment before it gives"
+    tqdF = 0
+    while QS_PAY_MS >= 0 and tqdF < 300
+        runto update_frame
+        tqdF = tqdF + 1
+    endwhile
     assert QS_N = 1 and QS_ID(0) = QUEST_SHARK, "it leaves the stack, and the one over it comes down"
     assert QB_LEVEL_OF(QUEST_HATCH) = 2, "and Hatch is a level harder next time"
     for tqdF = 1 to 120
-        runto _loop
+        runto update_frame
     next
-    assert QB_BTN_SHOWN = 0, "the keys of the puzzle have bounced out"
+    assert QB_HINTS = 0, "and the line of key hints is the game's again"
     if tqdReward = QB_REWARD_MOVES
         assert PENDING_FREE_MOVES + (20 - CURRENT_MOVE_COUNT) = 10, "it halved the moves"
     endif
@@ -413,18 +565,18 @@ test qboard_stack_talk_take_and_finish from fishBoard
 endtest
 
 
-` the answers that Finn's and Ripple's puzzles were made with, played with real swaps in the game: Finn never
-` eats, the glow joins the edges, and the quest is finished
-test qboard_shark_and_wake_answers_play_in_the_game from fishBoard
+` the answers that every kind but Hatch's was made with, played with real swaps in the game: Finn never
+` eats, the glow joins the edges, Crystal comes down whole, the board is cleared, the ghost pops, and the quest is finished
+test qboard_answers_play_in_the_game from fishBoard
     QUEST2_ON = 1
+    RAINBOW_FISH_ON = 1 `the hard puzzles have rainbow fish, and fishBoard turns them off
     QTALK_ENABLED = 0
     QB_REWARD_FORCE = QB_REWARD_MULT
     qbtWon = 0
-    for qbtRun = 1 to 4
-        qbtQuest = QUEST_SHARK
-        if qbtRun >= 3 then qbtQuest = QUEST_WAKE
+    for qbtRun = 1 to 24
+        qbtQuest = qsReady(2 + (qbtRun - 1) / 3) `Shark, Wake, Glass Fish, Protected, Clear, and Echo and Lantern, which do not come
         GAME_SEED = 500 + qbtRun * 13
-        QB_LEVEL_OF(qbtQuest) = 1 + (qbtRun mod 2)
+        QB_LEVEL_OF(qbtQuest) = ((qbtRun - 1) mod 3) * 3 + 1 `levels 1, 4 and 7, the last with rainbow fish
         qbtDoneBefore = QUESTS_DONE
         questForce(qbtQuest)
         qbtF = 0
@@ -436,10 +588,35 @@ test qboard_shark_and_wake_answers_play_in_the_game from fishBoard
         assert QB_MODE = qbPuzzleKind(qbtQuest), "and it is the quest's own kind of puzzle"
         qgBack()
         QB_GSHARK = QB_SHARK_START
+        QB_GECHO = 0
+        QB_GJOINED = 0
+        for qbtI = 0 to QB_W * QB_H - 1
+            QB_GGLOW(qbtI) = 0
+        next
 
         for qbtStep = 1 to QB_STEPS
+            ` Wick's quest can be done before its answer is: the cursor may come to the last pearl on the way
+            if QB_WON then skip
             qbtA = QB_PLAN_A(qbtStep)
             qbtB = QB_PLAN_B(qbtStep)
+            ` Wick's light is for the walk, so the cursor walks there a cell at a time, the way that a player's does
+            if QB_MODE = QB_KIND_LANTERN
+                qbtWalkN = 0
+                while SELECTION_POS.x + SELECTION_POS.y * CELL_COLUMN_COUNT <> qbtA and qbtWalkN < 40
+                    qbtWx = (qbtA mod CELL_COLUMN_COUNT) - SELECTION_POS.x
+                    qbtWy = (qbtA / CELL_COLUMN_COUNT) - SELECTION_POS.y
+                    if qbtWx <> 0
+                        testQueueMove(questSign(qbtWx), 0, 0, -1)
+                    else
+                        testQueueMove(0, questSign(qbtWy), 0, -1)
+                    endif
+                    for qbtWf = 1 to 12
+                        runto _loop
+                    next
+                    qbtWalkN = qbtWalkN + 1
+                endwhile
+                assert QB_LOST = 0, "the answer's walks fit in Wick's light"
+            endif
             testCursor(qbtA mod CELL_COLUMN_COUNT, qbtA / CELL_COLUMN_COUNT)
             qbtDx = (qbtB mod CELL_COLUMN_COUNT) - (qbtA mod CELL_COLUMN_COUNT)
             qbtDy = (qbtB / CELL_COLUMN_COUNT) - (qbtA / CELL_COLUMN_COUNT)
@@ -450,7 +627,14 @@ test qboard_shark_and_wake_answers_play_in_the_game from fishBoard
             while qbtBusy and qbtF < 1500
                 runto _loop
                 qbtF = qbtF + 1
+                ` the cursor wanders off while the fish fall, and Finn does not care: he goes where the swap popped
+                if QB_MODE = QB_KIND_SHARK and qbtF = 4
+                    qbtAway = -1
+                    if SELECTION_POS.x < CELL_COLUMN_COUNT / 2 then qbtAway = 1
+                    testQueueMove(qbtAway, 0, 0, -1)
+                endif
                 qbtBusy = REQUEST_COMBO_CHECK + LIVE_MOVE_ACTIVE + QUEUED_MOVE_NUM + COMBO_PHASE
+                if QB_ECHO_ANIM_MS >= 0 then qbtBusy = qbtBusy + 1 `the ghost's two fish are sliding
                 if qbtBusy = 0
                     qbtCalm = qbtCalm + 1
                     if qbtCalm < 3 then qbtBusy = 1
@@ -458,29 +642,34 @@ test qboard_shark_and_wake_answers_play_in_the_game from fishBoard
                     qbtCalm = 0
                 endif
             endwhile
-            qbtK = QB_G(qbtA)
-            QB_G(qbtA) = QB_G(qbtB)
-            QB_G(qbtB) = qbtK
-            qbtR = qgResolve(qbtStep)
-            if QB_MODE = QB_KIND_SHARK
-                QB_GSHARK = qbSharkStep(QB_GSHARK, qbtB, QB_W)
-            endif
+            qbtR = qgPlayStep(qbtStep)
+            assert qbtR = 1, "the swap of the answer can be made, and loses nothing"
             qbtDiff$ = ""
             for qbtI = 0 to QB_W * QB_H - 1
-                if QB_G(qbtI) <> CELLS(qbtI).value then qbtDiff$ = qbtDiff$ + " " + str$(qbtI) + ":" + str$(QB_G(qbtI)) + "/" + str$(CELLS(qbtI).value)
+                qbtRain = 0
+                if QB_G(qbtI) >= QB_RAINBOW_MARK then qbtRain = 1
+                if QB_G(qbtI) mod QB_RAINBOW_MARK <> CELLS(qbtI).value or qbtRain <> RAINBOW_FISH(qbtI) then qbtDiff$ = qbtDiff$ + " " + str$(qbtI) + ":" + str$(QB_G(qbtI)) + "/" + str$(CELLS(qbtI).value)
             next
             if qbtDiff$ <> ""
                 print "qboard: the game's board is not the one that the puzzle was made with, at" + qbtDiff$
             endif
             assert qbtDiff$ = "", "every swap leaves the board the way that the puzzle was made to"
+            if QB_MODE = QB_KIND_SHARK
+                assert QB_SHARK_AT = QB_GSHARK, "Finn is where the puzzle was made with him, whatever the cursor did"
+            endif
             print "qboard: quest " + str$(qbtQuest) + " swap " + str$(qbtStep) + " lost " + str$(QB_LOST) + " won " + str$(QB_WON) + " shark " + str$(QB_SHARK_AT) + " done " + str$(QB_SHARK_DONE) + " reach " + str$(qbWakeReach())
         next
         assert QB_LOST = 0, "the answer loses nothing"
 
+        ` a puzzle that is done waits in its talk, for its reward to be taken. see A PUZZLE THAT IS DONE.
         qbtF = 0
         while QB_PHASE <> 0 and qbtF < 900
             runto _loop
             qbtF = qbtF + 1
+            if QD_ON and QD_MODE = QD_MODE_WON
+                qdMenu()
+                qdChoose()
+            endif
         endwhile
         assert QB_PHASE = 0, "a puzzle that is done turns the board back"
         if QUESTS_DONE = qbtDoneBefore + 1 then qbtWon = qbtWon + 1
@@ -490,7 +679,7 @@ test qboard_shark_and_wake_answers_play_in_the_game from fishBoard
             qbtF = qbtF + 1
         endwhile
     next
-    assert qbtWon = 4, "every puzzle can be done in the game, the way that it was made"
+    assert qbtWon = 24, "every puzzle can be done in the game, the way that it was made"
     QUEST2_ON = 0
     GAME_SEED = 0
     end
@@ -501,12 +690,12 @@ endtest
 function qbtPrefAt(qbtpIndex)
     qbtpValue = 0
     qbtpSlot = qbtpIndex - QS_PREF
-    if qbtpSlot >= 0 and qbtpSlot < 12 then qbtpValue = QS_TEST_PREFS(qbtpSlot)
+    if qbtpSlot >= 0 and qbtpSlot < 100 then qbtpValue = QS_TEST_PREFS(qbtpSlot)
 endfunction qbtpValue
 
 function qbtPrefSet(qbtsIndex, qbtsValue)
     qbtsSlot = qbtsIndex - QS_PREF
-    if qbtsSlot >= 0 and qbtsSlot < 12 then QS_TEST_PREFS(qbtsSlot) = qbtsValue
+    if qbtsSlot >= 0 and qbtsSlot < 100 then QS_TEST_PREFS(qbtsSlot) = qbtsValue
 endfunction
 
 
@@ -516,7 +705,7 @@ test qboard_stack_is_kept_in_the_saved_game from fishBoard
     mock set pref(qbtgSetIndex, qbtgSetValue)
         qbtPrefSet(qbtgSetIndex, qbtgSetValue)
     endmock
-    for qbtgI = 0 to 11
+    for qbtgI = 0 to 99
         QS_TEST_PREFS(qbtgI) = 0
     next
     QUEST2_ON = 1
@@ -555,3 +744,573 @@ test qboard_stack_is_kept_in_the_saved_game from fishBoard
     QUEST2_ON = 0
     end
 endtest
+
+
+test qboard_rewards_are_tiered_by_how_hard_the_quest_is from fishBoard
+    QUEST2_ON = 1
+    qbtrSmallBad = 0
+    qbtrBigBad = 0
+    qbtrLights = 0
+    qbtrFullLights = 0
+    qbtrBigN = 0
+    for qbtrSeed = 1 to 40
+        GAME_SEED = qbtrSeed * 13
+        ANGLER_BANKED = 0
+        ` easy: Hatch and Wake up to level 4, Shark up to level 3, never a big one
+        qbtrA = qsRewardRoll(QUEST_HATCH, 1)
+        qbtrB = qsRewardRoll(QUEST_WAKE, 4)
+        qbtrC = qsRewardRoll(QUEST_SHARK, 3)
+        if qbtrA < QB_REWARD_LESS or qbtrB < QB_REWARD_LESS or qbtrC < QB_REWARD_LESS then qbtrSmallBad = qbtrSmallBad + 1
+        if qbtrA = QB_REWARD_LIGHT then qbtrLights = qbtrLights + 1
+        ` and the first steps give the least
+        qbtrMoves = qsRewardMoves(qbtrA)
+        if qbtrMoves > 3 then qbtrSmallBad = qbtrSmallBad + 1
+        qbtrMult = qsRewardMult(qbtrA)
+        if qbtrMult > 1 then qbtrSmallBad = qbtrSmallBad + 1
+        ` hard: from level 5, and Shark from level 4. a big one is rare, and the round is never won below level 7
+        qbtrA = qsRewardRoll(QUEST_HATCH, 5)
+        qbtrB = qsRewardRoll(QUEST_WAKE, 6)
+        qbtrC = qsRewardRoll(QUEST_SHARK, 4)
+        if qbtrA < QB_REWARD_LESS then qbtrBigN = qbtrBigN + 1
+        if qbtrB < QB_REWARD_LESS then qbtrBigN = qbtrBigN + 1
+        if qbtrC < QB_REWARD_LESS then qbtrBigN = qbtrBigN + 1
+        if qbtrA = QB_REWARD_ROUND or qbtrB = QB_REWARD_ROUND or qbtrC = QB_REWARD_ROUND then qbtrBigBad = qbtrBigBad + 1
+        ` no light while there is no room for one
+        ANGLER_BANKED = ANGLER_BANK_MAX
+        qbtrA = qsRewardRoll(QUEST_HATCH, 1)
+        if qbtrA = QB_REWARD_LIGHT then qbtrFullLights = qbtrFullLights + 1
+    next
+    assert qbtrSmallBad = 0, "an easy quest gives a small reward"
+    assert qbtrBigBad = 0, "no round is won below level 7"
+    assert qbtrBigN < 30, "a big one is rare, even for a hard quest"
+    assert qbtrLights > 0, "a light is one of the small ones"
+    assert qbtrFullLights = 0, "but not while every light is kept already"
+
+    ` what the small ones give
+    CURRENT_MOVE_COUNT = 14
+    PENDING_FREE_MOVES = 0
+    qsGiveReward(QB_REWARD_LESS, 0, 100, 100)
+    assert PENDING_FREE_MOVES = 3, "three moves come back"
+    CURRENT_MOVE_COUNT = 14
+    PENDING_FREE_MOVES = 0
+    qsGiveReward(QB_REWARD_LESS3, 0, 100, 100)
+    assert PENDING_FREE_MOVES = 8, "eight, further on"
+    CURRENT_MOVE_COUNT = 2
+    PENDING_FREE_MOVES = 0
+    qsGiveReward(QB_REWARD_LESS, 0, 100, 100)
+    assert PENDING_FREE_MOVES = 2, "but never more than were made"
+    SCORE_MULTIPLIER = 2
+    qbtrFlyBefore = MULT_FLY_COUNT
+    qsGiveReward(QB_REWARD_ADD2, 0, 100, 100)
+    assert SCORE_MULTIPLIER = 4, "two more on the multiplier"
+    assert MULT_FLY_COUNT = qbtrFlyBefore + 2, "each one a +1 that rises into its bar"
+    ANGLER_BANKED = 1
+    qsGiveReward(QB_REWARD_LIGHT, 0, 100, 100)
+    assert ANGLER_BANKED = 2, "and one more light"
+    ANGLER_BANKED = 0
+    PENDING_FREE_MOVES = 0
+    GAME_SEED = 0
+    QUEST2_ON = 0
+    end
+endtest
+
+
+` a turn that pops as many groups as there are dots brings a quest: it swims up to the stack, and gets there as the
+` last dot bounces. a full stack lets go of the one that has waited longest.
+test qboard_quests_swim_in_when_the_dots_are_filled from fishBoard
+    QUEST2_ON = 1
+    QUEST_SLOT_ON = 1
+    QUEST_DOT_COUNT = 2
+    GAME_SEED = 99
+    qsReset()
+
+    ` one group is not enough
+    QUEST_TURN_GROUPS = 0
+    QUEST_TURN_USED = 0
+    questJudge(1)
+    assert QS_SWIM_ID = 0, "one group brings nothing"
+    ` the second one, in the same turn, does it
+    questJudge(1)
+    assert QS_SWIM_ID > 0, "the second group of the turn brings a quest"
+    assert QS_N = 0, "which is on its way, not in the stack yet"
+    tqwFirst = QS_SWIM_ID
+    ` the last dot bounces as it gets there
+    tqwPeak = QUEST_DOTS_MS + QUEST_DOT_GAP * (QUEST_DOT_COUNT - 1) + QUEST_DOT_TIME / 2
+    tqwArrive = QS_SWIM_MS + QS_SWIM_TIME
+    assert tqwPeak = tqwArrive, "the last dot is at the top of its bounce as it arrives"
+    questJudge(3)
+    assert QS_SWIM_ID = tqwFirst, "a turn brings only one"
+    tqwT = game ms()
+    while QS_SWIM_ID > 0 and game ms() - tqwT < 5000
+        runto _loop
+    endwhile
+    assert QS_N = 1, "it pops into the stack when it gets there"
+    assert QS_ID(0) = tqwFirst, "the one that swam in"
+
+    ` the stack fills up with the other two
+    tqwOk = qsAdd(qsPickNext())
+    tqwOk = qsAdd(qsPickNext())
+    assert QS_N = 3, "the stack is full"
+    tqwOldest = QS_ID(0)
+    tqwNext = QS_ID(1)
+    QUEST_TURN_GROUPS = 0
+    QUEST_TURN_USED = 0
+    questJudge(QUEST_DOT_COUNT) `the one that came raised the bar. see qboard_each_quest_raises_the_bar.
+    assert QS_N = 2, "the one that waited longest is let go of right away"
+    assert QS_ID(0) = tqwNext, "and the others slide down"
+    tqwT = game ms()
+    while QS_SWIM_ID > 0 and game ms() - tqwT < 5000
+        runto _loop
+    endwhile
+    assert QS_N = 3, "the new one is on the top"
+    assert QS_ID(2) <> QS_ID(0) and QS_ID(2) <> QS_ID(1), "and it is not one that is waiting already"
+
+    ` the quest board's pops do not count
+    qsReset()
+    QB_PHASE = 2
+    QUEST_TURN_GROUPS = 0
+    QUEST_TURN_USED = 0
+    questJudge(4)
+    assert QS_SWIM_ID = 0, "nothing comes while the quest board is up"
+    QB_PHASE = 0
+    QUEST2_ON = 0
+    QUEST_SLOT_ON = 0
+    GAME_SEED = 0
+    end
+endtest
+
+
+` EACH QUEST RAISES THE BAR: one that gets to the stack is one more dot, one that is done is one fewer, and so is a new
+` round. never past QS_BUMP_MOST, unless the round alone has more, and it is kept in the saved game.
+test qboard_each_quest_raises_the_bar from fishBoard
+    mock get pref(tqbIndex, tqbElse)
+    endmock qbtPrefAt(tqbIndex)
+    mock set pref(tqbSetIndex, tqbSetValue)
+        qbtPrefSet(tqbSetIndex, tqbSetValue)
+    endmock
+    for tqbI = 0 to 99
+        QS_TEST_PREFS(tqbI) = 0
+    next
+    QUEST2_ON = 1
+    QUEST_SLOT_ON = 1
+    GAME_SEED = 99
+    CURRENT_ROUND = QUEST_FIRST_ROUND
+    qsReset()
+    QUEST_DOT_COUNT = questDotCount()
+    assert QUEST_DOT_COUNT = 2, "the first one takes two groups"
+
+    ` one swims in, and the next one takes three
+    QUEST_TURN_GROUPS = 0
+    QUEST_TURN_USED = 0
+    questJudge(2)
+    assert QS_SWIM_ID > 0, "two groups bring the first"
+    tqbT = game ms()
+    while QS_SWIM_ID > 0 and game ms() - tqbT < 5000
+        runto _loop
+    endwhile
+    assert QS_N = 1, "it got to the stack"
+    assert QUEST_DOT_COUNT = 3, "and now it takes three"
+    QUEST_TURN_GROUPS = 0
+    QUEST_TURN_USED = 0
+    questJudge(2)
+    assert QS_SWIM_ID = 0, "two are not enough now"
+    questJudge(1)
+    assert QS_SWIM_ID > 0, "three in the turn are"
+    tqbT = game ms()
+    while QS_SWIM_ID > 0 and game ms() - tqbT < 5000
+        runto _loop
+    endwhile
+    assert QUEST_DOT_COUNT = 4, "four after the second"
+
+    ` a quest that is done takes one off
+    QB_PHASE = 0
+    QS_PAY_FROM = 0
+    QS_PAY_KIND = QB_REWARD_ADD
+    QS_PAY_MS = game ms() - 1
+    qsPay()
+    assert QUEST_DOT_COUNT = 3, "a quest done takes a dot off"
+
+    ` never more than QS_BUMP_MOST
+    for tqbI = 1 to 10
+        qsBump(1)
+    next
+    assert QUEST_DOT_COUNT = QS_BUMP_MOST, "it stops at the most"
+    qsBump(-1)
+    assert QUEST_DOT_COUNT = QS_BUMP_MOST - 1, "and the next one done takes one off right away"
+
+    ` kept in the saved game
+    tqbBump = QS_BUMP
+    qsSave()
+    qsReset()
+    assert QS_BUMP = 0, "a new game has none"
+    qsLoad()
+    assert QS_BUMP = tqbBump, "a saved game has them back"
+    assert QUEST_DOT_COUNT = QS_BUMP_MOST - 1, "and the dots that go with them"
+
+    ` a new round eases it by one
+    CURRENT_ROUND = QUEST_FIRST_ROUND + 1
+    questRoundStarted()
+    assert QS_BUMP = tqbBump - 1, "a new round takes one off"
+    assert QUEST_DOT_COUNT = QS_BUMP_MOST - 2, "so there is a dot fewer"
+
+    ` late in a game the round alone may have more than QS_BUMP_MOST, and quests add none on top
+    CURRENT_ROUND = QUEST_FIRST_ROUND + 30
+    qsBump(1)
+    assert QS_BUMP = 0, "nothing on top of a round that is past the most"
+    assert QUEST_DOT_COUNT = 8, "the round's own eight"
+
+    qsReset()
+    CURRENT_ROUND = 0
+    QUEST_DOT_COUNT = 2
+    QUEST2_ON = 0
+    QUEST_SLOT_ON = 0
+    GAME_SEED = 0
+    end
+endtest
+
+
+` THE BAG: every quest comes once before any comes twice, never the one that came last, and the bag is kept in the
+` saved game
+test qboard_quests_come_out_of_a_bag from fishBoard
+    mock get pref(tqgIndex, tqgElse)
+    endmock qbtPrefAt(tqgIndex)
+    mock set pref(tqgSetIndex, tqgSetValue)
+        qbtPrefSet(tqgSetIndex, tqgSetValue)
+    endmock
+    for tqgI = 0 to 99
+        QS_TEST_PREFS(tqgI) = 0
+    next
+    QUEST2_ON = 1
+    tqgBad = 0
+    tqgRepeat = 0
+    for tqgSeed = 1 to 30
+        GAME_SEED = tqgSeed * 7
+        seedStreams(GAME_SEED)
+        qsReset()
+        tqgLast = 0
+        for tqgRound = 1 to 3
+            for tqgI = 0 to 39
+                QS_TEST_PREFS(tqgI) = 0 `which have come in this pass, by quest
+            next
+            for tqgN = 1 to QS_READY_N
+                tqgId = qsPickNext()
+                if tqgId = 0 then tqgBad = tqgBad + 1
+                if tqgId > 0
+                    if QS_TEST_PREFS(tqgId) then tqgBad = tqgBad + 1
+                    QS_TEST_PREFS(tqgId) = 1
+                    if tqgId = tqgLast then tqgRepeat = tqgRepeat + 1
+                    qsBagTake(tqgId)
+                    tqgLast = tqgId
+                endif
+            next
+        next
+    next
+    assert tqgBad = 0, "every quest comes once in each pass of the bag"
+    assert tqgRepeat = 0, "and never the same one twice in a row"
+
+    ` kept in the saved game
+    for tqgI = 0 to 99
+        QS_TEST_PREFS(tqgI) = 0
+    next
+    qsReset()
+    qsBagTake(QUEST_SHARK)
+    qsBagTake(QUEST_WAKE)
+    qsSave()
+    qsReset()
+    assert QS_BAG(QUEST_SHARK) = 0 and QS_BAG_LAST = 0, "a new game has a full bag"
+    qsLoad()
+    assert QS_BAG(QUEST_SHARK) = 1 and QS_BAG(QUEST_WAKE) = 1, "a saved game has the bag back"
+    assert QS_BAG(QUEST_HATCH) = 0, "with the ones that have not come still in it"
+    assert QS_BAG_LAST = QUEST_WAKE, "and the one that came last"
+    qsReset()
+    QUEST2_ON = 0
+    GAME_SEED = 0
+    end
+endtest
+
+
+` AVA SAYS WHAT A QUEST IS: the first time that the cursor goes out onto a quest, the talk opens with her in it. the
+` board stays the game's, the cursor stays where it is while she talks, and the talk goes after her three lines.
+` the next time, she does not come.
+test qboard_ava_says_what_a_quest_is_once from fishBoard
+    mock get pref(tqaIndex, tqaElse)
+    endmock qbtAvaPrefAt(tqaIndex)
+    mock set pref(tqaSetIndex, tqaSetValue)
+        qbtAvaPrefSet(tqaSetIndex, tqaSetValue)
+    endmock
+    for tqaI = 0 to 99
+        QS_TEST_PREFS(tqaI) = 0
+    next
+    QUEST2_ON = 1
+    QUEST_SLOT_ON = 1
+    AVA_QUEST_INTRO_ON = 1
+    qsReset()
+    tqaOk = qsAdd(QUEST_SHARK)
+    QS_REWARD(0) = QB_REWARD_ADD
+
+    ` out onto the quest, the way that the cursor gets there
+    SELECTION_POS.x = CELL_COLUMN_COUNT - 1
+    SELECTION_POS.y = qsRow(0)
+    tqaDone = qsCursorBumped(1, 0, 0)
+    assert QS_FOCUS = 0, "the cursor is out on the quest"
+    assert QD_ON = 1 and QD_MODE = QD_MODE_AVA and QD_AVA = 1, "and she is in the talk"
+    assert QD_LINE_N = 3, "with three things to say"
+    assert QB_PHASE = 0, "the board does not turn over for her"
+    assert QS_TEST_PREFS(99) = 1, "and it is remembered"
+    tqaDone = qsCursorBumped(0, -1, 0)
+    assert tqaDone = 1 and QS_FOCUS = 0, "the cursor waits while she talks"
+
+    for tqaN = 1 to 3
+        set text reveal QTALK_TEXT_ID, -1
+        qdNextLine()
+    next
+    assert QD_ON = 0 and QD_AVA = 0, "the talk goes after her last line"
+    assert QS_FOCUS = 0 and QUEST_CURSOR_OUT = 1, "and the cursor is still out on the quest"
+
+    ` the next time, she does not come
+    qsUnfocus()
+    QUEST_CURSOR_OUT = 0
+    SELECTION_POS.x = CELL_COLUMN_COUNT - 1
+    SELECTION_POS.y = qsRow(0)
+    tqaDone = qsCursorBumped(1, 0, 0)
+    assert QS_FOCUS = 0, "out on it again"
+    assert QD_ON = 0, "and she says it only once"
+
+    qsUnfocus()
+    QUEST_CURSOR_OUT = 0
+    qsReset()
+    AVA_QUEST_INTRO_ON = 0
+    QUEST2_ON = 0
+    QUEST_SLOT_ON = 0
+    end
+endtest
+
+function qbtAvaPrefAt(qbtaIndex)
+    qbta = 0
+    if qbtaIndex = AVA_PREF_QUESTS then qbta = QS_TEST_PREFS(99)
+endfunction qbta
+
+function qbtAvaPrefSet(qbtasIndex, qbtasValue)
+    if qbtasIndex = AVA_PREF_QUESTS then QS_TEST_PREFS(99) = qbtasValue
+endfunction
+
+
+` Crystal shatters: her cell is empty, her pieces fly for a moment, and starting over puts her back
+test qboard_glass_shatters from fishBoard
+    QUEST2_ON = 1
+    QTALK_ENABLED = 0
+    QB_LEVEL_OF(QUEST_GLASS_FISH) = 1
+    questForce(QUEST_GLASS_FISH)
+    qgsF = 0
+    while QB_PHASE <> 2 and qgsF < 600
+        runto update_frame
+        qgsF = qgsF + 1
+    endwhile
+    assert QB_PHASE = 2 and QB_MODE = QB_KIND_GLASS, "Crystal's board is up"
+    qgsAt = questFindKind(TEX_GLASS_FISH)
+    assert qgsAt >= 0, "and she is on it"
+    QB_GLASS_ROW = QB_GLASS_ROW - 2 `as if she had just fallen two cells
+    qbGlassLook()
+    assert QB_LOST = 1, "a fall of two cells loses it"
+    assert CELLS(qgsAt).value = 0, "she is gone from her cell"
+    assert QB_SHATTER_MS >= 0, "and her pieces fly"
+    for qgsF = 1 to 20
+        runto update_frame
+    next
+    assert QUEST_ICON_SHOWN >= QB_SHARD_N, "the pieces are drawn"
+    QB_AGAIN_WANT = 1
+    for qgsF = 1 to 5
+        runto update_frame
+    next
+    assert CELLS(qgsAt).value = TEX_GLASS_FISH and QB_LOST = 0, "starting over puts her back"
+    assert QB_SHATTER_MS = -1, "and the pieces are gone"
+    qbLeave()
+    qgsF = 0
+    while QB_PHASE <> 0 and qgsF < 600
+        runto update_frame
+        qgsF = qgsF + 1
+    endwhile
+    QUEST2_ON = 0
+endtest
+
+
+` undo and start over do not wait for a combo to finish (Chris, 2026-11-13: "we should be able to use Undo/Reset as a
+` combo is still resolving"): the combo stops where it is, and the board is the one from before the swap
+test qboard_undo_and_restart_cut_through_a_combo from fishBoard
+    QUEST2_ON = 1
+    QTALK_ENABLED = 0
+    GAME_SEED = 311
+    QB_LEVEL_OF(QUEST_HATCH) = 1
+    questForce(QUEST_HATCH)
+    qbcF = 0
+    while QB_PHASE <> 2 and qbcF < 900
+        runto _loop
+        qbcF = qbcF + 1
+    endwhile
+    assert QB_PHASE = 2, "the puzzle is up"
+    for qbcF = 1 to 30
+        runto _loop
+    next
+    qbcStart = qbtCells()
+
+    for qbcWay = 1 to 2
+        qbcA = QB_PLAN_A(1)
+        qbcB = QB_PLAN_B(1)
+        testCursor(qbcA mod CELL_COLUMN_COUNT, qbcA / CELL_COLUMN_COUNT)
+        testQueueMove((qbcB mod CELL_COLUMN_COUNT) - (qbcA mod CELL_COLUMN_COUNT), (qbcB / CELL_COLUMN_COUNT) - (qbcA / CELL_COLUMN_COUNT), 1, -1)
+        qbcF = 0
+        while COMBO_PHASE = 0 and qbcF < 600
+            runto update_frame
+            qbcF = qbcF + 1
+        endwhile
+        assert COMBO_PHASE > 0, "the swap pops, and the combo is playing"
+        assert QB_UNDO_N = 1, "the swap was kept, to be taken back"
+        if qbcWay = 1
+            QB_UNDO_WANT = 1 `the first move key
+        else
+            QB_AGAIN_WANT = 1 `the info key
+        endif
+        qbcF = 0
+        while QB_UNDO_N > 0 and qbcF < 60
+            runto update_frame
+            qbcF = qbcF + 1
+        endwhile
+        assert qbcF < 30, "it does not wait for the combo to finish"
+        for qbcF = 1 to 20
+            runto _loop
+        next
+        assert COMBO_PHASE = 0 and LIVE_MOVE_ACTIVE = 0 and REQUEST_COMBO_CHECK = 0, "the combo has stopped"
+        qbcNow = qbtCells()
+        assert qbcNow = qbcStart, "every fish is back where it was before the swap"
+        assert QB_EGG_LEFT(1) = QB_EGG_N(1), "and so is the count on the egg"
+    next
+    end
+endtest
+
+
+` NEW REWARDS (fish_headers_qboard): points fixed when the quest turns up, calm water and a school
+test qboard_new_rewards_points_calm_and_school from fishBoard
+    QUEST2_ON = 1
+    SCHOOL_ON = 1
+
+    ` POINTS: a round number, more for a harder quest, and exactly that many are paid
+    qbnrSmall = qsPointsFor(QUEST_HATCH, 1)
+    qbnrBig = qsPointsFor(QUEST_HATCH, 5)
+    assert qbnrSmall >= 100 and qbnrSmall mod 10 = 0, "points are a round number"
+    assert qbnrBig > qbnrSmall, "and more for a harder quest"
+    for qbnrF = 1 to 30
+        runto update_frame
+    next
+    qbnrScore = CURRENT_SCORE
+    qsGiveReward(QB_REWARD_POINTS, 340, 200, 150)
+    assert CURRENT_SCORE = qbnrScore + 340, "the points that were said are paid"
+
+    ` CALM WATER: three kinds, and only those drop in, for three swaps
+    qsCalmStart()
+    assert QB_CALM_LEFT = QB_CALM_TURNS, "the water is calm"
+    assert QB_CALM_KIND(0) <> QB_CALM_KIND(1) and QB_CALM_KIND(1) <> QB_CALM_KIND(2) and QB_CALM_KIND(0) <> QB_CALM_KIND(2), "three different kinds"
+    qbnrOther = 0
+    for qbnrN = 1 to 60
+        qbnrK = getRandomValue()
+        if qbnrK <> QB_CALM_KIND(0) and qbnrK <> QB_CALM_KIND(1) and qbnrK <> QB_CALM_KIND(2) then qbnrOther = qbnrOther + 1
+    next
+    assert qbnrOther = 0, "only those three drop in"
+    qsCalmSettled()
+    assert QB_CALM_LEFT = QB_CALM_TURNS, "a board that goes still without a swap is not a turn"
+    QB_CALM_SWAPPED = 1
+    qsCalmSettled()
+    assert QB_CALM_LEFT = QB_CALM_TURNS - 1, "a swap is"
+    QB_CALM_LEFT = 0
+
+    ` A SCHOOL: the most common kind turns one way, and swims off as a school
+    qbnrSchools = SCHOOL_COUNT
+    qbnrOk = qsSchoolStart()
+    assert qbnrOk = 1, "there is a kind to send off"
+    qbnrWay = 0
+    qbnrMixed = 0
+    for qbnrI = 0 to CELL_COUNT - 1
+        if CELLS(qbnrI).value = QB_SCHOOL_KIND
+            if qbnrWay = 0 then qbnrWay = SCHOOL_FACE(qbnrI)
+            if SCHOOL_FACE(qbnrI) <> qbnrWay then qbnrMixed = 1
+        endif
+    next
+    assert qbnrMixed = 0, "every fish of it faces the same way"
+    qbnrF = 0
+    while QB_SCHOOL_AT >= 0 and qbnrF < 300
+        runto update_frame
+        qbnrF = qbnrF + 1
+    endwhile
+    for qbnrF = 1 to 240
+        runto update_frame
+    next
+    assert SCHOOL_COUNT = qbnrSchools + 1, "and it swims off as a school"
+    QUEST2_ON = 0
+    end
+endtest
+
+
+` starting over puts the cursor back where it came in, and Wick's light; undo puts rainbow fish back as rainbow fish
+test qboard_start_over_and_undo_keep_the_cursor_and_rainbows from fishBoard
+    QUEST2_ON = 1
+    QTALK_ENABLED = 0
+    RAINBOW_FISH_ON = 1
+    QB_REWARD_FORCE = QB_REWARD_MULT
+    GAME_SEED = 91
+    QB_LEVEL_OF(QUEST_LANTERN) = 7
+    questForce(QUEST_LANTERN)
+    qbsoF = 0
+    while QB_PHASE <> 2 and qbsoF < 900
+        runto _loop
+        qbsoF = qbsoF + 1
+    endwhile
+    assert QB_PHASE = 2 and QB_MODE = QB_KIND_LANTERN, "Wick's board is up"
+    qbsoRain = 0
+    for qbsoI = 0 to CELL_COUNT - 1
+        qbsoRain = qbsoRain + RAINBOW_FISH(qbsoI)
+    next
+    assert qbsoRain = QB_RAINBOW_N and qbsoRain > 0, "the hardest level has rainbow fish"
+
+    ` walk away from where the cursor came in, and start over
+    testQueueMove(-1, 0, 0, -1)
+    for qbsoF = 1 to 15
+        runto _loop
+    next
+    testQueueMove(0, -1, 0, -1)
+    for qbsoF = 1 to 15
+        runto _loop
+    next
+    assert QB_LAMP = QB_LAMP_FULL - 2, "two steps burned two of the light"
+    QB_AGAIN_WANT = 1
+    for qbsoF = 1 to 30
+        runto _loop
+    next
+    assert SELECTION_POS.x = QB_W / 2 and SELECTION_POS.y = QB_H - 1, "starting over puts the cursor back where it came in"
+    assert QB_LAMP = QB_LAMP_FULL, "and the light is full again"
+
+    ` the first swap of the answer, and undo: every rainbow fish is a rainbow fish again
+    qbsoA = QB_PLAN_A(1)
+    qbsoB = QB_PLAN_B(1)
+    testCursor(qbsoA mod CELL_COLUMN_COUNT, qbsoA / CELL_COLUMN_COUNT)
+    testQueueMove((qbsoB mod CELL_COLUMN_COUNT) - (qbsoA mod CELL_COLUMN_COUNT), (qbsoB / CELL_COLUMN_COUNT) - (qbsoA / CELL_COLUMN_COUNT), 1, -1)
+    for qbsoF = 1 to 120
+        runto _loop
+    next
+    assert QB_UNDO_N = 1, "the swap was made"
+    QB_UNDO_WANT = 1
+    for qbsoF = 1 to 30
+        runto _loop
+    next
+    qbsoBad = 0
+    for qbsoI = 0 to CELL_COUNT - 1
+        qbsoWas = 0
+        if QB_START_G(qbsoI) >= QB_RAINBOW_MARK then qbsoWas = 1
+        if RAINBOW_FISH(qbsoI) <> qbsoWas then qbsoBad = qbsoBad + 1
+        if CELLS(qbsoI).value <> QB_START_G(qbsoI) mod QB_RAINBOW_MARK then qbsoBad = qbsoBad + 1
+    next
+    assert qbsoBad = 0, "undo puts every fish back, rainbow fish and all"
+    QB_REWARD_FORCE = -1
+    QUEST2_ON = 0
+    end
+endtest
+
+

@@ -40,6 +40,10 @@ global QB_SPIN_MS = -1 `when the turn started, or -1
 global QB_SPIN_TIME = 900 `how long a turn takes, in milliseconds
 global QB_SPIN_SWAPPED = 0 `1 once the board has changed sides, halfway through
 global QB_START_CELL = -1 `where the cursor goes on the quest board
+` THE BOARD TURNS AS THE TALK OPENS (Chris, 2026-11-12: "when we swap into a quest, the board should swap immediately
+` while the dialog is still up"). the swap onto the check mark turns the board over to the quest's puzzle, and the
+` talk is had over it. not now turns it back; a quest that is taken stays. QB_BACK_DUE is not now while it turns.
+global QB_BACK_DUE = 0
 
 ` WHAT IS KEPT. the board, cell by cell
 global dim QB_KEEP_VALUE(400)
@@ -123,6 +127,25 @@ global QB_W = 9 `the size of the quest board
 global QB_H = 6
 global QB_LEVEL = 1
 global dim QB_LEVEL_OF(40) `the level that every quest is at, in this game. a quest goes up a level when it is done.
+` how hard a level is (Chris, 2026-11-12: "the quest difficulty is too easy"): a quest's first level is made the way
+` that the second one used to be, and the hardest, 5, is its fourth. see qbTierFor.
+global QB_TIER_FROM = 2
+` the hardest tier (Chris, 2026-11-16: "we need harder difficulty levels"). it was 5, which a quest got to on its
+` fourth time. tiers 6 to 8 are bigger and longer, and bring rainbow fish. see THE RAINBOW FISH OF A PUZZLE.
+global QB_TIER_TOP = 8
+` THE RAINBOW FISH OF A PUZZLE (Chris, 2026-11-16: "harder quests should incorporate rainbow/bubble/upside-down fish
+` in meaningful ways"). from QB_RAINBOW_AT, a puzzle has rainbow fish on it, and they do what they do in a game:
+` they match with their own kind, and three that touch pop whatever their kinds (rainbowWildAhead; breeding and bursts
+` are off on a quest board). two of them always start side by side, so that one more is a pop that was not planned:
+` a ring, Crystal or Finn's water can be lost to it, or it can open a way. they are put on the board once its answer
+` is found, and the answer is played through again with them (qbRainbowsIn). the board being made keeps a rainbow
+` fish as its kind + QB_RAINBOW_MARK, so that it moves with the fish, and qgGroup and qgWild look at that.
+` Echo has none: its ghost counts only groups of a kind as pops.
+` belly up fish and bubbles are not in yet: a belly up fish pops when the cursor comes to it, and a bubble swaps for
+` free, so both need the walks of the cursor to be part of the answer, which only Wick's is so far.
+global QB_RAINBOW_AT = 5
+global QB_RAINBOW_N = 0
+global QB_RAINBOW_MARK = 1000
 
 ` the puzzle as it is made: kinds, and eggs, cell by cell, from the top left, QB_W across
 global dim QB_G(400)
@@ -143,6 +166,8 @@ global dim QB_EGG_N(8) `the count that every egg starts with, which is the swap 
 global dim QB_EGG_HIT(8) `scratch, for checking
 global QB_DECOYS = 6
 global QB_MADE_TRIES = 0 `how many tries the last puzzle took, for the tests
+global QB_MAKE_TRIES = 400 `how many tries a level gets before the level under it is made instead
+global QB_MADE_LEVEL = 0 `the level of the puzzle that was made, which is the one asked for unless it could not be made
 
 ` the puzzle as it is played
 global dim QB_EGG_LEFT(8)
@@ -159,22 +184,30 @@ global dim QB_UNDO_CURSOR(40)
 global dim QB_UNDO_LOST(40)
 global QB_UNDO_N = 0
 global QB_UNDO_WANT = 0 `how many swaps the player has asked to take back
+` 1 when the next undo puts every fish back, because a combo was stopped where it was and a fish can be halfway
+` through a fall. undo and start over do not wait for the board to settle, the way that Ava's do (UNDO AND START OVER
+` CUT THROUGH EVERYTHING in fish_headers_puzzle): puzzleWantsBack asks for the quest board too.
+global QB_UNDO_ALL = 0
 global QB_AGAIN_WANT = 0 `1 when the player has asked to start the puzzle over
 
 remstart
-    THE BUTTONS OF THE PUZZLE (Chris, 2026-11-09). the moves of the game go with the game's board, and the list of
-    moves at the bottom left has the puzzle's two keys instead: the first takes a swap back, the second starts the
-    puzzle over. they bounce in, one after the other, once the board has turned over, and bounce out when it turns
-    back. a key punches when it is used.
+    THE KEYS OF THE PUZZLE (Chris, 2026-11-11: "the button strip at the bottom should have the undo/reset"; "I don't
+    think we need info mode during quest mode"). the line of key hints along the bottom has them, the way that it
+    has for Ava's puzzles (fish_headers_puzzle): the info key starts the puzzle over, and the first move key takes a
+    swap back. the quest board has no info mode.
 remend
-global dim QB_BTN_KEY_TEXT(2)
-global dim QB_BTN_NAME_TEXT(2)
-global dim QB_BTN_PUNCH_MS(2)
-global QB_BTN_IN_MS = -1 `when they started to bounce in, or -1
-global QB_BTN_OUT_MS = -1 `when they started to bounce out, or -1
-global QB_BTN_TIME = 420 `how long the bounce of one takes
-global QB_BTN_GAP = 110 `and how far after the first the second starts
-global QB_BTN_SHOWN = 0 `1 from when they start to come in, until they are all the way out
+global QB_HINTS = 0 `1 while the line of key hints has the keys of the puzzle
+
+remstart
+    THE WAY OUT (Chris, 2026-11-13). on the quest's board, its pickup is a question mark: what it gives is not shown
+    there until the cursor steps out onto it. out there, the X over it leaves the quest, and the one whose quest it is,
+    under it, opens the talk again (QD_MODE_ASK), to ask the questions again. the second move key leaves too, and it
+    is in the line of key hints, after the undo, and the pause menu has "Leave Quest" while the quest's board is up.
+
+    A PUZZLE THAT IS DONE does not turn back by itself. its talk opens (QD_MODE_WON), with the one whose quest it was
+    saying it is done, and the only thing on its list takes what it gives. then the board turns back, and it is given.
+remend
+global QB_WON_TALK_WAIT = 700 `how long after the puzzle is done its talk opens, in milliseconds, once the board is still
 
 remstart
     THE STACK (Chris, 2026-11-09: "when we unlock new quests, they should appear in a stack kinda like extinct fish do;
@@ -195,28 +228,127 @@ global dim QS_REWARD(4) `and what each gives. see QB_REWARD_*.
 global dim QS_BORN_MS(4) `when it turned up, for its pop in
 global dim QS_DRAWN_Y#(4) `where it is drawn, so that it slides down when one under it goes
 global QS_FOCUS = -1 `the one that the cursor is out on, or that is being played, or -1
+` the stack bobs as a wave that runs up it: the speed of it, how far behind each place is, and how far a pickup bobs
+global QS_WAVE_SPEED# = .0025
+global QS_WAVE_STEP# = 1.2
+global QS_BOB# = 1.5
+` the sounds of the quest board, from Tools/qboard_sounds_gen.py: the swell of the board turning back with its bells
+` going down, for a quest that is left without being finished, and Crystal breaking
+global QB_SFX_CANCEL = 0
+global QB_SFX_GLASS = 0
+global QS_LABEL_H = 22 `how high the two lines of what a pickup gives are, at most. see qsDrawBox.
 global dim QS_ZONE_SPRITE(4)
 global dim QS_ICON_SPRITE(4)
 global dim QS_BOX_SPRITE(4)
 global dim QS_LABEL_TEXT(4)
 global dim QS_LABEL_KIND(4) `what its label says, so that it is only written again when that changes
 global QS_SPRITES_MADE = 0
-` where the saved game keeps the stack: a 1, how many wait, each one's quest and what it gives, then the level of
-` Hatch, Shark and Wake and whether each has been met. it must not move. see qsSave.
+` where the saved game keeps the stack: a 2, how many wait, each one's quest and what it gives, then from +10 the level
+` of every quest, by its number, and from +50 whether it has been met. a 1 is the old way, with only Hatch, Shark and
+` Wake at +5 to +10. it must not move. see qsSave.
+` A QUEST SWIMS IN (Chris, 2026-11-11). a quest is brought the way that the old ones were, by THE DOTS of
+` fish_headers_quests: a turn that pops QUEST_DOT_COUNT groups brings one, once a turn. its character swims up from
+` under the screen, beside the stack, to the place that it will have, and pops in there as the last dot bounces.
+` the turn is known to have brought it as soon as the group that makes the count is judged, which is before the
+` fish of the turn have fallen, so it sets off then, and the dots wait to bounce until it gets there. a stack
+` that is full lets go of the quest that has waited longest, which pops, the way that the old pickup did, to make
+` room. see qsArriveStart.
+` EACH QUEST RAISES THE BAR (Chris, 2026-11-16: "you get too many quests too soon ... everytime you get a quest, the
+` difficulty of GETTING a quest goes up", but not so that they can't be had late, when the cards make big turns
+` easy). every quest that gets to the stack is one more dot, a quest that is done is one fewer, and so is every new
+` round. the dots of the round and these are never more than QS_BUMP_MOST, unless the round alone has more.
+` questDotCount adds it in. saved at QS_PREF + 9.
+global QS_BUMP = 0
+` THE BAG (Chris, 2026-11-16: "I got continious swap 3 times in a row? it should be randomized"). every quest comes
+` once before any comes again, and never the one that came last, the way that tiles come out of a bag. QS_BAG is 1
+` for each that has come since the bag was last filled. saved at QS_PREF + 8. see qsPickNext.
+global dim QS_BAG(40)
+global QS_BAG_LAST = 0 `the quest that came last, or 0
+` AVA SAYS WHAT A QUEST IS (Chris, 2026-11-16: "when the user highlights the quest item for the first time, Ava
+` appears in dialog mode and explains that various ocean critters may want help from me too. I can slide the quest
+` onto the green check mark to accept it, and that the quests each have their own rules"). the first time that the
+` cursor ever goes out onto a quest, the talk of THE QUEST TALKS opens with her in it, in QD_MODE_AVA, in her own
+` voice. she says her three lines and the box goes, with the cursor still on the quest. once, over every game. her
+` name is "Anglerfish" there: the game does not say "Ava" until the bottle. see qdAvaIntro.
+global AVA_QUEST_INTRO_ON = 1 `0 in the tests
+global QD_AVA = 0 `1 while she is the one in the talk
+global AVA_PREF_QUESTS = 9027 `1 once she has said it. it must not move.
+global QS_BUMP_MOST = 7
+global QS_SWIM_ID = 0 `the quest that is swimming in, or 0
+global QS_SWIM_MS = 0 `when it set off
+global QS_SWIM_TIME = 1200 `how long it takes to get there, in milliseconds
+global QS_SWIM_SPRITE = 0
 global QS_PREF = 5400
-global dim QS_TEST_PREFS(12) `what fish_tests_qboard makes those preferences say. a global dim in a test file is never made.
+` WHAT IS GIVEN WAITS (Chris, 2026-11-12: "when we get rewards, there needs to be a little more time after the board
+` flips back"). a quest that is done is counted as the board turns back, but its box pops, and it gives what it
+` said, QS_PAY_WAIT milliseconds after the game's board is up again. see qsPay.
+global QS_PAY_MS = -1 `when it is given, or -1
+global QS_PAY_ID = 0
+global QS_PAY_KIND = 0
+global QS_PAY_FROM = 0 `1 when it was in the stack
+global QS_PAY_WAIT = 650
+global dim QS_TEST_PREFS(100) `what fish_tests_qboard makes those preferences say. a global dim in a test file is never made.
 
 ` WHAT A QUEST GIVES. it is picked from the seed of the game, the quest and its level, when the quest turns up.
 ` nothing is for good: like the ladder, it is all for the game that is being played.
-global QB_REWARD_MOVES = 0 `the moves of the game so far are halved
-global QB_REWARD_MULT = 1 `the multiplier is doubled
-global QB_REWARD_ROUND = 2 `every point that the round still needs
-global QB_REWARD_KINDS = 3
+` they come in two tiers (Chris, 2026-11-11: "Win-Round or Half Move or Double mult are all really strong. Lets add
+` some simplier ones"). an easy quest gives a small one, and a hard one a big one. see qsRewardRoll.
+global QB_REWARD_MOVES = 0 `big: the moves of the game so far are halved
+global QB_REWARD_MULT = 1 `big: the multiplier is doubled
+global QB_REWARD_ROUND = 2 `big: every point that the round still needs
+global QB_REWARD_LESS = 3 `3 moves come off the count. see qsRewardMoves.
+global QB_REWARD_ADD = 4 `1 more on the multiplier. see qsRewardMult.
+global QB_REWARD_LIGHT = 5 `one more light kept for the angler. see ANGLER_BANKED.
+global QB_REWARD_LESS2 = 6 `5 moves
+global QB_REWARD_ADD2 = 7 `2 more on the multiplier
+global QB_REWARD_LESS3 = 8 `8 moves
+global QB_REWARD_ADD3 = 9 `3 more on the multiplier
+global QB_REWARD_CALM = 10 `for QB_CALM_TURNS turns, only three kinds of fish drop in. see CALM WATER.
+global QB_REWARD_SCHOOL = 11 `every fish of the most common kind turns one way and swims off as a school. see A SCHOOL.
+global QB_REWARD_POINTS = 12 `QS_POINTS of the place in the stack, set when the quest turned up. see POINTS.
+global QB_REWARD_KINDS = 13
+` NEW REWARDS (Chris, 2026-11-16). which steps they come on is in qsRewardRoll.
+` CALM WATER: the three kinds that there are most of on the board, as it is given, are the only ones that drop in, for
+`   the next QB_CALM_TURNS swaps and everything that they set off (getRandomValue). fewer kinds fall together more.
+` A SCHOOL ("all fish of a certain type face the same direction and swim away ... a big clear moment"): the kind that
+`   there is most of, of the ones that can be in a school, turns to face the way that most of it faces already, and
+`   QB_SCHOOL_WAIT later every fish of it pops as one forced group, FORCE_SENT_SCHOOL, which schoolJudge lets be a school.
+` POINTS ("a bunch of points, but decided on upfront based on when it was earned"): a share of the round that is being
+`   played when the quest turns up (qsPointsFor), kept with it in QS_POINTS, and saved with the stack.
+global QB_CALM_TURNS = 3
+global QB_CALM_LEFT = 0 `swaps that are still calm
+global QB_CALM_SWAPPED = 0 `1 when a swap has been made since the board was last still
+global dim QB_CALM_KIND(3)
+global QB_SCHOOL_AT = -1 `when the school sets off, or -1
+global QB_SCHOOL_KIND = 0
+global QB_SCHOOL_WAIT = 700
+global dim QS_POINTS(4) `what POINTS gives, for each place in the stack
+global QS_PAY_POINTS = 0
+global dim QS_POOL(8) `the rewards that a step can give, while one is picked
+global QS_POOL_N = 0
+global QD_REWARD_POINTS = 0
+` A LITTLE AT A TIME (Chris, 2026-11-16: "the rewards are still generous too quickly, we should scale them back a
+` ways. A 'win round' should almost never happen. We can do things like, -3 moves, +3 mult"). how hard a quest is
+` (its level, and one more for Shark) picks a step: 1 and 2 give -3 moves, +1 mult or a light, 3 and 4 give -5 moves,
+` +2 mult or a light, and from 5, -8 moves, +3 mult or a light. from QB_REWARD_BIG_AT one in QB_REWARD_BIG_ONE is a
+` big one instead, halving the moves or doubling the multiplier, and from QB_REWARD_ROUND_AT one in
+` QB_REWARD_ROUND_ONE wins the round. see qsRewardRoll.
+` the multiplier and the points come in the way that they do in play (Chris: "for rewards on mult or score, we should
+` use the progress bar mechanics"): each 1 on the multiplier is a "+1" that rises into its bar (qsMultUp), and the
+` points of a round fly into the round's bar in shares.
+global QB_REWARD_BIG_ONE = 10
+global QB_REWARD_ROUND_AT = 7
+global QB_REWARD_ROUND_ONE = 25
+global QB_REWARD_BIG_AT = 5 `how hard a quest has to be for a big one to be possible: its level, and one more for Shark. see A LITTLE AT A TIME.
 remstart
     THE KINDS OF PUZZLE (Chris, 2026-11-09: "lets adapt some of the other quests to this new structure. Lets do
     shark and wake"). a quest that has no puzzle of its own yet plays Hatch's.
 
-    SHARK. Finn is on the quest board, a cell of it, not a fish. after every swap he swims a cell toward the cursor,
+    SHARK. Finn is on the quest board, a cell of it, not a fish. after every swap he swims QB_SHARK_SPEED cells toward
+    what it popped (two since Chris, 2026-11-16: "the shark quest is still too easy"; with one, a pop on the far side
+    of the board always outran him): the middle of the fish that the swap's first look popped, QB_SHARK_TO (Chris,
+    2026-11-16: "the shark should move towards the pop, not the cursor". he used to follow the cursor as the board
+    went still, and a cursor moved while the fish fell steered him). the old wording below says cursor,
     the way that the shark of the game's board does, and a pop next to him, corners too (QB_SHARK_REACH), is a pop
     that he eats, and the puzzle is lost. it is done after QB_SHARK_NEED swaps that he did not eat from. the cursor
     ends a swap on the cell that it swapped into, so which side a swap is made from is where he goes. the puzzle is
@@ -228,12 +360,124 @@ remstart
     them up, so the order of things matters. glow is kept in QUEST_SPOT.
 
     ANY PUZZLE is lost when no swap that pops is left, and it is not done.
+
+    FOUR MORE (Chris, 2026-11-12: "lets try" Glass Fish, some of the boards that are a picture, Protected, and
+    "prototype out Echo"; "a clear elimination like the ava puzzles at the end").
+
+    GLASS FISH. Crystal is on the board, a fish that matches nothing and cannot be swapped (questLocksCell). she
+    falls when what is under her pops, and a fall of more than one cell at a time shatters her. she is lowered to the
+    floor. the answer is made with a group across the floor under her for every cell that she comes down, so she
+    falls one cell at a time, and the last swap puts her on the floor.
+
+    PROTECTED. Angela. some of the fish have a ring, and the board is cleared of every other fish. a ringed fish that
+    pops loses it. the ringed fish on the floor are the board that the answer is made backwards from.
+
+    LANTERN. Wick (Chris, 2026-11-16: "I liked the lantern one from the v1 system, maybe we try adapting that into
+    this seeded thing"). pulled from the quests that come the same day ("the latern mode is not working for me. Lets
+    drop it for now"): it is past QS_READY_N, and only the debug window offers it. every step of the cursor burns a step of his light, a swap that pops fills it again, and
+    the cursor has to come to three pearls before it goes out. every swap on a quest board pops, so it is the walks
+    between swaps that the light is for. the answer is made the way that Hatch's is, and then the pearls go on cells
+    that its cursor comes to, as far apart as they can be, and the light is the longest walk of the answer between
+    two swaps, and a swap, with QB_LAMP_SLACK more on the easy levels (qbLanternPlan). the cursor comes in on the
+    floor in the middle, the way that it always does.
+
+    CLEAR. Dash ("an elimination quest that is just 'get rid of everything in under X moves'"). every fish has to
+    go, in no more than QB_CLEAR_MAX swaps. it is made the way that Protected's is, with no rings, and the swaps are
+    the answer's, with one or two more on the easy levels (qbClearMaxFor).
+
+    ECHO. a ghost makes every swap again, QB_ECHO_LAG swaps later, in the same two cells, whatever is in them, and
+    whether or not it pops. QB_ECHO_NEED of its swaps have to pop. a ghost is hard to make backwards, so this puzzle
+    is found forwards: a full board with no group, and swaps that pop, picked one after another, the ones that make
+    the ghost's next swap pop when there are any (qgEchoMake).
 remend
 global QB_KIND_HATCH = 1
 global QB_KIND_SHARK = 2
 global QB_KIND_WAKE = 3
+global QB_KIND_GLASS = 4
+` 5 was Totem, which is gone (Chris, 2026-11-16)
+global QB_KIND_PROTECT = 6
+global QB_KIND_ECHO = 7
+global QB_KIND_LANTERN = 8
+global QB_KIND_CLEAR = 9
+global QB_KIND_TURNS = 10
+global QS_READY_N = 7 `how many quests have a puzzle and come. see qsReady: Echo and Lantern, the eighth and ninth, do not.
+
+remstart
+    THE TURNS. Tempo, a turtle (Chris, 2026-11-16: "a clock turn order of special moves we MUST make. So like
+    on turn one, we use regular swap, but we see that on turn 2 we MUST use shift, then turn 3 is regular again, and
+    they ping pong"). the moves of the puzzle come in an order that is set, and is shown over the board: a round dot
+    for a swap, and a long one for a shift. on a shift's turn the swap key is a shift (Chris: "it is the regular
+    move"): toward a side, the whole row slides one cell that way, and the fish at the end comes round to the other
+    end, the way that the shift card does; up or down, the column. the gaps go along with the fish (Chris, 2026-11-16:
+    "shifting should work even if there are gaps, it just moves the fish into the gap"), and then a fish with nothing
+    under it falls. a column turns its pile of fish instead (Chris: "up/down swaps don't really do anything"): up, every
+    fish goes up one and the top one goes to the bottom; down, the other way round. sliding the gaps over the top of a
+    column did nothing that the fall did not undo. every move has to pop, a shift as much as a swap, and the pop may come from the fall. the puzzle
+    is done when every turn has been made. QB_TURN_AT is how many have been.
+
+    it is found forwards, the way that Echo's is (qgTurnsMake): a board full to one under the top, with no group, and
+    for every turn a move of its kind that pops. on the harder levels, of those, one that leaves the next turn the
+    fewest moves that pop, but at least one. the order ping pongs on the easy levels, and is mixed after that, never
+    three of a kind in a row.
+remend
+global QB_TURN_SWAP = 0
+global QB_TURN_SHIFT = 1
+global dim QB_TURN_KIND(24) `what every turn is, from the first
+global QB_TURN_AT = 0 `the turns that have been made
+global QB_TURN_MOST = 10 `the most turns that a puzzle has
+global dim QB_SHIFT_WAS(24) `a line, while it is slid
+global dim QB_SHIFT_BOARD(100) `the game's board, while a shift is tried on it. see qbShiftPops.
+global dim QB_GT2(400) `the board that is being made, while a shift is tried on it. see qgTurnsCands.
+global dim QB_FALL_CELL(100) `the fish that fall after a shift, while they are seen to. see qbShiftFall.
+global dim QB_PILE_ROW(24) `the rows of the fish of a column, from the top, while its pile is turned
+global dim QB_PILE_FACE(24)
+
+global QB_GLASS_ROW = 0 `the row that Crystal was last seen on
+global QB_GLASS_FROM = 0 `and the row that she started on
+global QB_GLASS_LIFTS = 3 `cells that the answer brings her down
+global QB_GLASS_X = 0 `her column, while a puzzle is made
+` when she shatters, her cell is left empty, and the pieces of her fly out from where she was (qbDrawShards)
+global QB_SHATTER_MS = -1
+global QB_SHATTER_X# = 0
+global QB_SHATTER_Y# = 0
+global QB_SHATTER_TIME = 1100
+global QB_SHARD_N = 14
+global QB_CLEAR_FROM = 0 `the fish that a board that is cleared has to lose, as it starts
+global QB_PROT_N = 2 `how many fish have rings
+global dim QB_PEARL(3) `the cells of Wick's pearls
+global dim QB_PEARL_LIT(3)
+global QB_LAMP = 0 `steps of light left
+global QB_LAMP_FULL = 6 `and how many a full light is
+global QB_CLEAR_MAX = 6 `the swaps that Dash gives
+global QB_CLEAR_USED = 0
+global dim QB_UNDO_EXTRA(40) `the light and the pearls, or the swaps used, before every swap
+global QB_ECHO_LAG = 2
+` THE GHOST'S SWAP IS SEEN (Chris, 2026-11-16: "echo's swaps need to be animated"). its two fish slide past each other
+` for QB_ECHO_ANIM_TIME, the way that the cursor's do, and only then trade places and are looked at. nothing can be
+` swapped while they slide (puzzleBlocksSwap), and undo or start over stops it where it is (qbEchoAnimStop).
+global QB_ECHO_ANIM_MS = -1 `when the slide started, or -1
+global QB_ECHO_ANIM_A = 0
+global QB_ECHO_ANIM_B = 0
+global QB_ECHO_ANIM_TIME = 320
+global QB_ECHO_NEED = 2
+global QB_ECHO_N = 0 `the swaps that the player has made, which the ghost makes again
+global dim QB_ECHO_A(48)
+global dim QB_ECHO_B(48)
+global QB_ECHO_DONE = 0 `the ghost's swaps that have popped
+global QB_ECHO_DUE = 0 `1 when the ghost has a swap to make once the board is still
+global QB_GJOINED = 0 `1 once the glow joins the edges, while a puzzle is checked
+global QB_GECHO = 0 `the ghost's swaps that popped, while a puzzle is checked
+global dim QB_GT(400) `a board kept aside, while the ghost is tried
+global dim QB_GTE(400)
+global dim QB_GINIT(400)
+global dim QB_GCAND(400) `swaps that pop, while one is picked: the first cell, and the side, as cell * 2 + side
+global QB_GCAND_SHIFT = 100000 `a shift, in QB_GCAND: this, and its line as line * 4 + way. see qgTurnsCands.
+global dim QB_UNDO_ECHO(40)
 global QB_MODE = 1 `the kind of puzzle that is being made, or played
 global QB_SHARK_REACH = 1
+global QB_SHARK_SPEED = 2 `cells that Finn swims for every swap. see qbSharkSwim.
+global QB_SHARK_TO = -1 `the middle of what the last swap popped, which he swims toward, or -1
+global QB_GPOP_AT = -1 `and the same, on the board that is being made: the middle of what qgResolve's first look popped
 global QB_SHARK_NEED = 4
 global QB_SHARK_START = 0 `the cell that Finn starts on
 global QB_SHARK_AT = 0 `and the cell that he is on
@@ -282,6 +526,17 @@ global dim QD_ASKED(8) `1 for a question that has been asked, this time
 global dim QD_MET(40) `1 for every quest whose talk has been had, this game
 global QD_DO_TAKE = -1
 global QD_DO_LATER = -2
+global QD_DO_BACK = -3 `back to the puzzle, on the quest's board
+global QD_DO_LEAVE = -4 `leave the quest's board
+global QD_DO_CLAIM = -5 `the puzzle is done: take what it gives, and go back to the game
+` what the talk is for: QD_MODE_OFFER at the stack, where the quest is offered, QD_MODE_ASK on the quest's board,
+` when the player has questions, and QD_MODE_WON when the puzzle is done. see THE WAY OUT.
+global QD_MODE_OFFER = 0
+global QD_MODE_ASK = 1
+global QD_MODE_WON = 2
+global QD_MODE_AVA = 3 `Ava says what a quest is. see AVA SAYS WHAT A QUEST IS.
+global QD_MODE = 0
+global QD_REWARD_KIND = 0 `what the quest of the talk gives
 global QD_REWARD_TEXT = 0 `what the quest gives, in the corner of the box
 global QD_PICK_SPRITE = 0 `the bar behind the line of the list that is picked
 global QD_BOX_Y = 162
@@ -293,3 +548,8 @@ global QD_FADE_TWEEN_ID = 0
 global dim QD_ASK$(8)
 global dim QD_ANS$(8)
 global QD_ASK_N = 0
+` THE SAME RULES (Chris, 2026-11-12: "not every quest needs to show the same stuff once the player has done a quest
+` with one character"). the questions that every quest board answers the same way, whoever asks them: the game
+` waits, a swap has to pop, undo, and the way out. once any quest has been finished, in any game (QUEST_EVER_DONE),
+` they are not on the list any more, and only the ones about this quest's own puzzle are. see qdMenu.
+global dim QD_ASK_SAME(8) `1 for a question of the same rules

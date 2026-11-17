@@ -12,36 +12,8 @@ setup_qboard:
     ` FISH_QUEST1 brings the old ones of fish_headers_quests back, for a look at them.
     QUEST2_ON = 1
     if is env set("FISH_QUEST1") then QUEST2_ON = 0
-
-    ` the two keys of the puzzle, where the list of moves is, the same as a move's key and name. see THE BUTTONS OF THE PUZZLE.
-    for qbSetI = 0 to 1
-        reserve text id(QB_BTN_KEY_TEXT(qbSetI))
-        if qbSetI = 0
-            text QB_BTN_KEY_TEXT(qbSetI), MOVE_LIST_KEY_X, ABILITY_ROWS_Y + 10, SCORE_FONT, "{move1}"
-        else
-            text QB_BTN_KEY_TEXT(qbSetI), MOVE_LIST_KEY_X, ABILITY_ROWS_Y - 8, SCORE_FONT, "{move2}"
-        endif
-        order text QB_BTN_KEY_TEXT(qbSetI), ORDER_HUD_TEXT
-        enable rich text QB_BTN_KEY_TEXT(qbSetI)
-        set text offset QB_BTN_KEY_TEXT(qbSetI), .5, .5
-        size text y QB_BTN_KEY_TEXT(qbSetI), 16
-        enable text drop shadow QB_BTN_KEY_TEXT(qbSetI), 2, -2, rgb(0, 0, 0)
-        hide text QB_BTN_KEY_TEXT(qbSetI)
-
-        reserve text id(QB_BTN_NAME_TEXT(qbSetI))
-        if qbSetI = 0
-            text loc QB_BTN_NAME_TEXT(qbSetI), MOVE_LIST_NAME_X, ABILITY_ROWS_Y + 9, SCORE_FONT, "quest.q2.undo"
-        else
-            text loc QB_BTN_NAME_TEXT(qbSetI), MOVE_LIST_NAME_X, ABILITY_ROWS_Y - 9, SCORE_FONT, "quest.q2.restart"
-        endif
-        order text QB_BTN_NAME_TEXT(qbSetI), ORDER_HUD_TEXT
-        set text offset QB_BTN_NAME_TEXT(qbSetI), 0, .5
-        size text x QB_BTN_NAME_TEXT(qbSetI), MOVE_LIST_NAME_WIDTH, .1, HUD_LIST_SCALE#
-        color text QB_BTN_NAME_TEXT(qbSetI), rgb(140, 210, 255)
-        enable text drop shadow QB_BTN_NAME_TEXT(qbSetI), 2, -2, rgb(0, 0, 0)
-        hide text QB_BTN_NAME_TEXT(qbSetI)
-        QB_BTN_PUNCH_MS(qbSetI) = -1
-    next
+    QB_SFX_CANCEL = tideLoadSound("Fish/Audio/quest-cancel", SFX_GROUP_SFX, 0)
+    QB_SFX_GLASS = tideLoadSound("Fish/Audio/glass-break", SFX_GROUP_SFX, 0)
 
     ` the stack: for each place in it, its box, its pickup, and what it gives in a box beside it. see THE STACK.
     for qbSetI = 0 to QS_MAX - 1
@@ -66,7 +38,7 @@ setup_qboard:
 
         reserve text id(QS_LABEL_TEXT(qbSetI))
         text loc QS_LABEL_TEXT(qbSetI), 0, 0, SCORE_FONT, "quest.q2.reward.moves"
-        set text wrap QS_LABEL_TEXT(qbSetI), 24 `two lines, the way that the ladder's box has them
+        set text wrap QS_LABEL_TEXT(qbSetI), 32 `two lines, over the pickup. see qsDrawBox.
         set text align QS_LABEL_TEXT(qbSetI), .5
         order text QS_LABEL_TEXT(qbSetI), ORDER_HUD_TEXT
         set text offset QS_LABEL_TEXT(qbSetI), .5, .5
@@ -101,6 +73,11 @@ setup_qboard:
     hide sprite QD_PICK_SPRITE
     reserve tween id(QD_FADE_TWEEN_ID)
     create basic tween QD_FADE_TWEEN_ID, 0, 0, 1, 0
+    ` the one that is swimming in. see A QUEST SWIMS IN.
+    reserve sprite id(QS_SWIM_SPRITE)
+    sprite QS_SWIM_SPRITE, 0, 0, 1
+    order sprite QS_SWIM_SPRITE, ORDER_QUEST_ICON
+    hide sprite QS_SWIM_SPRITE
     QS_SPRITES_MADE = 1
 return
 
@@ -114,20 +91,47 @@ function qbEnter(qbEnterId)
     QB_QUEST = qbEnterId
     qbKeep()
     QB_PHASE = 1
+    QB_BACK_DUE = 0
     QB_SPIN_MS = game ms()
     QB_SPIN_SWAPPED = 0
     tidePlaySound(EXTINCT_SFX_FLIP, .9, 0)
 endfunction
 
 
-` the player is leaving the quest board: turn it back
+` the talk was had over the quest's board, and the quest was not taken: turn back, now or once the turn over is done.
+` see THE BOARD TURNS AS THE TALK OPENS.
+function qbNotNow()
+    if QB_PHASE = 1 then QB_BACK_DUE = 1
+    if QB_PHASE = 2 then qbLeaveWith(QB_SFX_CANCEL)
+endfunction
+
+
+` the player is leaving the quest board: turn it back, with the swell that it turned over with
 function qbLeave()
+    qbLeaveWith(EXTINCT_SFX_FLIP)
+endfunction
+
+` and with a sound of its own: the cancel, when the quest was not finished (Chris, 2026-11-16: "a different chord
+` to signal canceled")
+function qbLeaveWith(qblwSfx)
     if QB_PHASE <> 2 then exitfunction
     QB_PHASE = 3
-    qbBtnOut()
+    qbHintsOut()
     QB_SPIN_MS = game ms()
     QB_SPIN_SWAPPED = 0
-    tidePlaySound(EXTINCT_SFX_FLIP, .9, 0)
+    tidePlaySound(qblwSfx, .9, 0)
+endfunction
+
+
+` the player leaves the quest's board, by the X, the second move key, the talk or the pause menu. a puzzle that is
+` done is left by taking what it gives, in its talk, so it cannot be left this way.
+function qbQuit()
+    if QB_PHASE <> 2 then exitfunction
+    if QB_WON then exitfunction
+    if QUEST_ACCEPT_MS >= 0 then exitfunction `the swap onto the X, or onto the one who talks, is playing
+    if QD_ON then qdBubbleClose()
+    questSay(loc$("quest.say.dropped"), rgb(170, 180, 200))
+    qbLeaveWith(QB_SFX_CANCEL)
 endfunction
 
 
@@ -202,8 +206,13 @@ function qbSwapIn()
         CARDS(qbsI).uses = 0
         CARDS(qbsI).obtained = 0
     next
+    ` and the special moves are put away. frame_move_ability_render only draws the ones that are in a slot, so their
+    ` names and keys are hidden here, or they would stay as they were.
     for qbsI = 0 to MOVE_ABILITY_BINDINGS_LENGTH - 1
         MOVE_ABILITY_BINDINGS(qbsI).assigned = 0
+        set text alpha MOVE_ABILITY_BINDINGS(qbsI).titleTextId, 0
+        set text alpha MOVE_ABILITY_BINDINGS(qbsI).keyTextId, 0
+        set text alpha MOVE_ABILITY_BINDINGS(qbsI).timerTextId, 0
     next
 
     ` nothing on the quest board can end the round, and the things around the board belong to the game
@@ -249,7 +258,8 @@ function qbLay()
     qblLast = CELL_COUNT - 1
     for qblI = 0 to qblLast
         TIDE_BANKED(qblI) = 0
-        puzzlePut(qblI, QB_START_G(qblI))
+        puzzlePut(qblI, QB_START_G(qblI) mod QB_RAINBOW_MARK)
+        if QB_START_G(qblI) >= QB_RAINBOW_MARK then puzzleFishSet(qblI, 4)
         QUEST_MARK(qblI) = QB_START_GE(qblI)
         QUEST_SPOT(qblI) = 0
     next
@@ -260,9 +270,26 @@ function qbLay()
     QB_SHARK_AT = QB_SHARK_START
     QB_SHARK_DONE = 0
     QB_SHARK_SWAPS = 0
+    QB_SHARK_TO = -1
     QB_SHARK_GX# = getCellX(QB_SHARK_AT mod CELL_COLUMN_COUNT)
     QB_SHARK_GY# = getCellY(QB_SHARK_AT / CELL_COLUMN_COUNT)
     QB_WAKE_JOINED = 0
+    QB_GLASS_ROW = 0
+    qblGlass = questFindKind(TEX_GLASS_FISH)
+    if qblGlass >= 0 then QB_GLASS_ROW = qblGlass / CELL_COLUMN_COUNT
+    QB_GLASS_FROM = QB_GLASS_ROW
+    QB_SHATTER_MS = -1
+    QB_ECHO_N = 0
+    QB_ECHO_DONE = 0
+    QB_ECHO_DUE = 0
+    qbEchoAnimStop()
+    QB_LAMP = QB_LAMP_FULL
+    QB_CLEAR_USED = 0
+    QB_TURN_AT = 0
+    for qblP = 0 to 2
+        QB_PEARL_LIT(qblP) = 0
+    next
+    QB_CLEAR_FROM = qbFishLeft()
     QB_STUCK_DUE = 0
     QB_LOST = 0
     QB_WON = 0
@@ -292,7 +319,186 @@ function qbShowProgress()
         qbspReach = qbWakeReach()
         questProgress(qbspReach, CELL_COLUMN_COUNT)
     endif
+    if QB_MODE = QB_KIND_GLASS
+        questProgress(QB_GLASS_ROW - QB_GLASS_FROM, CELL_ROW_COUNT - 1 - QB_GLASS_FROM)
+    endif
+    if QB_MODE = QB_KIND_PROTECT or QB_MODE = QB_KIND_CLEAR
+        qbspLeft = qbFishLeft()
+        questProgress(QB_CLEAR_FROM - qbspLeft, QB_CLEAR_FROM)
+    endif
+    if QB_MODE = QB_KIND_ECHO
+        questProgress(QB_ECHO_DONE, QB_ECHO_NEED)
+    endif
+    if QB_MODE = QB_KIND_LANTERN
+        questProgress(QB_PEARL_LIT(0) + QB_PEARL_LIT(1) + QB_PEARL_LIT(2), 3)
+    endif
+    if QB_MODE = QB_KIND_TURNS
+        questProgress(QB_TURN_AT, QB_STEPS)
+    endif
 endfunction
+
+
+` the fish on the board that have to go, for a board that is cleared: all of them but the ringed ones
+function qbFishLeft()
+    qbflN = 0
+    qbflLast = CELL_COUNT - 1
+    for qbflI = 0 to qbflLast
+        if CELLS(qbflI).value > 0
+            if QUEST_MARK(qbflI) = 0 then qbflN = qbflN + 1
+        endif
+    next
+endfunction qbflN
+
+` 1 when the board has been cleared of all but what is kept: every ringed fish
+function qbLeftIsRight()
+    qblrN = 0
+    qblrLast = CELL_COUNT - 1
+    for qblrI = 0 to qblrLast
+        if CELLS(qblrI).value > 0
+            qblrN = qblrN + 1
+            if QB_MODE = QB_KIND_PROTECT
+                if QUEST_MARK(qblrI) = 0 then exitfunction 0
+            endif
+        endif
+    next
+    if QB_MODE = QB_KIND_PROTECT
+        if qblrN <> QB_PROT_N then exitfunction 0
+    endif
+    if QB_MODE = QB_KIND_CLEAR and qblrN > 0 then exitfunction 0
+endfunction 1
+
+` where Crystal is now. a fall of more than a cell since she was last looked at shatters her, the way that the puzzle's
+` check has it (qgGlassDrop): the board is looked at once for every time that the fish fall.
+function qbGlassLook()
+    qbglAt = questFindKind(TEX_GLASS_FISH)
+    if qbglAt < 0
+        qbLose(-1, loc$("quest.say.shattered"), 5)
+        exitfunction
+    endif
+    qbglRow = qbglAt / CELL_COLUMN_COUNT
+    if qbglRow - QB_GLASS_ROW > 1
+        qbLose(qbglAt, loc$("quest.say.shattered"), 5)
+        qbShatter(qbglAt)
+    endif
+    QB_GLASS_ROW = qbglRow
+endfunction
+
+` Crystal breaks: a flash, her pieces, a ring through the water, and her cell is empty. what is over her falls into
+` it, the next time that the board is looked at. a swap taken back, or starting over, puts her back.
+function qbShatter(qbshAt)
+    QB_SHATTER_MS = game ms()
+    QB_SHATTER_X# = sprite x(CELLS(qbshAt).spriteId)
+    QB_SHATTER_Y# = sprite y(CELLS(qbshAt).spriteId)
+    puzzlePut(qbshAt, 0)
+    spawnShockwave(qbshAt mod CELL_COLUMN_COUNT, qbshAt / CELL_COLUMN_COUNT, .8, 0)
+    spawnBubbles(QB_SHATTER_X#, QB_SHATTER_Y#, CELL_SIZE / 2, 14, 0, rgb(200, 235, 255))
+    tidePlaySound(QB_SFX_GLASS, .8, 0) `little bells running down, that ring on (Chris, 2026-11-16: the ping was "too abrupt")
+endfunction
+
+` the pieces of Crystal: slivers of glass that fly out, turn over and over as they go, fall, and fade, and a flash
+` where she was, for the first moment
+function qbDrawShards()
+    if QB_SHATTER_MS < 0 then exitfunction
+    qbdsAge# = game ms() - QB_SHATTER_MS
+    if qbdsAge# >= QB_SHATTER_TIME
+        QB_SHATTER_MS = -1
+        exitfunction
+    endif
+    qbdsT# = qbdsAge# / QB_SHATTER_TIME
+    ` she swells, white, and is gone
+    qbdsFlash# = 1 - qbdsAge# / 180
+    if qbdsFlash# > 0
+        questIconAt(TEX_GLASS_FISH, QB_SHATTER_X#, QB_SHATTER_Y#, CELL_ART_SIZE * (2 - qbdsFlash#), rgb(255, 255, 255, 255 * qbdsFlash#))
+    endif
+    qbdsFade# = 1 - qbdsT# * qbdsT#
+    qbdsOut# = 1 - (1 - qbdsT#) * (1 - qbdsT#) * (1 - qbdsT#)
+    for qbdsI = 0 to QB_SHARD_N - 1
+        ` every piece has its own way out, speed, size and spin, from its number, so that it is the same every frame
+        qbdsWay# = qbdsI * 6.2832 / QB_SHARD_N + sin(qbdsI * 12.9898) * .35
+        qbdsFar# = CELL_SIZE * (1.3 + 1.2 * abs(sin(qbdsI * 78.233)))
+        qbdsX# = QB_SHATTER_X# + cos(qbdsWay#) * qbdsFar# * qbdsOut#
+        qbdsY# = QB_SHATTER_Y# + sin(qbdsWay#) * qbdsFar# * qbdsOut# + CELL_SIZE * 1.2 * qbdsT# * qbdsT#
+        qbdsLong# = (5 + (qbdsI mod 3) * 3) * (1 - qbdsT# * .5)
+        qbdsSpin# = qbdsWay# + qbdsT# * (6 + (qbdsI mod 4) * 3)
+        if qbdsI mod 2 then qbdsSpin# = -qbdsSpin#
+        qbdsTint = rgb(220, 245, 255, 255 * qbdsFade#)
+        if qbdsI mod 3 = 0 then qbdsTint = rgb(160, 215, 255, 255 * qbdsFade#)
+        questIconTurned(TEX_PIXEL, qbdsX#, qbdsY#, 3, qbdsLong#, qbdsSpin#, qbdsTint)
+    next
+endfunction
+
+` the ghost makes the swap of QB_ECHO_LAG swaps ago again, in the same two cells, the way that qgEchoGhost does for
+` the puzzle that is made. 1 if it pops: then the board is looked at again.
+function qbEchoGhost()
+    qbegN = QB_ECHO_N - QB_ECHO_LAG
+    if qbegN < 1 then exitfunction 0
+    qbegA = QB_ECHO_A(qbegN)
+    qbegB = QB_ECHO_B(qbegN)
+    if CELLS(qbegA).value = 0 or CELLS(qbegB).value = 0 then exitfunction 0
+    ` the two fish slide first. see THE GHOST'S SWAP IS SEEN.
+    QB_ECHO_ANIM_A = qbegA
+    QB_ECHO_ANIM_B = qbegB
+    QB_ECHO_ANIM_MS = game ms()
+endfunction 1
+
+` the ghost's two fish slide past each other, every frame, and trade places when they get there. the board is looked
+` at again then, whether the swap pops or not, so that it is judged once it is still.
+function qbEchoAnimStep()
+    qbeasAge# = game ms() - QB_ECHO_ANIM_MS
+    qbeasTime# = QB_ECHO_ANIM_TIME
+    qbeasP# = qbeasAge# / qbeasTime#
+    qbeasA = QB_ECHO_ANIM_A
+    qbeasB = QB_ECHO_ANIM_B
+    if qbeasP# >= 1
+        QB_ECHO_ANIM_MS = -1
+        qbeasPops = qbEchoTrade(qbeasA, qbeasB)
+        REQUEST_COMBO_CHECK = 1
+        exitfunction
+    endif
+    qbeasE# = qbeasP# * qbeasP# * (3 - 2 * qbeasP#)
+    qbeasAX# = getCellX(qbeasA mod CELL_COLUMN_COUNT)
+    qbeasAY# = getCellY(qbeasA / CELL_COLUMN_COUNT)
+    qbeasBX# = getCellX(qbeasB mod CELL_COLUMN_COUNT)
+    qbeasBY# = getCellY(qbeasB / CELL_COLUMN_COUNT)
+    ` they bow out to the sides as they pass, so that the two can be told apart
+    qbeasBow# = sin(qbeasP# * 3.14159) * CELL_SIZE * .18
+    qbeasSideX# = 0
+    qbeasSideY# = 0
+    if abs(qbeasAX# - qbeasBX#) > .5 then qbeasSideY# = qbeasBow#
+    if abs(qbeasAY# - qbeasBY#) > .5 then qbeasSideX# = qbeasBow#
+    position sprite CELLS(qbeasA).spriteId, qbeasAX# + (qbeasBX# - qbeasAX#) * qbeasE# + qbeasSideX#, qbeasAY# + (qbeasBY# - qbeasAY#) * qbeasE# - qbeasSideY#
+    position sprite CELLS(qbeasB).spriteId, qbeasBX# + (qbeasAX# - qbeasBX#) * qbeasE# - qbeasSideX#, qbeasBY# + (qbeasAY# - qbeasBY#) * qbeasE# + qbeasSideY#
+endfunction
+
+` a slide that is cut short puts the two fish back on their cells
+function qbEchoAnimStop()
+    if QB_ECHO_ANIM_MS < 0 then exitfunction
+    QB_ECHO_ANIM_MS = -1
+    updateCell(CELLS(QB_ECHO_ANIM_A))
+    updateCell(CELLS(QB_ECHO_ANIM_B))
+endfunction
+
+` the ghost's two fish trade places. 1 when that pops something.
+function qbEchoTrade(qbegA, qbegB)
+    if CELLS(qbegA).value = 0 or CELLS(qbegB).value = 0 then exitfunction 0
+    qbegKeep = CELLS(qbegA).value
+    CELLS(qbegA).value = CELLS(qbegB).value
+    CELLS(qbegB).value = qbegKeep
+    swapCellStacks(qbegA, qbegB)
+    updateCell(CELLS(qbegA))
+    updateCell(CELLS(qbegB))
+    create basic tween CELLS(qbegA).scaleWaveTweenId, 1.25, 1, 200, 0
+    create basic tween CELLS(qbegB).scaleWaveTweenId, 1.25, 1, 200, 0
+    qbegPops = 0
+    qbegSize = countFishGroup(qbegA, CELLS(qbegA).value, 3)
+    if qbegSize >= 3 then qbegPops = 1
+    qbegSize = countFishGroup(qbegB, CELLS(qbegB).value, 3)
+    if qbegSize >= 3 then qbegPops = 1
+    if qbegPops = 0 then exitfunction 0
+    QB_ECHO_DONE = QB_ECHO_DONE + 1
+    questSayAt(qbegA, loc$("quest.say.echo"), rgb(200, 150, 255))
+    REQUEST_COMBO_CHECK = 1
+endfunction 1
 
 
 ` how many columns the glow reaches across, from the left edge, the way that questWakeReach does
@@ -333,17 +539,36 @@ endfunction qbwrBest
 ` 1 when a swap that pops is still there to be made
 function qbAnyMoveLeft()
     qbamLast = CELL_COUNT - 1
+    ` on a shift's turn, only a shift will do. see THE TURNS.
+    qbamShift = qbTurnShifts()
+    if qbamShift
+        for qbamI = 0 to CELL_ROW_COUNT - 1
+            qbamA = qbamI * CELL_COLUMN_COUNT
+            qbamPops = qbShiftPops(qbamA, qbamA + 1)
+            if qbamPops then exitfunction 1
+            qbamPops = qbShiftPops(qbamA + CELL_COLUMN_COUNT - 1, qbamA + CELL_COLUMN_COUNT - 2)
+            if qbamPops then exitfunction 1
+        next
+        for qbamI = 0 to CELL_COLUMN_COUNT - 1
+            qbamPops = qbShiftPops(qbamI, qbamI + CELL_COLUMN_COUNT)
+            if qbamPops then exitfunction 1
+            qbamA = (CELL_ROW_COUNT - 1) * CELL_COLUMN_COUNT + qbamI
+            qbamPops = qbShiftPops(qbamA, qbamA - CELL_COLUMN_COUNT)
+            if qbamPops then exitfunction 1
+        next
+        exitfunction 0
+    endif
     for qbamI = 0 to qbamLast
-        if CELLS(qbamI).value > 0
+        if CELLS(qbamI).value > 0 and CELLS(qbamI).value <> TEX_GLASS_FISH
             qbamX = qbamI mod CELL_COLUMN_COUNT
             if qbamX < CELL_COLUMN_COUNT - 1
-                if CELLS(qbamI + 1).value > 0
+                if CELLS(qbamI + 1).value > 0 and CELLS(qbamI + 1).value <> TEX_GLASS_FISH
                     qbamPops = puzzleSwapPops(qbamI, qbamI + 1)
                     if qbamPops then exitfunction 1
                 endif
             endif
             if qbamI + CELL_COLUMN_COUNT <= qbamLast
-                if CELLS(qbamI + CELL_COLUMN_COUNT).value > 0
+                if CELLS(qbamI + CELL_COLUMN_COUNT).value > 0 and CELLS(qbamI + CELL_COLUMN_COUNT).value <> TEX_GLASS_FISH
                     qbamPops = puzzleSwapPops(qbamI, qbamI + CELL_COLUMN_COUNT)
                     if qbamPops then exitfunction 1
                 endif
@@ -470,6 +695,15 @@ function qbEvent(qbeEv, qbeA, qbeB)
             if QB_MODE = QB_KIND_SHARK
                 QB_SHARK_SWAPS = QB_SHARK_SWAPS + 1
             endif
+            if QB_MODE = QB_KIND_CLEAR then QB_CLEAR_USED = QB_CLEAR_USED + 1
+            if QB_MODE = QB_KIND_TURNS then QB_TURN_AT = QB_TURN_AT + 1
+            ` the ghost will make this swap again
+            if QB_MODE = QB_KIND_ECHO and QB_ECHO_N < 47
+                QB_ECHO_N = QB_ECHO_N + 1
+                QB_ECHO_A(QB_ECHO_N) = qbeA
+                QB_ECHO_B(QB_ECHO_N) = qbeB
+                QB_ECHO_DUE = 1
+            endif
             ` the glow of every cell is a swap shorter
             if QB_MODE = QB_KIND_WAKE
                 qbeLast = CELL_COUNT - 1
@@ -480,7 +714,32 @@ function qbEvent(qbeEv, qbeA, qbeB)
         endif
     endif
 
+    ` Wick: every step burns his light, and the cursor lights a pearl that it comes to
+    if qbeEv = QEV_STEP and QB_MODE = QB_KIND_LANTERN
+        if QB_LOST = 0 and QB_WON = 0 and QB_PHASE = 2
+            QB_LAMP = QB_LAMP - 1
+            for qbeP = 0 to 2
+                if QB_PEARL(qbeP) = qbeB and QB_PEARL_LIT(qbeP) = 0
+                    QB_PEARL_LIT(qbeP) = 1
+                    spawnBubbles(getCellX(qbeB mod CELL_COLUMN_COUNT), getCellY(qbeB / CELL_COLUMN_COUNT), CELL_SIZE / 2, 12, 0, rgb(255, 240, 150))
+                endif
+            next
+            qbShowProgress()
+            if QB_PEARL_LIT(0) + QB_PEARL_LIT(1) + QB_PEARL_LIT(2) >= 3
+                QB_WON = 1
+                QB_WON_MS = game ms()
+            else
+                if QB_LAMP < 0
+                    QB_LAMP = 0
+                    qbLose(qbeB, loc$("quest.say.dark"), 7)
+                endif
+            endif
+        endif
+    endif
+
     if qbeEv = QEV_JUDGE
+        ` a swap that pops fills Wick's light
+        if QB_MODE = QB_KIND_LANTERN and qbeB and QB_LOST = 0 then QB_LAMP = QB_LAMP_FULL
         if QB_MODE = QB_KIND_HATCH
             for qbeE = 1 to QB_EGGS
                 if QB_EGG_DONE(qbeE) = 0
@@ -496,6 +755,21 @@ function qbEvent(qbeEv, qbeA, qbeB)
                     endif
                 endif
             next
+        endif
+        ` the middle of what the swap popped, on its first look, is where Finn swims to
+        if QB_MODE = QB_KIND_SHARK and qbeB
+            qbeSumX = 0
+            qbeSumY = 0
+            qbeN = 0
+            qbeLast = CELL_COUNT - 1
+            for qbeI = 0 to qbeLast
+                if CELLS(qbeI).comboBlownUp
+                    qbeSumX = qbeSumX + qbeI mod CELL_COLUMN_COUNT
+                    qbeSumY = qbeSumY + qbeI / CELL_COLUMN_COUNT
+                    qbeN = qbeN + 1
+                endif
+            next
+            if qbeN > 0 then QB_SHARK_TO = (qbeSumY / qbeN) * CELL_COLUMN_COUNT + qbeSumX / qbeN
         endif
         ` a pop next to Finn is his
         if QB_MODE = QB_KIND_SHARK and QB_LOST = 0
@@ -519,6 +793,19 @@ function qbEvent(qbeEv, qbeA, qbeB)
             qbeReach = qbWakeReach()
             if qbeReach >= CELL_COLUMN_COUNT then QB_WAKE_JOINED = 1
         endif
+        ` Crystal has had her chance to fall since the last look
+        if QB_MODE = QB_KIND_GLASS and QB_LOST = 0
+            qbGlassLook()
+        endif
+        ` a ringed fish that pops is lost
+        if QB_MODE = QB_KIND_PROTECT and QB_LOST = 0
+            for qbeR = 1 to QB_PROT_N
+                qbeAt = questFindMarkPopping(qbeR)
+                if qbeAt >= 0
+                    qbLose(qbeAt, loc$("quest.say.broken"), 6)
+                endif
+            next
+        endif
     endif
 
     if qbeEv = QEV_SETTLE
@@ -537,22 +824,50 @@ function qbEvent(qbeEv, qbeA, qbeB)
                     endif
                 next
             endif
-            ` Finn swims after the cursor, a cell for every swap that he did not eat from
+            ` Finn swims toward what the swap popped, QB_SHARK_SPEED cells for every swap that he did not eat from. not
+            ` toward the cursor, which can move while the fish fall.
             if QB_MODE = QB_KIND_SHARK
                 while QB_SHARK_SWAPS > 0
                     QB_SHARK_SWAPS = QB_SHARK_SWAPS - 1
                     QB_SHARK_DONE = QB_SHARK_DONE + 1
-                    QB_SHARK_AT = qbSharkStep(QB_SHARK_AT, SELECTION_POS.x + SELECTION_POS.y * CELL_COLUMN_COUNT, CELL_COLUMN_COUNT)
+                    if QB_SHARK_TO >= 0 then QB_SHARK_AT = qbSharkSwim(QB_SHARK_AT, QB_SHARK_TO, CELL_COLUMN_COUNT)
                 endwhile
+                QB_SHARK_TO = -1
                 if QB_SHARK_DONE >= QB_SHARK_NEED then qbeWin = 1
             endif
             if QB_MODE = QB_KIND_WAKE
                 qbeWin = QB_WAKE_JOINED
             endif
+            qbeWait = 0
+            if QB_MODE = QB_KIND_GLASS
+                qbGlassLook()
+                if QB_GLASS_ROW = CELL_ROW_COUNT - 1 then qbeWin = 1
+            endif
+            if QB_MODE = QB_KIND_PROTECT or QB_MODE = QB_KIND_CLEAR
+                qbeWin = qbLeftIsRight()
+            endif
+            if QB_MODE = QB_KIND_TURNS
+                if QB_TURN_AT >= QB_STEPS then qbeWin = 1
+            endif
+            ` Dash's swaps ran out, and there are fish left
+            if QB_MODE = QB_KIND_CLEAR and qbeWin = 0 and QB_LOST = 0
+                if QB_CLEAR_USED >= QB_CLEAR_MAX
+                    qbLose(-1, loc$("quest.say.outofswaps"), 8)
+                endif
+            endif
+            ` the ghost's turn, once the board is still after the player's swap. a swap of its that pops is looked
+            ` at like any other, and the board is judged when that is still.
+            if QB_MODE = QB_KIND_ECHO
+                if QB_ECHO_DUE
+                    QB_ECHO_DUE = 0
+                    qbeWait = qbEchoGhost()
+                endif
+                if qbeWait = 0 and QB_ECHO_DONE >= QB_ECHO_NEED then qbeWin = 1
+            endif
+            if qbeWait then qbeWin = 0
             if qbeWin and QB_LOST = 0
                 QB_WON = 1
                 QB_WON_MS = game ms()
-                qbSayWon()
             endif
             ` is it stuck? that is looked at once everything has stopped moving. see qbPlayStep.
             if QB_WON = 0 and QB_LOST = 0 then QB_STUCK_DUE = 1
@@ -585,12 +900,96 @@ function qbEvent(qbeEv, qbeA, qbeB)
                 endif
             next
         endif
+        ` the floor that Crystal is brought down to
+        if QB_MODE = QB_KIND_GLASS
+            questGlowSpan(0, CELL_ROW_COUNT - 1, CELL_COLUMN_COUNT, 1, rgb(120, 255, 170, 60))
+            ` and Crystal herself, who is small and clear
+            qbeGlass = questFindKind(TEX_GLASS_FISH)
+            if qbeGlass >= 0
+                questGlowCell(qbeGlass, rgb(200, 240, 255, 120 + 40 * sin(game ms() * .006)))
+            endif
+            qbDrawShards()
+        endif
+        ` Wick's pearls, and his light, which rides along with the cursor
+        if QB_MODE = QB_KIND_LANTERN
+            for qbeP = 0 to 2
+                ` the pearl sits small in the corner of its cell, over whatever fish is there, so it can always be seen
+                qbePearlOff# = CELL_SIZE * .3
+                if QB_PEARL_LIT(qbeP)
+                    questGlowCell(QB_PEARL(qbeP), rgb(255, 240, 150, 120))
+                    questIconOnCell(QB_PEARL(qbeP), TEX_Q_PEARL, qbePearlOff#, qbePearlOff#, CELL_ART_SIZE * .6, rgb(255, 245, 170, 255))
+                else
+                    questGlowCell(QB_PEARL(qbeP), rgb(255, 240, 150, 45))
+                    questIconOnCell(QB_PEARL(qbeP), TEX_Q_PEARL, qbePearlOff#, qbePearlOff#, CELL_ART_SIZE * .5, rgb(200, 200, 220, 235))
+                endif
+            next
+            qbeLampColor = rgb(255, 240, 150)
+            if QB_LAMP <= 1 then qbeLampColor = rgb(255, 110, 90)
+            questWordAt(sprite x(SELECTION_SPRITE) + CELL_SIZE / 2 + 2, sprite y(SELECTION_SPRITE) - CELL_SIZE / 2, str$(QB_LAMP), qbeLampColor)
+        endif
+        ` Dash's swaps that are left, which ride along with the cursor too
+        if QB_MODE = QB_KIND_CLEAR
+            qbeLeftSwaps = QB_CLEAR_MAX - QB_CLEAR_USED
+            if qbeLeftSwaps < 0 then qbeLeftSwaps = 0
+            qbeSwapColor = rgb(170, 230, 255)
+            if qbeLeftSwaps <= 1 then qbeSwapColor = rgb(255, 110, 90)
+            questWordAt(sprite x(SELECTION_SPRITE) + CELL_SIZE / 2 + 2, sprite y(SELECTION_SPRITE) - CELL_SIZE / 2, str$(qbeLeftSwaps), qbeSwapColor)
+        endif
+        if QB_MODE = QB_KIND_TURNS
+            qbDrawTurns()
+        endif
+        ` the two cells that the ghost is moving glow its color while it moves them
+        if QB_MODE = QB_KIND_ECHO and QB_ECHO_ANIM_MS >= 0
+            qbeGlowA = 120 - (game ms() - QB_ECHO_ANIM_MS) * 100 / QB_ECHO_ANIM_TIME
+            if qbeGlowA < 20 then qbeGlowA = 20
+            questGlowCell(QB_ECHO_ANIM_A, rgb(200, 150, 255, qbeGlowA))
+            questGlowCell(QB_ECHO_ANIM_B, rgb(200, 150, 255, qbeGlowA))
+        endif
+        ` the swaps that the ghost is still to make (Chris, 2026-11-13: "we need some easier way to know when an old
+        ` swap move is going to trigger"). each is one bar over its two cells, so that it is plain which two go
+        ` together, with the number of swaps until it is made where they meet. the one that comes after the next
+        ` swap is bright, and pulses.
+        if QB_MODE = QB_KIND_ECHO and QB_ECHO_N > 0
+            qbeFirst = QB_ECHO_N + 1 - QB_ECHO_LAG
+            if qbeFirst < 1 then qbeFirst = 1
+            qbePulse# = sin(game ms() * .008)
+            for qbeN = qbeFirst to QB_ECHO_N
+                qbeIn = qbeN + QB_ECHO_LAG - QB_ECHO_N
+                qbeA = QB_ECHO_A(qbeN)
+                qbeB = QB_ECHO_B(qbeN)
+                qbeLo = qbeA
+                if qbeB < qbeLo then qbeLo = qbeB
+                qbeWide = 1
+                qbeTall = 2
+                if abs(qbeA - qbeB) = 1
+                    qbeWide = 2
+                    qbeTall = 1
+                endif
+                qbeGlow = 55
+                qbeWord = rgb(190, 160, 235)
+                if qbeIn <= 1
+                    qbeGlow = 120 + 50 * qbePulse#
+                    qbeWord = rgb(240, 215, 255)
+                endif
+                questGlowSpan(qbeLo mod CELL_COLUMN_COUNT, qbeLo / CELL_COLUMN_COUNT, qbeWide, qbeTall, rgb(200, 150, 255, qbeGlow))
+                qbeMidX# = (getCellX(qbeA mod CELL_COLUMN_COUNT) + getCellX(qbeB mod CELL_COLUMN_COUNT)) * .5
+                qbeMidY# = (getCellY(qbeA / CELL_COLUMN_COUNT) + getCellY(qbeB / CELL_COLUMN_COUNT)) * .5
+                questWordAt(qbeMidX#, qbeMidY#, str$(qbeIn), qbeWord)
+            next
+        endif
     endif
 endfunction
 
 
 ` the cell that Finn swims to from a cell, toward the cursor: along whichever way is further, the way that the
 ` shark of the game's board does. the width is passed, because the generator has a board of its own.
+` Finn's swim after a swap: QB_SHARK_SPEED cells toward the cursor, one at a time
+function qbSharkSwim(qbswAt, qbswTo, qbswW)
+    for qbswN = 1 to QB_SHARK_SPEED
+        qbswAt = qbSharkStep(qbswAt, qbswTo, qbswW)
+    next
+endfunction qbswAt
+
 function qbSharkStep(qbssAt, qbssTo, qbssW)
     qbssX = qbssAt mod qbssW
     qbssY = qbssAt / qbssW
@@ -662,22 +1061,40 @@ function qbSayLost(qbslWhy)
         if qbslWho = QUEST_HATCH
             questTalkSay(qbslWho, lockey$("questtalk.hatch.q2.stuck"))
         endif
+        if qbslWho = QUEST_GLASS_FISH
+            questTalkSay(qbslWho, lockey$("questtalk.glassfish.q2.stuck"))
+        endif
+        if qbslWho = QUEST_PROTECTED
+            questTalkSay(qbslWho, lockey$("questtalk.protected.q2.stuck"))
+        endif
+        if qbslWho = QUEST_ECHO
+            questTalkSay(qbslWho, lockey$("questtalk.echo.q2.stuck"))
+        endif
+        if qbslWho = QUEST_LANTERN
+            questTalkSay(qbslWho, lockey$("questtalk.lantern.q2.stuck"))
+        endif
+        if qbslWho = QUEST_CONTINUOUS
+            questTalkSay(qbslWho, lockey$("questtalk.continuous.q2.stuck"))
+        endif
+        if qbslWho = QUEST_SEQUENCE
+            questTalkSay(qbslWho, lockey$("questtalk.sequence.q2.stuck"))
+        endif
+    endif
+    ` 5 Crystal shattered, 6 a ringed fish popped
+    if qbslWhy = 5
+        questTalkSay(qbslWho, lockey$("questtalk.glassfish.q2.shattered"))
+    endif
+    if qbslWhy = 6
+        questTalkSay(qbslWho, lockey$("questtalk.protected.q2.popped"))
+    endif
+    ` 7 Wick's light went out, 8 Dash's swaps ran out
+    if qbslWhy = 7
+        questTalkSay(qbslWho, lockey$("questtalk.lantern.q2.dark"))
+    endif
+    if qbslWhy = 8
+        questTalkSay(qbslWho, lockey$("questtalk.continuous.q2.over"))
     endif
 endfunction
-
-function qbSayWon()
-    qbswWho = qdSpeaker(QB_QUEST)
-    if qbswWho = QUEST_SHARK
-        questTalkSay(qbswWho, lockey$("questtalk.shark.q2.won"))
-    endif
-    if qbswWho = QUEST_WAKE
-        questTalkSay(qbswWho, lockey$("questtalk.wake.q2.won"))
-    endif
-    if qbswWho = QUEST_HATCH
-        questTalkSay(qbswWho, lockey$("questtalk.hatch.q2.won"))
-    endif
-endfunction
-
 
 ` a swap is starting on the quest board. keep the board as it is, to take the swap back.
 function qbUndoPush()
@@ -685,13 +1102,19 @@ function qbUndoPush()
     qbuBase = QB_UNDO_N * 100
     qbuLast = CELL_COUNT - 1
     for qbuI = 0 to qbuLast
-        QB_UNDO_CELLS(qbuBase + qbuI) = CELLS(qbuI).value + QUEST_MARK(qbuI) * 100 + QUEST_SPOT(qbuI) * 10000
+        QB_UNDO_CELLS(qbuBase + qbuI) = CELLS(qbuI).value + QUEST_MARK(qbuI) * 100 + QUEST_SPOT(qbuI) * 10000 + puzzleFishFlags(qbuI) * 1000000
     next
     for qbuE = 1 to QB_EGGS
         QB_UNDO_EGGS(QB_UNDO_N * 8 + qbuE) = QB_EGG_LEFT(qbuE) + QB_EGG_DONE(qbuE) * 1000
     next
     QB_UNDO_SHARK(QB_UNDO_N) = QB_SHARK_AT
+    QB_UNDO_ECHO(QB_UNDO_N) = QB_ECHO_N + QB_ECHO_DONE * 100
     QB_UNDO_DONE(QB_UNDO_N) = QB_SHARK_DONE
+    QB_UNDO_EXTRA(QB_UNDO_N) = QB_CLEAR_USED
+    if QB_MODE = QB_KIND_LANTERN
+        QB_UNDO_EXTRA(QB_UNDO_N) = QB_LAMP + QB_PEARL_LIT(0) * 1000 + QB_PEARL_LIT(1) * 2000 + QB_PEARL_LIT(2) * 4000
+    endif
+    if QB_MODE = QB_KIND_TURNS then QB_UNDO_EXTRA(QB_UNDO_N) = QB_TURN_AT
     QB_UNDO_CURSOR(QB_UNDO_N) = SELECTION_POS.x + SELECTION_POS.y * CELL_COLUMN_COUNT
     QB_UNDO_LOST(QB_UNDO_N) = QB_LOST
     QB_UNDO_N = QB_UNDO_N + 1
@@ -706,12 +1129,18 @@ function qbUndo()
     qbunLast = CELL_COUNT - 1
     for qbunI = 0 to qbunLast
         qbunV = QB_UNDO_CELLS(qbunBase + qbunI)
-        if CELLS(qbunI).value <> qbunV mod 100
+        qbunPut = QB_UNDO_ALL
+        qbunFlags = qbunV / 1000000
+        if CELLS(qbunI).value <> qbunV mod 100 then qbunPut = 1
+        qbunFlagsNow = puzzleFishFlags(qbunI)
+        if qbunFlagsNow <> qbunFlags then qbunPut = 1
+        if qbunPut
             puzzlePut(qbunI, qbunV mod 100)
+            puzzleFishSet(qbunI, qbunFlags)
             create basic tween CELLS(qbunI).scaleWaveTweenId, 0, 1, 220, 0
         endif
         QUEST_MARK(qbunI) = (qbunV / 100) mod 100
-        QUEST_SPOT(qbunI) = qbunV / 10000
+        QUEST_SPOT(qbunI) = (qbunV / 10000) mod 100
     next
     for qbunE = 1 to QB_EGGS
         qbunEgg = QB_UNDO_EGGS(QB_UNDO_N * 8 + qbunE)
@@ -719,8 +1148,25 @@ function qbUndo()
         QB_EGG_DONE(qbunE) = qbunEgg / 1000
     next
     QB_SHARK_AT = QB_UNDO_SHARK(QB_UNDO_N)
+    QB_ECHO_N = QB_UNDO_ECHO(QB_UNDO_N) mod 100
+    QB_ECHO_DONE = QB_UNDO_ECHO(QB_UNDO_N) / 100
+    QB_ECHO_DUE = 0
+    qbEchoAnimStop()
+    qbunExtra = QB_UNDO_EXTRA(QB_UNDO_N)
+    if QB_MODE = QB_KIND_CLEAR then QB_CLEAR_USED = qbunExtra
+    if QB_MODE = QB_KIND_TURNS then QB_TURN_AT = qbunExtra
+    if QB_MODE = QB_KIND_LANTERN
+        QB_LAMP = qbunExtra mod 1000
+        QB_PEARL_LIT(0) = (qbunExtra / 1000) mod 2
+        QB_PEARL_LIT(1) = (qbunExtra / 2000) mod 2
+        QB_PEARL_LIT(2) = (qbunExtra / 4000) mod 2
+    endif
+    QB_SHATTER_MS = -1
+    qbunGlass = questFindKind(TEX_GLASS_FISH)
+    if qbunGlass >= 0 then QB_GLASS_ROW = qbunGlass / CELL_COLUMN_COUNT
     QB_SHARK_DONE = QB_UNDO_DONE(QB_UNDO_N)
     QB_SHARK_SWAPS = 0
+    QB_SHARK_TO = -1
     QB_WAKE_JOINED = 0
     QB_STUCK_DUE = 0
     qbunCursor = QB_UNDO_CURSOR(QB_UNDO_N)
@@ -728,6 +1174,7 @@ function qbUndo()
     SELECTION_POS.y = qbunCursor / CELL_COLUMN_COUNT
     QB_LOST = QB_UNDO_LOST(QB_UNDO_N)
     QB_WON = 0
+    QB_UNDO_ALL = 0
     qbShowProgress()
 endfunction
 
@@ -736,13 +1183,26 @@ endfunction
 ` once the puzzle is done
 function qbPlayStep()
     if QB_PHASE <> 2 then exitfunction
-    if new action down(ACT_ABILITY(0))
-        QB_UNDO_WANT = QB_UNDO_WANT + 1
-        QB_BTN_PUNCH_MS(0) = game ms()
+    ` the keys are the talk's while it is open
+    if QD_ON = 0
+        if new action down(ACT_ABILITY(0))
+            QB_UNDO_WANT = QB_UNDO_WANT + 1
+        endif
+        ` the quest board has no info mode, and its key starts over (frame_info_toggle)
+        if new action down(ACT_INFO)
+            QB_AGAIN_WANT = 1
+        endif
+        ` and the second move key leaves. see THE WAY OUT.
+        if new action down(ACT_ABILITY(1))
+            qbQuit()
+            if QB_PHASE <> 2 then exitfunction
+        endif
     endif
-    if new action down(ACT_ABILITY(1))
-        QB_AGAIN_WANT = 1
-        QB_BTN_PUNCH_MS(1) = game ms()
+    ` the ghost's swap slides before anything else happens. see THE GHOST'S SWAP IS SEEN.
+    if QB_ECHO_ANIM_MS >= 0
+        QB_CALM_FRAMES = 0
+        qbEchoAnimStep()
+        exitfunction
     endif
     qbpBusy = REQUEST_COMBO_CHECK + LIVE_MOVE_ACTIVE + COMBO_PHASE + QUEUED_MOVE_NUM
     if qbpBusy > 0
@@ -764,18 +1224,24 @@ function qbPlayStep()
     if QB_AGAIN_WANT
         QB_AGAIN_WANT = 0
         QB_UNDO_WANT = 0
+        QB_UNDO_ALL = 0
         qbLay()
         for qbpI = 0 to CELL_COUNT - 1
             create basic tween CELLS(qbpI).scaleWaveTweenId, 0, 1, 260, qbpI * 6
         next
+        ` and the cursor goes back to where it came in (Chris, 2026-11-16: Wick's light counts its steps from there)
+        SELECTION_POS.x = QB_W / 2
+        SELECTION_POS.y = QB_H - 1
+        position sprite SELECTION_SPRITE, getCellX(SELECTION_POS.x), getCellY(SELECTION_POS.y)
         questProgress(0, QB_EGGS)
     endif
     if QB_UNDO_WANT > 0
         QB_UNDO_WANT = QB_UNDO_WANT - 1
         qbUndo()
     endif
-    if QB_WON
-        if game ms() > QB_WON_MS + 1400 then qbLeave()
+    ` a puzzle that is done waits for the player to take what it gives. see A PUZZLE THAT IS DONE.
+    if QB_WON and QD_ON = 0
+        if game ms() > QB_WON_MS + QB_WON_TALK_WAIT then qdOpenHere(QD_MODE_WON)
     endif
 endfunction
 
@@ -827,7 +1293,7 @@ endfunction 1
 ` how many fish the group of a cell has. QB_GSEEN is QB_GSTAMP for its cells afterwards.
 function qgGroup(qggAt)
     QB_GSTAMP = QB_GSTAMP + 1
-    qggKind = QB_G(qggAt)
+    qggKind = QB_G(qggAt) mod QB_RAINBOW_MARK `a rainbow fish matches its own kind
     if qggKind = 0 then exitfunction 0
     QB_GSEEN(qggAt) = QB_GSTAMP
     QB_GSTACK(0) = qggAt
@@ -847,7 +1313,7 @@ function qgGroup(qggAt)
             if qggS = 3 and qggY > 0 then qggN = qggCur - QB_W
             if qggN >= 0
                 if QB_GSEEN(qggN) <> QB_GSTAMP
-                    if QB_G(qggN) = qggKind
+                    if QB_G(qggN) mod QB_RAINBOW_MARK = qggKind
                         QB_GSEEN(qggN) = QB_GSTAMP
                         QB_GSTACK(qggTop) = qggN
                         qggTop = qggTop + 1
@@ -858,12 +1324,46 @@ function qgGroup(qggAt)
     endwhile
 endfunction qggCount
 
-` 1 when any group on the board is big enough to pop
+` the rainbow fish that touch this one, with it, marked the way that qgGroup marks a group. 0 if it is not one.
+function qgWild(qgwAt)
+    QB_GSTAMP = QB_GSTAMP + 1
+    if QB_G(qgwAt) < QB_RAINBOW_MARK then exitfunction 0
+    QB_GSEEN(qgwAt) = QB_GSTAMP
+    QB_GSTACK(0) = qgwAt
+    qgwTop = 1
+    qgwCount = 0
+    while qgwTop > 0
+        qgwTop = qgwTop - 1
+        qgwCur = QB_GSTACK(qgwTop)
+        qgwCount = qgwCount + 1
+        qgwX = qgwCur mod QB_W
+        qgwY = qgwCur / QB_W
+        for qgwS = 0 to 3
+            qgwN = -1
+            if qgwS = 0 and qgwX < QB_W - 1 then qgwN = qgwCur + 1
+            if qgwS = 1 and qgwX > 0 then qgwN = qgwCur - 1
+            if qgwS = 2 and qgwY < QB_H - 1 then qgwN = qgwCur + QB_W
+            if qgwS = 3 and qgwY > 0 then qgwN = qgwCur - QB_W
+            if qgwN >= 0
+                if QB_GSEEN(qgwN) <> QB_GSTAMP
+                    if QB_G(qgwN) >= QB_RAINBOW_MARK
+                        QB_GSEEN(qgwN) = QB_GSTAMP
+                        QB_GSTACK(qgwTop) = qgwN
+                        qgwTop = qgwTop + 1
+                    endif
+                endif
+            endif
+        next
+    endwhile
+endfunction qgwCount
+
+` 1 when any group on the board is big enough to pop, of a kind or of rainbow fish
 function qgAnyGroup()
     qgaLast = QB_W * QB_H - 1
     for qgaI = 0 to qgaLast
         if QB_G(qgaI) > 0
             if qgGroup(qgaI) >= 3 then exitfunction 1
+            if qgWild(qgaI) >= 3 then exitfunction 1
         endif
     next
 endfunction 0
@@ -874,6 +1374,9 @@ function qgResolve(qgrStep)
     qgrFirst = -1
     qgrLast = QB_W * QB_H - 1
     qgrGoing = 1
+    QB_GPOP_AT = -1
+    qgrSumX = 0
+    qgrSumY = 0
     while qgrGoing
         qgrAny = 0
         for qgrI = 0 to qgrLast
@@ -886,12 +1389,20 @@ function qgResolve(qgrStep)
                         if QB_GSEEN(qgrJ) = QB_GSTAMP then QB_GKILL(qgrJ) = 1
                     next
                 endif
+                ` three rainbow fish that touch pop, whatever their kinds
+                if qgWild(qgrI) >= 3
+                    for qgrJ = 0 to qgrLast
+                        if QB_GSEEN(qgrJ) = QB_GSTAMP then QB_GKILL(qgrJ) = 1
+                    next
+                endif
             endif
         next
         qgrPopped = 0
         for qgrI = 0 to qgrLast
             if QB_GKILL(qgrI)
                 qgrPopped = qgrPopped + 1
+                qgrSumX = qgrSumX + qgrI mod QB_W
+                qgrSumY = qgrSumY + qgrI / QB_W
                 if QB_MODE = QB_KIND_SHARK
                     qgrSX = QB_GSHARK mod QB_W
                     qgrSY = QB_GSHARK / QB_W
@@ -901,7 +1412,9 @@ function qgResolve(qgrStep)
                 endif
                 if QB_MODE = QB_KIND_WAKE then QB_GGLOW(qgrI) = QB_GLOW_FOR
                 qgrEgg = QB_GE(qgrI)
-                if qgrEgg > 0
+                ` a ringed fish that pops is lost
+                if QB_MODE = QB_KIND_PROTECT and qgrEgg > 0 then exitfunction -1
+                if qgrEgg > 0 and QB_MODE = QB_KIND_HATCH
                     if QB_EGG_N(qgrEgg) <> qgrStep then exitfunction -1
                     QB_EGG_HIT(qgrEgg) = 1
                 endif
@@ -909,10 +1422,17 @@ function qgResolve(qgrStep)
                 QB_GE(qgrI) = 0
             endif
         next
+        ` the middle of what the first look popped, which Finn swims toward
+        if qgrFirst < 0 and qgrPopped > 0 then QB_GPOP_AT = (qgrSumY / qgrPopped) * QB_W + qgrSumX / qgrPopped
         if qgrFirst < 0 then qgrFirst = qgrPopped
         if qgrPopped = 0
             qgrGoing = 0
         else
+            ` Crystal shatters when she would fall more than a cell at once
+            if QB_MODE = QB_KIND_GLASS
+                qgrGlassDrop = qgGlassDrop()
+                if qgrGlassDrop > 1 then exitfunction -1
+            endif
             ` the fish fall, and nothing comes in
             for qgrX = 0 to QB_W - 1
                 qgrPut = 0
@@ -1023,8 +1543,9 @@ function qgUnswap(qguStep, qguEgg, qguForceX)
         if qguDir = 3 and qguGy > 0 then qguN = qguG - QB_W
         qguFine = 0
         if qguN >= 0
-            if QB_G(qguN) > 0 and QB_G(qguN) <> qguKind
+            if QB_G(qguN) > 0 and QB_G(qguN) mod QB_RAINBOW_MARK <> qguKind
                 if qguN <> qguA and qguN <> qguB and qguN <> qguC then qguFine = 1
+                if QB_G(qguN) = TEX_GLASS_FISH then qguFine = 0 `Crystal is never swapped
             endif
         endif
         if qguFine
@@ -1049,6 +1570,35 @@ function qgUnswap(qguStep, qguEgg, qguForceX)
     qgBack()
 endfunction 0
 
+` a swap made backwards that pops two groups at once: three of a kind in a column, and three of another in the column
+` beside it, at the same height, with their middle fish swapped across. nothing else is needed beside them, so it can
+` be the last swap of a board that ends empty. 1 if it went in.
+function qgUnswapPair(qgupStep)
+    qgKeep()
+    qgupK1 = QB_KIND(qgRandom(QB_KIND_N))
+    qgupK2 = QB_KIND(qgRandom(QB_KIND_N))
+    if qgupK2 = qgupK1 then exitfunction 0
+    qgupX = qgRandom(QB_W - 1)
+    qgupP = qgHeight(qgupX)
+    if qgHeight(qgupX + 1) <> qgupP then exitfunction 0
+    if qgupP + 3 > QB_H then exitfunction 0
+    for qgupN = 0 to 2
+        qgupOk = qgInsert(qgupX, qgupP + qgupN, qgupK1, 0)
+        qgupOk = qgInsert(qgupX + 1, qgupP + qgupN, qgupK2, 0)
+    next
+    qgupA = qgCell(qgupX + 1, qgupP + 1)
+    qgupB = qgCell(qgupX, qgupP + 1)
+    QB_G(qgupA) = qgupK1
+    QB_G(qgupB) = qgupK2
+    qgupAny = qgAnyGroup()
+    if qgupAny
+        qgBack()
+        exitfunction 0
+    endif
+    QB_PLAN_A(qgupStep) = qgupA
+    QB_PLAN_B(qgupStep) = qgupB
+endfunction 1
+
 ` 1 when the answer, played forwards from the board as it is, pops every egg on its swap. the board is left as it ends.
 function qgCheck()
     ` a loop of Fade goes round once even when it is from 1 to 0, so the loops over eggs are only for puzzles with eggs
@@ -1062,38 +1612,278 @@ function qgCheck()
         QB_GGLOW(qgcI) = 0
     next
     QB_GSHARK = QB_SHARK_START
-    qgcJoined = 0
+    QB_GJOINED = 0
+    QB_GECHO = 0
+    qgcGlassFrom = qgFind(TEX_GLASS_FISH)
     for qgcStep = 1 to QB_STEPS
-        qgcA = QB_PLAN_A(qgcStep)
-        qgcB = QB_PLAN_B(qgcStep)
-        for qgcI = 0 to qgcLast
-            if QB_GGLOW(qgcI) > 0 then QB_GGLOW(qgcI) = QB_GGLOW(qgcI) - 1
-        next
-        if QB_G(qgcA) = 0 or QB_G(qgcB) = 0 then exitfunction 0
-        if QB_G(qgcA) = QB_G(qgcB) then exitfunction 0
-        qgcK = QB_G(qgcA)
-        qgcE2 = QB_GE(qgcA)
-        QB_G(qgcA) = QB_G(qgcB)
-        QB_GE(qgcA) = QB_GE(qgcB)
-        QB_G(qgcB) = qgcK
-        QB_GE(qgcB) = qgcE2
-        qgcPopped = qgResolve(qgcStep)
-        if qgcPopped < 1 then exitfunction 0
-        ` Finn swims after the cursor, which ends the swap on the second cell of it
-        if QB_MODE = QB_KIND_SHARK
-            QB_GSHARK = qbSharkStep(QB_GSHARK, qgcB, QB_W)
-        endif
-        if QB_MODE = QB_KIND_WAKE
-            qgcReach = qgWakeReach()
-            if qgcReach >= QB_W then qgcJoined = 1
-        endif
+        qgcOk = qgPlayStep(qgcStep)
+        if qgcOk = 0 then exitfunction 0
     next
     if QB_EGGS > 0
         for qgcE = 1 to QB_EGGS
             if QB_EGG_HIT(qgcE) = 0 then exitfunction 0
         next
     endif
-    if QB_MODE = QB_KIND_WAKE and qgcJoined = 0 then exitfunction 0
+    if QB_MODE = QB_KIND_WAKE and QB_GJOINED = 0 then exitfunction 0
+    ` Crystal is on the floor at the end, and was not on it at the start
+    if QB_MODE = QB_KIND_GLASS
+        qgcGlass = qgFind(TEX_GLASS_FISH)
+        if qgcGlass < 0 then exitfunction 0
+        if qgcGlass / QB_W <> QB_H - 1 then exitfunction 0
+        if qgcGlassFrom / QB_W >= QB_H - 2 then exitfunction 0
+    endif
+    ` the board is cleared, but for what has to be left on it
+    if QB_MODE = QB_KIND_PROTECT or QB_MODE = QB_KIND_CLEAR
+        qgcLeft = qgLeftIsRight()
+        if qgcLeft = 0 then exitfunction 0
+    endif
+    if QB_MODE = QB_KIND_ECHO and QB_GECHO < QB_ECHO_NEED then exitfunction 0
+endfunction 1
+
+` one swap of the answer, played on the board that is being checked, with everything that it sets off: the pops,
+` Finn's swim, the glow, the ghost's swap. 1 if it is a swap that the player could make, and nothing is lost by it.
+function qgPlayStep(qgpsStep)
+    qgpsLast = QB_W * QB_H - 1
+    qgpsA = QB_PLAN_A(qgpsStep)
+    qgpsB = QB_PLAN_B(qgpsStep)
+    for qgpsI = 0 to qgpsLast
+        if QB_GGLOW(qgpsI) > 0 then QB_GGLOW(qgpsI) = QB_GGLOW(qgpsI) - 1
+    next
+    ` a turn that is a shift: the line slides, and it has to pop. see THE TURNS.
+    if QB_MODE = QB_KIND_TURNS
+        if QB_TURN_KIND(qgpsStep) = QB_TURN_SHIFT
+            qgpsShifted = qgShiftLine(qgpsA, qgpsB)
+            if qgpsShifted = 0 then exitfunction 0
+            qgpsPopped = qgResolve(qgpsStep)
+            if qgpsPopped < 1 then exitfunction 0
+            exitfunction 1
+        endif
+    endif
+    if QB_G(qgpsA) = 0 or QB_G(qgpsB) = 0 then exitfunction 0
+    if QB_G(qgpsA) = QB_G(qgpsB) then exitfunction 0
+    if QB_G(qgpsA) = TEX_GLASS_FISH or QB_G(qgpsB) = TEX_GLASS_FISH then exitfunction 0
+    qgpsK = QB_G(qgpsA)
+    qgpsE = QB_GE(qgpsA)
+    QB_G(qgpsA) = QB_G(qgpsB)
+    QB_GE(qgpsA) = QB_GE(qgpsB)
+    QB_G(qgpsB) = qgpsK
+    QB_GE(qgpsB) = qgpsE
+    qgpsPopped = qgResolve(qgpsStep)
+    if qgpsPopped < 1 then exitfunction 0
+    ` Finn swims toward what the swap popped
+    if QB_MODE = QB_KIND_SHARK
+        QB_GSHARK = qbSharkSwim(QB_GSHARK, QB_GPOP_AT, QB_W)
+    endif
+    if QB_MODE = QB_KIND_WAKE
+        qgpsReach = qgWakeReach()
+        if qgpsReach >= QB_W then QB_GJOINED = 1
+    endif
+    ` the ghost makes the swap of QB_ECHO_LAG swaps ago, once the board is still
+    if QB_MODE = QB_KIND_ECHO
+        qgpsGhost = qgEchoGhost(qgpsStep - QB_ECHO_LAG)
+        if qgpsGhost < 0 then exitfunction 0
+        QB_GECHO = QB_GECHO + qgpsGhost
+    endif
+endfunction 1
+
+` how far Crystal falls when the fish fall: the gaps under her
+function qgGlassDrop()
+    qggdAt = qgFind(TEX_GLASS_FISH)
+    if qggdAt < 0 then exitfunction 0
+    qggdX = qggdAt mod QB_W
+    qggdN = 0
+    qggdY = qggdAt / QB_W + 1
+    while qggdY < QB_H
+        if QB_G(qggdY * QB_W + qggdX) = 0 then qggdN = qggdN + 1
+        qggdY = qggdY + 1
+    endwhile
+endfunction qggdN
+
+` the ghost makes swap n of the answer again: 1 if it popped, 0 if it did not, -1 if what it set off is a loss
+function qgEchoGhost(qgegN)
+    if qgegN < 1 then exitfunction 0
+    qgegA = QB_PLAN_A(qgegN)
+    qgegB = QB_PLAN_B(qgegN)
+    if QB_G(qgegA) = 0 or QB_G(qgegB) = 0 then exitfunction 0
+    qgegK = QB_G(qgegA)
+    qgegE = QB_GE(qgegA)
+    QB_G(qgegA) = QB_G(qgegB)
+    QB_GE(qgegA) = QB_GE(qgegB)
+    QB_G(qgegB) = qgegK
+    QB_GE(qgegB) = qgegE
+    qgegPops = 0
+    qgegSize = qgGroup(qgegA)
+    if qgegSize >= 3 then qgegPops = 1
+    qgegSize = qgGroup(qgegB)
+    if qgegSize >= 3 then qgegPops = 1
+    if qgegPops = 0 then exitfunction 0
+    qgegR = qgResolve(0)
+    if qgegR < 0 then exitfunction -1
+endfunction 1
+
+` the cell of the board that is being made that has this in it, or -1
+function qgFind(qgfKind)
+    qgfLast = QB_W * QB_H - 1
+    for qgfI = 0 to qgfLast
+        if QB_G(qgfI) = qgfKind then exitfunction qgfI
+    next
+endfunction -1
+
+` ECHO's puzzle, found forwards. a board full to one under the top, with no group, and then swaps that pop, one after
+` another: of the ones that make the ghost's next swap pop, one at random, and otherwise any. it stops once enough of
+` the ghost's swaps have popped. QB_G is the board that it started from, afterwards. 1 if it found one.
+function qgEchoMake()
+    qgemLast = QB_W * QB_H - 1
+    for qgemI = 0 to qgemLast
+        QB_G(qgemI) = 0
+        QB_GE(qgemI) = 0
+    next
+    qgemY = QB_H - 1
+    while qgemY >= 1
+        for qgemX = 0 to QB_W - 1
+            qgemAt = qgemY * QB_W + qgemX
+            qgemHeld = 1
+            if qgemY < QB_H - 1
+                if QB_G(qgemAt + QB_W) = 0 then qgemHeld = 0
+            endif
+            if qgemHeld
+                qgemTry = 0
+                while qgemTry < 6
+                    QB_G(qgemAt) = QB_KIND(qgRandom(QB_KIND_N))
+                    qgemSize = qgGroup(qgemAt)
+                    if qgemSize >= 3
+                        QB_G(qgemAt) = 0
+                        qgemTry = qgemTry + 1
+                    else
+                        qgemTry = 99
+                    endif
+                endwhile
+            endif
+        next
+        qgemY = qgemY - 1
+    endwhile
+    for qgemI = 0 to qgemLast
+        QB_GINIT(qgemI) = QB_G(qgemI)
+    next
+
+    QB_GECHO = 0
+    qgemStep = 1
+    while qgemStep <= 20
+        ` the swaps that pop
+        qgemN = 0
+        for qgemI = 0 to qgemLast
+            if QB_G(qgemI) > 0
+                for qgemSide = 0 to 1
+                    qgemB = -1
+                    if qgemSide = 0 and (qgemI mod QB_W) < QB_W - 1 then qgemB = qgemI + 1
+                    if qgemSide = 1 and qgemI + QB_W <= qgemLast then qgemB = qgemI + QB_W
+                    if qgemB >= 0
+                        if QB_G(qgemB) > 0 and QB_G(qgemB) <> QB_G(qgemI)
+                            qgemPops = qgSwapPops(qgemI, qgemB)
+                            if qgemPops
+                                QB_GCAND(qgemN) = qgemI * 2 + qgemSide
+                                qgemN = qgemN + 1
+                            endif
+                        endif
+                    endif
+                next
+            endif
+        next
+        if qgemN = 0 then exitfunction 0
+
+        ` of them, the ones that make the ghost's swap pop
+        qgemPick = QB_GCAND(qgRandom(qgemN))
+        qgemGhost = qgemStep - QB_ECHO_LAG
+        if qgemGhost >= 1
+            qgemGood = 0
+            qgemStart = qgRandom(qgemN)
+            for qgemC = 0 to qgemN - 1
+                if qgemGood = 0
+                    qgemCand = QB_GCAND((qgemStart + qgemC) mod qgemN)
+                    qgEchoAside(1)
+                    qgEchoSwapAt(qgemStep, qgemCand)
+                    qgemR = qgResolve(0)
+                    qgemG = qgEchoGhost(qgemGhost)
+                    qgEchoAside(0)
+                    if qgemG = 1
+                        qgemGood = 1
+                        qgemPick = qgemCand
+                    endif
+                endif
+            next
+        endif
+
+        qgEchoSwapAt(qgemStep, qgemPick)
+        qgemR = qgResolve(0)
+        qgemG = qgEchoGhost(qgemGhost)
+        if qgemG > 0 then QB_GECHO = QB_GECHO + 1
+        if QB_GECHO >= QB_ECHO_NEED
+            QB_STEPS = qgemStep
+            for qgemI = 0 to qgemLast
+                QB_G(qgemI) = QB_GINIT(qgemI)
+                QB_GE(qgemI) = 0
+            next
+            exitfunction 1
+        endif
+        qgemStep = qgemStep + 1
+    endwhile
+endfunction 0
+
+` 1 when swapping the two cells of the board that is being made would make a group
+function qgSwapPops(qgspA, qgspB)
+    qgspK = QB_G(qgspA)
+    QB_G(qgspA) = QB_G(qgspB)
+    QB_G(qgspB) = qgspK
+    qgspPops = 0
+    qgspSize = qgGroup(qgspA)
+    if qgspSize >= 3 then qgspPops = 1
+    qgspSize = qgGroup(qgspB)
+    if qgspSize >= 3 then qgspPops = 1
+    qgspK = QB_G(qgspA)
+    QB_G(qgspA) = QB_G(qgspB)
+    QB_G(qgspB) = qgspK
+endfunction qgspPops
+
+` the swap of a cell and its side (see QB_GCAND) is swap n of the answer, and it is made on the board
+function qgEchoSwapAt(qgesStep, qgesCand)
+    qgesA = qgesCand / 2
+    qgesB = qgesA + 1
+    if (qgesCand mod 2) = 1 then qgesB = qgesA + QB_W
+    QB_PLAN_A(qgesStep) = qgesA
+    QB_PLAN_B(qgesStep) = qgesB
+    qgesK = QB_G(qgesA)
+    QB_G(qgesA) = QB_G(qgesB)
+    QB_G(qgesB) = qgesK
+endfunction
+
+` 1 puts the board aside, and 0 brings it back
+function qgEchoAside(qgeaKeep)
+    qgeaLast = QB_W * QB_H - 1
+    for qgeaI = 0 to qgeaLast
+        if qgeaKeep
+            QB_GT(qgeaI) = QB_G(qgeaI)
+        else
+            QB_G(qgeaI) = QB_GT(qgeaI)
+        endif
+    next
+endfunction
+
+` 1 when all that is left on the board that is being checked is what has to be: the ringed fish, every one
+function qgLeftIsRight()
+    qglLast = QB_W * QB_H - 1
+    qglN = 0
+    for qglI = 0 to qglLast
+        if QB_G(qglI) > 0
+            qglN = qglN + 1
+            if QB_MODE = QB_KIND_PROTECT
+                if QB_GE(qglI) = 0 then exitfunction 0
+            endif
+        endif
+    next
+    if QB_MODE = QB_KIND_PROTECT
+        if qglN <> QB_PROT_N then exitfunction 0
+    endif
+    if QB_MODE = QB_KIND_CLEAR and qglN > 0 then exitfunction 0
 endfunction 1
 
 
@@ -1136,53 +1926,677 @@ function qgWakeReach()
     endwhile
 endfunction qgwrBest
 
+` ---------------------------------------------------------------------------------------------
+` THE TURNS. see fish_headers_qboard.
+` ---------------------------------------------------------------------------------------------
+
+` how many turns a puzzle of THE TURNS has at a level. the talk says it too.
+function qbTurnsFor(qbtnLevel)
+    qbtn = 4 + qbTierFor(qbtnLevel)
+    if qbtn > QB_TURN_MOST then qbtn = QB_TURN_MOST
+endfunction qbtn
+
+` 1 while the swap is a shift: the quest board of THE TURNS is up, and the turn that is next is a shift
+function qbTurnShifts()
+    if QB_ON = 0 then exitfunction 0
+    if QB_MODE <> QB_KIND_TURNS then exitfunction 0
+    if QB_PHASE <> 2 then exitfunction 0
+    if QB_LOST or QB_WON then exitfunction 0
+    if QB_TURN_AT >= QB_STEPS then exitfunction 0
+    if QB_TURN_KIND(QB_TURN_AT + 1) = QB_TURN_SHIFT then exitfunction 1
+endfunction 0
+
+` 1 when shifting the line of cell a, toward cell b next to it, pops: the line slides one along, gaps and all, the
+` fish with nothing under them fall, and a group is made. nothing on the board is changed.
+function qbShiftPops(qbshA, qbshB)
+    qbshLast = CELL_COUNT - 1
+    if qbshA < 0 or qbshB < 0 or qbshA > qbshLast or qbshB > qbshLast then exitfunction 0
+    qbshD = qbshB - qbshA
+    if abs(qbshD) = 1
+        if qbshB / CELL_COLUMN_COUNT <> qbshA / CELL_COLUMN_COUNT then exitfunction 0
+    else
+        if abs(qbshD) <> CELL_COLUMN_COUNT then exitfunction 0
+    endif
+    for qbshI = 0 to qbshLast
+        QB_SHIFT_BOARD(qbshI) = CELLS(qbshI).value
+    next
+    qbShiftValues(qbshA, qbshB)
+    qbFallValues()
+    qbshNeed = getRequiredComboCount()
+    qbshPops = 0
+    for qbshI = 0 to qbshLast
+        if qbshPops = 0 and CELLS(qbshI).value > 0
+            qbshSize = puzzleGroupSize(qbshI, 0)
+            if qbshSize >= qbshNeed then qbshPops = 1
+        endif
+    next
+    for qbshI = 0 to qbshLast
+        CELLS(qbshI).value = QB_SHIFT_BOARD(qbshI)
+    next
+endfunction qbshPops
+
+` the line of cell a slid one toward b, in the values of the game's board only, with the end one round to the start
+function qbShiftValues(qbsvA, qbsvB)
+    qbsvD = qbsvB - qbsvA
+    ` a column turns its pile. see THE TURNS.
+    if abs(qbsvD) <> 1
+        qbsvCol = qbsvA mod CELL_COLUMN_COUNT
+        qbsvK = 0
+        for qbsvY = 0 to CELL_ROW_COUNT - 1
+            if CELLS(qbsvY * CELL_COLUMN_COUNT + qbsvCol).value > 0
+                QB_PILE_ROW(qbsvK) = qbsvY
+                QB_SHIFT_WAS(qbsvK) = CELLS(qbsvY * CELL_COLUMN_COUNT + qbsvCol).value
+                qbsvK = qbsvK + 1
+            endif
+        next
+        if qbsvK < 2 then exitfunction
+        qbsvUp = 0
+        if qbsvD < 0 then qbsvUp = 1
+        for qbsvJ = 0 to qbsvK - 1
+            qbsvTake = (qbsvJ + qbsvK - 1) mod qbsvK
+            if qbsvUp then qbsvTake = (qbsvJ + 1) mod qbsvK
+            CELLS(QB_PILE_ROW(qbsvJ) * CELL_COLUMN_COUNT + qbsvCol).value = QB_SHIFT_WAS(qbsvTake)
+        next
+        exitfunction
+    endif
+    qbsvStep = 1
+    qbsvN = CELL_COLUMN_COUNT
+    qbsvFrom = (qbsvA / CELL_COLUMN_COUNT) * CELL_COLUMN_COUNT
+    if abs(qbsvD) <> 1
+        qbsvStep = CELL_COLUMN_COUNT
+        qbsvN = CELL_ROW_COUNT
+        qbsvFrom = qbsvA mod CELL_COLUMN_COUNT
+    endif
+    for qbsvI = 0 to qbsvN - 1
+        QB_SHIFT_WAS(qbsvI) = CELLS(qbsvFrom + qbsvI * qbsvStep).value
+    next
+    qbsvWay = 1
+    if qbsvD < 0 then qbsvWay = -1
+    for qbsvI = 0 to qbsvN - 1
+        CELLS(qbsvFrom + qbsvI * qbsvStep).value = QB_SHIFT_WAS((qbsvI - qbsvWay + qbsvN) mod qbsvN)
+    next
+endfunction
+
+` the fish of the game's board with nothing under them fall, in its values only
+function qbFallValues()
+    for qbfvX = 0 to CELL_COLUMN_COUNT - 1
+        qbfvPut = CELL_ROW_COUNT - 1
+        qbfvY = CELL_ROW_COUNT - 1
+        while qbfvY >= 0
+            qbfvAt = qbfvY * CELL_COLUMN_COUNT + qbfvX
+            if CELLS(qbfvAt).value > 0
+                if qbfvPut <> qbfvY
+                    CELLS(qbfvPut * CELL_COLUMN_COUNT + qbfvX).value = CELLS(qbfvAt).value
+                    CELLS(qbfvAt).value = 0
+                endif
+                qbfvPut = qbfvPut - 1
+            endif
+            qbfvY = qbfvY - 1
+        endwhile
+    next
+endfunction
+
+` a shift up or down on the game's board: the pile of the column turns, and is seen to. every fish slides a cell, and
+` the one at the end goes round to the other end of the pile. see THE TURNS.
+function qbPileTurn(qbptA, qbptB)
+    qbptCol = qbptA mod CELL_COLUMN_COUNT
+    qbptUp = 0
+    if qbptB < qbptA then qbptUp = 1
+    qbptK = 0
+    for qbptY = 0 to CELL_ROW_COUNT - 1
+        qbptAt = qbptY * CELL_COLUMN_COUNT + qbptCol
+        if CELLS(qbptAt).value > 0
+            QB_PILE_ROW(qbptK) = qbptY
+            QB_SHIFT_WAS(qbptK) = CELLS(qbptAt).value
+            QB_PILE_FACE(qbptK) = SCHOOL_FACE(qbptAt)
+            qbptK = qbptK + 1
+        endif
+    next
+    if qbptK < 2 then exitfunction
+    spawnCursorWake(qbptCol, CELLS(qbptA).coord.y)
+    for qbptJ = 0 to qbptK - 1
+        qbptTake = (qbptJ + qbptK - 1) mod qbptK
+        if qbptUp then qbptTake = (qbptJ + 1) mod qbptK
+        qbptTo = QB_PILE_ROW(qbptJ) * CELL_COLUMN_COUNT + qbptCol
+        CELLS(qbptTo).value = QB_SHIFT_WAS(qbptTake)
+        SCHOOL_FACE(qbptTo) = QB_PILE_FACE(qbptTake)
+        SCHOOL_SHOWN#(qbptTo) = QB_PILE_FACE(qbptTake)
+        updateCell(CELLS(qbptTo))
+        ` it slides from where that fish was
+        create basic tween CELLS(qbptTo).comboDownShiftTweenId, getCellY(QB_PILE_ROW(qbptTake)), getCellY(QB_PILE_ROW(qbptJ)), 150, 0
+        QB_FALL_CELL(qbptJ) = qbptTo
+    next
+    play sfx SFX_SWAP
+    qbptGoing = 1
+    while qbptGoing
+        qbptGoing = 0
+        for qbptJ = 0 to qbptK - 1
+            qbptCell = QB_FALL_CELL(qbptJ)
+            position sprite CELLS(qbptCell).spriteId, getCellX(qbptCol), tweenVal(CELLS(qbptCell).comboDownShiftTweenId)
+            if is tween done(CELLS(qbptCell).comboDownShiftTweenId) < 1 then qbptGoing = 1
+        next
+        updateBubbles()
+        sync
+    endwhile
+    for qbptJ = 0 to qbptK - 1
+        qbptCell = QB_FALL_CELL(qbptJ)
+        position sprite CELLS(qbptCell).spriteId, getCellX(qbptCol), getCellY(QB_PILE_ROW(qbptJ))
+    next
+endfunction
+
+` after a shift on the game's board: the fish that the shift left with nothing under them fall, and are seen to
+function qbShiftFall()
+    qbsfN = 0
+    ` the gaps that went along with the fish have nothing to show
+    for qbsfI = 0 to CELL_COUNT - 1
+        if CELLS(qbsfI).value = 0 then hide sprite CELLS(qbsfI).spriteId
+    next
+    for qbsfX = 0 to CELL_COLUMN_COUNT - 1
+        qbsfPut = CELL_ROW_COUNT - 1
+        qbsfY = CELL_ROW_COUNT - 1
+        while qbsfY >= 0
+            qbsfAt = qbsfY * CELL_COLUMN_COUNT + qbsfX
+            if CELLS(qbsfAt).value > 0
+                if qbsfPut <> qbsfY
+                    qbsfTo = qbsfPut * CELL_COLUMN_COUNT + qbsfX
+                    CELLS(qbsfTo).value = CELLS(qbsfAt).value
+                    SCHOOL_FACE(qbsfTo) = SCHOOL_FACE(qbsfAt)
+                    SCHOOL_SHOWN#(qbsfTo) = SCHOOL_SHOWN#(qbsfAt)
+                    QUEST_MARK(qbsfTo) = QUEST_MARK(qbsfAt)
+                    QUEST_MARK(qbsfAt) = 0
+                    puzzlePut(qbsfAt, 0)
+                    updateCell(CELLS(qbsfTo))
+                    set sprite alpha CELLS(qbsfTo).spriteId, 255
+                    show sprite CELLS(qbsfTo).spriteId
+                    create basic tween CELLS(qbsfTo).comboDownShiftTweenId, getCellY(qbsfY), getCellY(qbsfPut), PUZZLE_FALL_MS, 0
+                    set tween easing CELLS(qbsfTo).comboDownShiftTweenId, EASING_BOUNCE
+                    position sprite CELLS(qbsfTo).spriteId, getCellX(qbsfX), getCellY(qbsfY)
+                    QB_FALL_CELL(qbsfN) = qbsfTo
+                    qbsfN = qbsfN + 1
+                endif
+                qbsfPut = qbsfPut - 1
+            endif
+            qbsfY = qbsfY - 1
+        endwhile
+    next
+    if qbsfN = 0 then exitfunction
+    qbsfGoing = 1
+    while qbsfGoing
+        qbsfGoing = 0
+        for qbsfI = 0 to qbsfN - 1
+            qbsfCell = QB_FALL_CELL(qbsfI)
+            position sprite CELLS(qbsfCell).spriteId, sprite x(CELLS(qbsfCell).spriteId), tweenVal(CELLS(qbsfCell).comboDownShiftTweenId)
+            if is tween done(CELLS(qbsfCell).comboDownShiftTweenId) < 1 then qbsfGoing = 1
+        next
+        updateBubbles()
+        sync
+    endwhile
+    for qbsfI = 0 to qbsfN - 1
+        qbsfCell = QB_FALL_CELL(qbsfI)
+        position sprite CELLS(qbsfCell).spriteId, getCellX(qbsfCell mod CELL_COLUMN_COUNT), getCellY(qbsfCell / CELL_COLUMN_COUNT)
+    next
+endfunction
+
+` the order of the turns, over the board: a round dot for a swap and a long one for a shift, the ones made faint, and
+` the one that is next big and bright. and what the swap does now, by the cursor.
+function qbDrawTurns()
+    qbdtGap# = 13
+    qbdtX# = getCellX(CELL_COLUMN_COUNT / 2) - (QB_STEPS - 1) * qbdtGap# / 2
+    qbdtY# = getCellY(0) - CELL_SIZE * .72
+    qbdtPulse# = .5 + .5 * sin(game ms() * .008)
+    for qbdtN = 1 to QB_STEPS
+        qbdtW# = 6
+        qbdtH# = 6
+        qbdtColor = rgb(170, 200, 255, 220)
+        if QB_TURN_KIND(qbdtN) = QB_TURN_SHIFT
+            qbdtW# = 11
+            qbdtColor = rgb(255, 210, 120, 230)
+        endif
+        if qbdtN <= QB_TURN_AT then qbdtColor = rgb(120, 130, 150, 90)
+        if qbdtN = QB_TURN_AT + 1
+            qbdtW# = qbdtW# * 1.4 + qbdtPulse#
+            qbdtH# = qbdtH# * 1.4 + qbdtPulse#
+        endif
+        questIconTurned(TEX_Q_DOT, qbdtX# + (qbdtN - 1) * qbdtGap#, qbdtY#, qbdtW#, qbdtH#, 0, qbdtColor)
+    next
+    if QB_LOST = 0 and QB_WON = 0 and QB_TURN_AT < QB_STEPS
+        qbdtWord$ = loc$("quest.turns.swap")
+        qbdtWordColor = rgb(170, 200, 255)
+        if QB_TURN_KIND(QB_TURN_AT + 1) = QB_TURN_SHIFT
+            qbdtWord$ = loc$("quest.turns.shift")
+            qbdtWordColor = rgb(255, 210, 120)
+        endif
+        questWordAt(sprite x(SELECTION_SPRITE) + CELL_SIZE / 2 + 2, sprite y(SELECTION_SPRITE) - CELL_SIZE / 2, qbdtWord$, qbdtWordColor)
+    endif
+endfunction
+
+` THE TURNS, found forwards. 1 if a puzzle was found, and QB_G is its board, as it starts.
+function qgTurnsMake(qgtmTier)
+    qgtmLast = QB_W * QB_H - 1
+    qgFillFull()
+    for qgtmI = 0 to qgtmLast
+        QB_GINIT(qgtmI) = QB_G(qgtmI)
+    next
+
+    ` the order: a swap first, then a shift, and then they ping pong. from tier 4, mixed, never three alike in a row.
+    QB_STEPS = 4 + qgtmTier
+    if QB_STEPS > QB_TURN_MOST then QB_STEPS = QB_TURN_MOST
+    QB_TURN_KIND(1) = QB_TURN_SWAP
+    QB_TURN_KIND(2) = QB_TURN_SHIFT
+    for qgtmS = 3 to QB_STEPS
+        qgtmK = 1 - QB_TURN_KIND(qgtmS - 1)
+        if qgtmTier >= 4
+            qgtmK = qgRandom(2)
+            if QB_TURN_KIND(qgtmS - 1) = QB_TURN_KIND(qgtmS - 2) then qgtmK = 1 - QB_TURN_KIND(qgtmS - 1)
+        endif
+        QB_TURN_KIND(qgtmS) = qgtmK
+    next
+
+    ` from tier 3, the way through is narrow: every move leaves the next turn about this many moves that pop. the
+    ` fewest of all would lead into a corner that nothing comes out of.
+    qgtmAim = 99
+    if qgtmTier >= 3 then qgtmAim = 3
+    if qgtmTier >= 5 then qgtmAim = 2
+    for qgtmStep = 1 to QB_STEPS
+        qgtmN = qgTurnsCands(QB_TURN_KIND(qgtmStep), 1, 9999)
+        if qgtmN = 0 then exitfunction 0
+        qgtmPick = -1
+        if qgtmStep = QB_STEPS
+            qgtmPick = QB_GCAND(qgRandom(qgtmN))
+        else
+            ` one that leaves the next turn something that pops, as near the aim as there is
+            qgtmBest = 9999
+            qgtmFrom = qgRandom(qgtmN)
+            for qgtmC = 0 to qgtmN - 1
+                if qgtmBest > 0
+                    qgtmCand = QB_GCAND((qgtmFrom + qgtmC) mod qgtmN)
+                    qgEchoAside(1)
+                    qgTurnsApply(qgtmStep, qgtmCand)
+                    qgtmR = qgResolve(0)
+                    qgtmNext = qgTurnsCands(QB_TURN_KIND(qgtmStep + 1), 0, qgtmAim + 1)
+                    qgEchoAside(0)
+                    if qgtmNext > 0
+                        qgtmOff = abs(qgtmNext - qgtmAim)
+                        if qgtmNext > qgtmAim then qgtmOff = 1 + qgtmNext - qgtmAim
+                        if qgtmAim = 99 then qgtmOff = 0
+                        if qgtmOff < qgtmBest
+                            qgtmBest = qgtmOff
+                            qgtmPick = qgtmCand
+                        endif
+                    endif
+                endif
+            next
+        endif
+        if qgtmPick < 0 then exitfunction 0
+        qgTurnsApply(qgtmStep, qgtmPick)
+        qgtmR = qgResolve(0)
+        if qgtmR < 1 then exitfunction 0
+    next
+    for qgtmI = 0 to qgtmLast
+        QB_G(qgtmI) = QB_GINIT(qgtmI)
+        QB_GE(qgtmI) = 0
+    next
+endfunction 1
+
+` a board full to one under the top, with no group, the way that Echo's starts
+function qgFillFull()
+    qgffLast = QB_W * QB_H - 1
+    for qgffI = 0 to qgffLast
+        QB_G(qgffI) = 0
+        QB_GE(qgffI) = 0
+    next
+    qgffY = QB_H - 1
+    while qgffY >= 1
+        for qgffX = 0 to QB_W - 1
+            qgffAt = qgffY * QB_W + qgffX
+            qgffHeld = 1
+            if qgffY < QB_H - 1
+                if QB_G(qgffAt + QB_W) = 0 then qgffHeld = 0
+            endif
+            if qgffHeld
+                qgffTry = 0
+                while qgffTry < 6
+                    QB_G(qgffAt) = QB_KIND(qgRandom(QB_KIND_N))
+                    qgffSize = qgGroup(qgffAt)
+                    if qgffSize >= 3
+                        QB_G(qgffAt) = 0
+                        qgffTry = qgffTry + 1
+                    else
+                        qgffTry = 99
+                    endif
+                endwhile
+            endif
+        next
+        qgffY = qgffY - 1
+    endwhile
+endfunction
+
+` the moves of a kind that pop, on the board that is being made: how many, and, when keep is 1, each in QB_GCAND.
+` a swap is cell * 2 + side, as Echo's are. a shift is QB_GCAND_SHIFT + line * 4 + way: way 0 a row to the right,
+` 1 a row to the left, 2 a column down, 3 a column up.
+function qgTurnsCands(qgtcKind, qgtcKeep, qgtcCap)
+    qgtcN = 0
+    qgtcLast = QB_W * QB_H - 1
+    if qgtcKind = QB_TURN_SWAP
+        for qgtcI = 0 to qgtcLast
+            if QB_G(qgtcI) > 0
+                for qgtcSide = 0 to 1
+                    qgtcB = -1
+                    if qgtcSide = 0 and (qgtcI mod QB_W) < QB_W - 1 then qgtcB = qgtcI + 1
+                    if qgtcSide = 1 and qgtcI + QB_W <= qgtcLast then qgtcB = qgtcI + QB_W
+                    if qgtcB >= 0
+                        if QB_G(qgtcB) > 0 and QB_G(qgtcB) <> QB_G(qgtcI)
+                            qgtcPops = qgSwapPops(qgtcI, qgtcB)
+                            if qgtcPops
+                                if qgtcKeep then QB_GCAND(qgtcN) = qgtcI * 2 + qgtcSide
+                                qgtcN = qgtcN + 1
+                                if qgtcN >= qgtcCap then exitfunction qgtcN
+                            endif
+                        endif
+                    endif
+                next
+            endif
+        next
+    else
+        for qgtcLine = 0 to QB_W + QB_H - 1
+            for qgtcWay = 0 to 1
+                qgtcCode = qgtcLine * 4 + qgtcWay
+                if qgtcLine >= QB_H then qgtcCode = (qgtcLine - QB_H) * 4 + 2 + qgtcWay
+                qgtcA = qgTurnsCell(qgtcCode, 0)
+                qgtcB = qgTurnsCell(qgtcCode, 1)
+                qgShiftAside(1)
+                qgtcOk = qgShiftLine(qgtcA, qgtcB)
+                qgtcPops = 0
+                if qgtcOk
+                    qgtcPops = qgAnyGroup()
+                endif
+                qgShiftAside(0)
+                if qgtcOk
+                    if qgtcPops
+                        if qgtcKeep then QB_GCAND(qgtcN) = QB_GCAND_SHIFT + qgtcCode
+                        qgtcN = qgtcN + 1
+                        if qgtcN >= qgtcCap then exitfunction qgtcN
+                    endif
+                endif
+            next
+        next
+    endif
+endfunction qgtcN
+
+` the two cells of a shift, by its code: the one that the cursor is on, and the one that it swaps toward
+function qgTurnsCell(qgtcCode, qgtcWhich)
+    qgtcLineN = qgtcCode / 4
+    qgtcWayN = qgtcCode mod 4
+    qgtcCellA = qgtcLineN * QB_W
+    qgtcCellB = qgtcCellA + 1
+    if qgtcWayN = 1
+        qgtcCellA = qgtcLineN * QB_W + QB_W - 1
+        qgtcCellB = qgtcCellA - 1
+    endif
+    if qgtcWayN = 2
+        qgtcCellA = qgtcLineN
+        qgtcCellB = qgtcCellA + QB_W
+    endif
+    if qgtcWayN = 3
+        qgtcCellA = (QB_H - 1) * QB_W + qgtcLineN
+        qgtcCellB = qgtcCellA - QB_W
+    endif
+    if qgtcWhich = 1 then exitfunction qgtcCellB
+endfunction qgtcCellA
+
+` a move of THE TURNS is turn n of the answer, and it is made on the board, without what it sets off
+function qgTurnsApply(qgtaStep, qgtaCand)
+    if qgtaCand >= QB_GCAND_SHIFT
+        qgtaCode = qgtaCand - QB_GCAND_SHIFT
+        QB_PLAN_A(qgtaStep) = qgTurnsCell(qgtaCode, 0)
+        QB_PLAN_B(qgtaStep) = qgTurnsCell(qgtaCode, 1)
+        qgtaOk = qgShiftLine(QB_PLAN_A(qgtaStep), QB_PLAN_B(qgtaStep))
+    else
+        qgEchoSwapAt(qgtaStep, qgtaCand)
+    endif
+endfunction
+
+` the line of cell a, slid one cell toward b, on the board that is being made, gaps and all, with the end one round to
+` the start, and then the fish with nothing under them fall. 0, and nothing moved, if the line is empty.
+function qgShiftLine(qgslA, qgslB)
+    qgslD = qgslB - qgslA
+    qgslStep = 1
+    qgslN = QB_W
+    qgslFrom = (qgslA / QB_W) * QB_W
+    if abs(qgslD) <> 1
+        qgslStep = QB_W
+        qgslN = QB_H
+        qgslFrom = qgslA mod QB_W
+    endif
+    ` a column turns its pile: up, every fish goes up one and the top one to the bottom. 0 when it has less than two.
+    if abs(qgslD) <> 1
+        qgslK = 0
+        for qgslY = 0 to QB_H - 1
+            if QB_G(qgslY * QB_W + qgslFrom) > 0
+                QB_PILE_ROW(qgslK) = qgslY
+                QB_SHIFT_WAS(qgslK) = QB_G(qgslY * QB_W + qgslFrom)
+                qgslK = qgslK + 1
+            endif
+        next
+        if qgslK < 2 then exitfunction 0
+        for qgslJ = 0 to qgslK - 1
+            qgslTake = (qgslJ + qgslK - 1) mod qgslK
+            if qgslD < 0 then qgslTake = (qgslJ + 1) mod qgslK
+            QB_G(QB_PILE_ROW(qgslJ) * QB_W + qgslFrom) = QB_SHIFT_WAS(qgslTake)
+        next
+        exitfunction 1
+    endif
+    qgslAny = 0
+    for qgslI = 0 to qgslN - 1
+        QB_SHIFT_WAS(qgslI) = QB_G(qgslFrom + qgslI * qgslStep)
+        if QB_SHIFT_WAS(qgslI) > 0 then qgslAny = 1
+    next
+    if qgslAny = 0 then exitfunction 0
+    qgslWay = 1
+    if qgslD < 0 then qgslWay = -1
+    for qgslI = 0 to qgslN - 1
+        QB_G(qgslFrom + qgslI * qgslStep) = QB_SHIFT_WAS((qgslI - qgslWay + qgslN) mod qgslN)
+    next
+    qgFall()
+endfunction 1
+
+` the fish of the board that is being made with nothing under them fall
+function qgFall()
+    for qgflX = 0 to QB_W - 1
+        qgflPut = 0
+        for qgflP = 0 to QB_H - 1
+            qgflAt = qgCell(qgflX, qgflP)
+            if QB_G(qgflAt) > 0
+                if qgflPut <> qgflP
+                    qgflTo = qgCell(qgflX, qgflPut)
+                    QB_G(qgflTo) = QB_G(qgflAt)
+                    QB_GE(qgflTo) = QB_GE(qgflAt)
+                    QB_G(qgflAt) = 0
+                    QB_GE(qgflAt) = 0
+                endif
+                qgflPut = qgflPut + 1
+            endif
+        next
+    next
+endfunction
+
+` 1 puts the board that is being made aside, while a shift is tried on it, and 0 brings it back
+function qgShiftAside(qgsaKeep)
+    qgsaLast = QB_W * QB_H - 1
+    for qgsaI = 0 to qgsaLast
+        if qgsaKeep
+            QB_GT2(qgsaI) = QB_G(qgsaI)
+        else
+            QB_G(qgsaI) = QB_GT2(qgsaI)
+        endif
+    next
+endfunction
+
+
 ` which kind of puzzle a quest has. one that has none of its own yet plays Hatch's. see THE KINDS OF PUZZLE.
 function qbPuzzleKind(qbpkQuest)
     qbpk = QB_KIND_HATCH
     if qbpkQuest = QUEST_SHARK then qbpk = QB_KIND_SHARK
     if qbpkQuest = QUEST_WAKE then qbpk = QB_KIND_WAKE
+    if qbpkQuest = QUEST_GLASS_FISH then qbpk = QB_KIND_GLASS
+    if qbpkQuest = QUEST_PROTECTED then qbpk = QB_KIND_PROTECT
+    if qbpkQuest = QUEST_ECHO then qbpk = QB_KIND_ECHO
+    if qbpkQuest = QUEST_LANTERN then qbpk = QB_KIND_LANTERN
+    if qbpkQuest = QUEST_CONTINUOUS then qbpk = QB_KIND_CLEAR
+    if qbpkQuest = QUEST_SEQUENCE then qbpk = QB_KIND_TURNS
 endfunction qbpk
 
 ` how many swaps Finn has to be kept from at a level, and how long a glow lasts. the talks say them too.
 function qbSharkNeedFor(qbsnLevel)
-    qbsn = 4
-    if qbsnLevel >= 2 then qbsn = 6
+    qbsnTier = qbTierFor(qbsnLevel)
+    qbsn = 6
+    if qbsnTier >= 2 then qbsn = 7
+    if qbsnTier >= 3 then qbsn = 8
+    if qbsnTier >= 7 then qbsn = 9
 endfunction qbsn
 
 function qbGlowFor(qbgfLevel)
+    qbgfTier = qbTierFor(qbgfLevel)
     qbgf = 4
-    if qbgfLevel >= 2 then qbgf = 3
+    if qbgfTier >= 2 then qbgf = 3
 endfunction qbgf
 
+` how many fish have rings, and how many swaps later the ghost comes, at a level. the talks say them too.
+function qbProtFor(qbpfLevel)
+    qbpfTier = qbTierFor(qbpfLevel)
+    qbpf = 3 + qbpfTier / 2
+    if qbpf > 6 then qbpf = 6
+endfunction qbpf
+
+function qbEchoLagFor(qbelLevel)
+    qbelTier = qbTierFor(qbelLevel)
+    qbel = 2
+    if qbelTier >= 3 then qbel = 3
+endfunction qbel
+
+` how hard a level of a quest is made, from 1 to QB_TIER_TOP (8). see QB_TIER_FROM.
+function qbTierFor(qbtfLevel)
+    qbtf = qbtfLevel + QB_TIER_FROM - 1
+    if qbtf < 1 then qbtf = 1
+    if qbtf > QB_TIER_TOP then qbtf = QB_TIER_TOP
+endfunction qbtf
+
 ` make the puzzle of a quest at a level, from the seed of the game. it ends up in QB_START_G and QB_START_GE, with
-` where Finn starts in QB_SHARK_START.
-function qbMakePuzzle(qbmQuest, qbmLevel)
+` where Finn starts in QB_SHARK_START. every puzzle that is given has been played through with its answer: when no
+` puzzle of a level can be made, one of the level under it is (QB_MADE_LEVEL).
+function qbMakePuzzle(qbmpQuest, qbmpLevel)
+    QB_MADE_LEVEL = qbmpLevel
+    qbmpOk = 0
+    while qbmpOk = 0
+        qbmpOk = qbMakeTry(qbmpQuest, QB_MADE_LEVEL)
+        if qbmpOk = 0
+            qbmpFloor = qbTierFor(QB_MADE_LEVEL)
+            if qbmpFloor <= 1
+                qbmpOk = 1 `the easiest is always made. the tests see to it.
+            else
+                QB_MADE_LEVEL = QB_MADE_LEVEL - 1
+            endif
+        endif
+    endwhile
+endfunction
+
+` one level of it: 1 when a puzzle was made within QB_MAKE_TRIES
+function qbMakeTry(qbmQuest, qbmLevel)
     seed random stream QB_RNG, GAME_SEED * 41 + qbmQuest * 1009 + qbmLevel * 7919 + 17
     QB_MODE = qbPuzzleKind(qbmQuest)
+    qbmTier = qbTierFor(qbmLevel)
     QB_W = 9
+
+    ` HATCH: more eggs, and more fish in the way, every level
     QB_H = 6
-    QB_EGGS = 2
-    QB_DECOYS = 5
-    if qbmLevel >= 2
-        QB_H = 7
-        QB_EGGS = 3
-        QB_DECOYS = 8
-    endif
+    if qbmTier >= 2 then QB_H = 7
+    if qbmTier >= 4 then QB_H = 8
+    if qbmTier >= 6 then QB_H = 9
+    QB_EGGS = qbmTier + 1
+    if QB_EGGS > 6 then QB_EGGS = 6
+    QB_DECOYS = 2 + qbmTier * 4
+    if QB_DECOYS > 26 then QB_DECOYS = 26
+    ` from QB_RAINBOW_AT, rainbow fish: two side by side, and a third later on
+    QB_RAINBOW_N = 0
+    if qbmTier >= QB_RAINBOW_AT then QB_RAINBOW_N = 2
+    if qbmTier >= 7 then QB_RAINBOW_N = 3
+
+    ` SHARK: a full board from the start, and more swaps to keep him from
     if QB_MODE = QB_KIND_SHARK
         QB_EGGS = 0
         QB_SHARK_NEED = qbSharkNeedFor(qbmLevel)
-        QB_DECOYS = 5
-        if qbmLevel >= 2 then QB_DECOYS = 7
+        QB_H = 7
+        if qbmTier >= 3 then QB_H = 8
+        if qbmTier >= 6 then QB_H = 9
+        QB_DECOYS = 24 + qbmTier * 4
+        if QB_DECOYS > 44 then QB_DECOYS = 44
     endif
+
+    ` WAKE: more swaps before the path, a glow that fades sooner, and more fish in the way
     if QB_MODE = QB_KIND_WAKE
         QB_EGGS = 0
         QB_GLOW_FOR = qbGlowFor(qbmLevel)
-        QB_WAKE_SETUP = 1
-        QB_DECOYS = 4
-        if qbmLevel >= 2
-            QB_WAKE_SETUP = 2
-            QB_DECOYS = 6
-        endif
+        QB_WAKE_SETUP = qbmTier
+        if QB_WAKE_SETUP > 4 then QB_WAKE_SETUP = 4
+        QB_H = 7
+        if qbmTier >= 3 then QB_H = 8
+        QB_DECOYS = 6 + qbmTier * 4
+    endif
+
+    ` GLASS: she comes down further, past more fish, every level
+    if QB_MODE = QB_KIND_GLASS
+        QB_EGGS = 0
+        QB_GLASS_LIFTS = 2 + qbmTier
+        if QB_GLASS_LIFTS > 6 then QB_GLASS_LIFTS = 6
+        QB_H = 7
+        if qbmTier >= 3 then QB_H = 8
+        if qbmTier >= 6 then QB_H = 9
+        QB_DECOYS = 6 + qbmTier * 3
+    endif
+    ` PROTECTED (Chris, 2026-11-13: "too easy. Maybe bigger boards and more protected fish?"): a taller board, a
+    ` ring more, and a swap more to clear it
+    if QB_MODE = QB_KIND_PROTECT
+        QB_EGGS = 0
+        QB_PROT_N = qbProtFor(qbmLevel)
+        QB_H = 8
+        if qbmTier >= 3 then QB_H = 9
+        QB_DECOYS = 0
+    endif
+    ` LANTERN: Hatch's board, with no eggs, and a longer answer every level. see qbLanternPlan.
+    if QB_MODE = QB_KIND_LANTERN
+        QB_EGGS = 0
+        QB_H = 7
+        if qbmTier >= 3 then QB_H = 8
+        if qbmTier >= 6 then QB_H = 9
+        QB_DECOYS = 4 + qbmTier * 3
+    endif
+    ` CLEAR: Protected's, with no rings, and fewer swaps to spare every level
+    if QB_MODE = QB_KIND_CLEAR
+        QB_EGGS = 0
+        QB_PROT_N = 0
+        QB_CLEAR_MAX = qbClearMaxFor(qbmLevel)
+        QB_H = 7
+        if qbmTier >= 3 then QB_H = 8
+        if qbmTier >= 6 then QB_H = 9
+        QB_DECOYS = 0
+    endif
+    ` THE TURNS: more turns, a taller board, and from tier 3 the tightest way through
+    if QB_MODE = QB_KIND_TURNS
+        QB_EGGS = 0
+        QB_RAINBOW_N = 0
+        ` a pop breaks the rows over it, and only a whole row can shift, so the more turns, the taller the board
+        QB_H = 6 + qbmTier / 2
+        if QB_H > 9 then QB_H = 9
+        QB_DECOYS = 0
+    endif
+    ` ECHO: the ghost comes later, and more of its swaps have to pop
+    if QB_MODE = QB_KIND_ECHO
+        QB_EGGS = 0
+        QB_ECHO_LAG = qbEchoLagFor(qbmLevel)
+        QB_ECHO_NEED = 2 `three is more than the search finds, for now
+        QB_RAINBOW_N = 0 `see THE RAINBOW FISH OF A PUZZLE
+        QB_H = 7
+        QB_DECOYS = 0
     endif
     QB_SHARK_START = 0
 
@@ -1214,6 +2628,10 @@ function qbMakePuzzle(qbmQuest, qbmLevel)
             QB_STEPS = QB_EGG_N(QB_EGGS)
         endif
         if QB_MODE = QB_KIND_SHARK then QB_STEPS = QB_SHARK_NEED
+        if QB_MODE = QB_KIND_GLASS then QB_STEPS = QB_GLASS_LIFTS + qbmTier / 2
+        if QB_MODE = QB_KIND_PROTECT then QB_STEPS = 4 + qbmTier
+        if QB_MODE = QB_KIND_LANTERN then QB_STEPS = 4 + qbmTier
+        if QB_MODE = QB_KIND_CLEAR then QB_STEPS = 4 + qbmTier
         ` for Wake, the three that light the path, from the left, the middle and the right, in any order
         qbmSeg1 = 0
         qbmSeg2 = 3
@@ -1252,21 +2670,66 @@ function qbMakePuzzle(qbmQuest, qbmLevel)
             QB_G(qbmI) = 0
             QB_GE(qbmI) = 0
         next
-        for qbmD = 1 to QB_DECOYS
-            qbmX = qgRandom(QB_W)
-            qbmH = qgHeight(qbmX)
-            if qbmH < QB_H - 3
-                qbmOk = qgInsert(qbmX, qbmH, QB_KIND(qgRandom(QB_KIND_N)), 0)
-                qbmAny = qgAnyGroup()
-                if qbmAny
-                    QB_G(qgCell(qbmX, qbmH)) = 0
-                endif
-            endif
-        next
+        ` Finn's board is full, so his decoys may stack higher. the answer still needs room on top of them.
+        qbmRoof = QB_H - 3
+        if QB_MODE = QB_KIND_SHARK then qbmRoof = QB_H - 2
 
-        ` the swaps of the answer, from the last back to the first
+        ` what is on the floor at the end, before the decoys: Crystal, or the ringed fish
+        if QB_MODE = QB_KIND_GLASS
+            QB_GLASS_X = qgRandom(QB_W)
+            qbmOk = qgInsert(QB_GLASS_X, 0, TEX_GLASS_FISH, 0)
+        endif
+        if QB_MODE = QB_KIND_PROTECT and QB_PROT_N > 0
+            for qbmR = 1 to QB_PROT_N
+                qbmPut = 0
+                qbmTryPut = 0
+                while qbmPut = 0 and qbmTryPut < 20
+                    qbmX = qgRandom(QB_W)
+                    if qgHeight(qbmX) = 0
+                        qbmOk = qgInsert(qbmX, 0, QB_KIND(qgRandom(QB_KIND_N)), qbmR)
+                        qbmAny = qgAnyGroup()
+                        if qbmAny
+                            QB_G(qgCell(qbmX, 0)) = 0
+                            QB_GE(qgCell(qbmX, 0)) = 0
+                        else
+                            qbmPut = 1
+                        endif
+                    endif
+                    qbmTryPut = qbmTryPut + 1
+                endwhile
+            next
+        endif
+        if QB_DECOYS > 0
+            for qbmD = 1 to QB_DECOYS
+                qbmX = qgRandom(QB_W)
+                qbmH = qgHeight(qbmX)
+                if QB_MODE = QB_KIND_GLASS and qbmX = QB_GLASS_X then qbmH = qbmRoof `room over her for the lifts
+                if qbmH < qbmRoof
+                    qbmOk = qgInsert(qbmX, qbmH, QB_KIND(qgRandom(QB_KIND_N)), 0)
+                    qbmAny = qgAnyGroup()
+                    if qbmAny
+                        QB_G(qgCell(qbmX, qbmH)) = 0
+                    endif
+                endif
+            next
+        endif
+
+        ` the swaps of the answer, from the last back to the first. Crystal's lifts: a group across the floor under
+        ` her, so that she comes down one cell when it pops. the last swap is one, and so is every one that is needed
+        ` for the rest, and the others are lifts or not, at random.
         qbmGood = 1
         qbmStep = QB_STEPS
+        qbmLiftsLeft = QB_GLASS_LIFTS
+        ` Echo's puzzle is found forwards instead. see qgEchoMake.
+        if QB_MODE = QB_KIND_ECHO
+            qbmStep = 0
+            qbmGood = qgEchoMake()
+        endif
+        ` and so are THE TURNS. see qgTurnsMake.
+        if QB_MODE = QB_KIND_TURNS
+            qbmStep = 0
+            qbmGood = qgTurnsMake(qbmTier)
+        endif
         while qbmStep >= 1 and qbmGood
             qbmEgg = 0
             if QB_EGGS > 0
@@ -1280,43 +2743,191 @@ function qbMakePuzzle(qbmQuest, qbmLevel)
                 if qbmStep = QB_WAKE_SETUP + 2 then qbmForce = qbmSeg2
                 if qbmStep = QB_WAKE_SETUP + 3 then qbmForce = qbmSeg3
             endif
+            if QB_MODE = QB_KIND_GLASS and qbmLiftsLeft > 0
+                qbmLift = 0
+                if qbmStep = QB_STEPS or qbmLiftsLeft >= qbmStep then qbmLift = 1
+                if qgRandom(3) > 0 then qbmLift = 1
+                if qbmLift
+                    qbmLiftsLeft = qbmLiftsLeft - 1
+                    qbmForce = QB_GLASS_X - qgRandom(3)
+                    if qbmForce < 0 then qbmForce = 0
+                    if qbmForce > QB_W - 3 then qbmForce = QB_W - 3
+                endif
+            endif
             qbmStepOk = 0
             qbmTry = 0
             while qbmStepOk = 0 and qbmTry < 30
-                qbmStepOk = qgUnswap(qbmStep, qbmEgg, qbmForce)
+                ` Dash's board ends empty, so its last swap has nothing beside it to break a group with: it pops two
+                if QB_MODE = QB_KIND_CLEAR and qbmStep = QB_STEPS
+                    qbmStepOk = qgUnswapPair(qbmStep)
+                else
+                    qbmStepOk = qgUnswap(qbmStep, qbmEgg, qbmForce)
+                endif
                 qbmTry = qbmTry + 1
             endwhile
             if qbmStepOk = 0 then qbmGood = 0
             qbmStep = qbmStep - 1
         endwhile
 
-        ` and then played forwards, on a copy, to be sure. Finn starts in a top corner, the one further from
-        ` the first swap first.
+        ` and then played forwards, on a copy, to be sure. Finn starts on the top row: in the middle, where he is
+        ` closest to everything, if the answer can be played from there, and otherwise in the corner that is further
+        ` from the first swap, and then the other one.
         if qbmGood
             if QB_MODE = QB_KIND_SHARK
-                QB_SHARK_START = 0
-                if (QB_PLAN_A(1) mod QB_W) < QB_W / 2 then QB_SHARK_START = QB_W - 1
-                qgKeep()
-                qbmGood = qgCheck()
-                qgBack()
-                if qbmGood = 0
-                    qbmOther = QB_W - 1
-                    QB_SHARK_START = qbmOther - QB_SHARK_START
-                    qgKeep()
-                    qbmGood = qgCheck()
-                    qgBack()
-                endif
+                qbmFar = 0
+                if (QB_PLAN_A(1) mod QB_W) < QB_W / 2 then qbmFar = QB_W - 1
+                qbmStartOk = 0
+                for qbmS = 0 to 2
+                    if qbmStartOk = 0
+                        QB_SHARK_START = QB_W / 2
+                        if qbmS = 1 then QB_SHARK_START = qbmFar
+                        if qbmS = 2 then QB_SHARK_START = QB_W - 1 - qbmFar
+                        qgKeep()
+                        qbmStartOk = qgCheck()
+                        qgBack()
+                    endif
+                next
+                qbmGood = qbmStartOk
             else
                 qgKeep()
                 qbmGood = qgCheck()
                 qgBack()
             endif
         endif
+        ` Wick's pearls go on the answer's way, and his light is how far it has to walk
+        if qbmGood and QB_MODE = QB_KIND_LANTERN
+            qbmGood = qbLanternPlan(qbmTier)
+        endif
+        ` and on the hard ones, rainbow fish. see THE RAINBOW FISH OF A PUZZLE.
+        if qbmGood and QB_RAINBOW_N > 0
+            qbmGood = qbRainbowsIn()
+        endif
         if qbmGood then qbmDone = 1
-        if QB_MADE_TRIES >= 400 then qbmDone = 1
+        ` the hardest tiers, with their rainbow fish, are found less often, and get twice the tries
+        qbmMost = QB_MAKE_TRIES
+        if qbmTier >= 6 then qbmMost = QB_MAKE_TRIES * 2
+        if QB_MADE_TRIES >= qbmMost then qbmDone = 1
     endwhile
     qgKeep()
-endfunction
+endfunction qbmGood
+
+` THE RAINBOW FISH OF A PUZZLE: QB_RAINBOW_N fish of the board that has been made become rainbow fish, the first two
+` side by side, and the answer is played through again. 1 when it still works, and nothing pops as the board starts.
+function qbRainbowsIn()
+    qbriLast = QB_W * QB_H - 1
+    for qbriTry = 1 to 30
+        qbriFirst = qgRandom(QB_W * QB_H)
+        qbriOk = qbRainbowCan(qbriFirst)
+        if qbriOk
+            qbriSide = qgRandom(4)
+            qbriX = qbriFirst mod QB_W
+            qbriY = qbriFirst / QB_W
+            qbriNext = -1
+            if qbriSide = 0 and qbriX < QB_W - 1 then qbriNext = qbriFirst + 1
+            if qbriSide = 1 and qbriX > 0 then qbriNext = qbriFirst - 1
+            if qbriSide = 2 and qbriY < QB_H - 1 then qbriNext = qbriFirst + QB_W
+            if qbriSide = 3 and qbriY > 0 then qbriNext = qbriFirst - QB_W
+            if qbriNext < 0 then qbriOk = 0
+        endif
+        if qbriOk
+            qbriOk = qbRainbowCan(qbriNext)
+        endif
+        if qbriOk
+            QB_G(qbriFirst) = QB_G(qbriFirst) + QB_RAINBOW_MARK
+            QB_G(qbriNext) = QB_G(qbriNext) + QB_RAINBOW_MARK
+            ` the rest anywhere, away from the two
+            qbriMore = QB_RAINBOW_N - 2
+            qbriN = 0
+            while qbriMore > 0 and qbriN < 40
+                qbriAt = qgRandom(QB_W * QB_H)
+                qbriCan = qbRainbowCan(qbriAt)
+                if qbriCan
+                    if qbFarCells(qbriAt, qbriFirst) > 2 and qbFarCells(qbriAt, qbriNext) > 2
+                        QB_G(qbriAt) = QB_G(qbriAt) + QB_RAINBOW_MARK
+                        qbriMore = qbriMore - 1
+                    endif
+                endif
+                qbriN = qbriN + 1
+            endwhile
+            qbriAny = qgAnyGroup()
+            qbriWorks = 0
+            if qbriMore = 0 and qbriAny = 0
+                qgKeep()
+                qbriWorks = qgCheck()
+                qgBack()
+            endif
+            if qbriWorks then exitfunction 1
+            ` not this way: take them off again
+            for qbriI = 0 to qbriLast
+                if QB_G(qbriI) >= QB_RAINBOW_MARK then QB_G(qbriI) = QB_G(qbriI) - QB_RAINBOW_MARK
+            next
+            qgKeep()
+        endif
+    next
+endfunction 0
+
+` 1 when the fish in this cell of the board being made can be a rainbow fish: a plain fish, with no mark, and not Crystal
+function qbRainbowCan(qbrcAt)
+    if qbrcAt < 0 then exitfunction 0
+    if QB_G(qbrcAt) <= 0 then exitfunction 0
+    if QB_G(qbrcAt) >= QB_RAINBOW_MARK then exitfunction 0
+    if QB_G(qbrcAt) = TEX_GLASS_FISH then exitfunction 0
+    if QB_GE(qbrcAt) > 0 then exitfunction 0
+endfunction 1
+
+` how many swaps Dash gives at a level: the answer's, and two more at first, then one, then none. the talk says it too.
+function qbClearMaxFor(qbcmLevel)
+    qbcmTier = qbTierFor(qbcmLevel)
+    qbcm = 4 + qbcmTier
+    if qbcmTier <= 1 then qbcm = qbcm + 2
+    if qbcmTier = 2 then qbcm = qbcm + 1
+endfunction qbcm
+
+` the cell that the cursor comes in on, on a quest board. see qbSwapIn.
+function qbCursorIn()
+endfunction (QB_H - 1) * QB_W + QB_W / 2
+
+function qbFarCells(qbfcA, qbfcB)
+    qbfc = abs((qbfcA mod QB_W) - (qbfcB mod QB_W)) + abs((qbfcA / QB_W) - (qbfcB / QB_W))
+endfunction qbfc
+
+` LANTERN: the pearls and the light, from the answer. the cursor of the answer starts where it comes in, walks to the
+` first cell of every swap, and ends the swap on its second cell. the pearls are on second cells: the last one, the one
+` furthest from it, and the one furthest from both. 0 when there are not three that are apart from each other and
+` from where the cursor comes in.
+function qbLanternPlan(qblpTier)
+    qblpAt = qbCursorIn()
+    qblpLong = 0
+    for qblpS = 1 to QB_STEPS
+        qblpWalk = qbFarCells(qblpAt, QB_PLAN_A(qblpS)) + 1
+        if qblpWalk > qblpLong then qblpLong = qblpWalk
+        qblpAt = QB_PLAN_B(qblpS)
+    next
+    QB_PEARL(0) = QB_PLAN_B(QB_STEPS)
+    for qblpP = 1 to 2
+        qblpBest = -1
+        qblpBestFar = 0
+        for qblpS = 1 to QB_STEPS
+            qblpCell = QB_PLAN_B(qblpS)
+            qblpFar = qbFarCells(qblpCell, QB_PEARL(0))
+            if qblpP = 2
+                qblpFar2 = qbFarCells(qblpCell, QB_PEARL(1))
+                if qblpFar2 < qblpFar then qblpFar = qblpFar2
+            endif
+            if qblpCell = qbCursorIn() then qblpFar = 0
+            if qblpFar > qblpBestFar
+                qblpBestFar = qblpFar
+                qblpBest = qblpCell
+            endif
+        next
+        if qblpBest < 0 then exitfunction 0
+        QB_PEARL(qblpP) = qblpBest
+    next
+    if QB_PEARL(0) = qbCursorIn() then exitfunction 0
+    qblpSlack = 3 - qblpTier
+    if qblpSlack < 0 then qblpSlack = 0
+    QB_LAMP_FULL = qblpLong + qblpSlack
+endfunction 1
 
 
 ` every frame: the board turns over. halfway, while it is edge on, it changes sides.
@@ -1324,7 +2935,6 @@ function stepQboard()
     qbPlayStep()
     qsStep()
     qdStep(game ms())
-    qbBtnStep()
     if QB_SPIN_MS < 0 then exitfunction
 
     qbtAge# = game ms() - QB_SPIN_MS
@@ -1346,7 +2956,12 @@ function stepQboard()
         size sprite SELECTION_SPRITE, CELL_SIZE, CELL_SIZE
         if QB_PHASE = 1
             QB_PHASE = 2
-            qbBtnIn()
+            qbHintsIn()
+            if QB_BACK_DUE
+                QB_BACK_DUE = 0
+                qbLeaveWith(QB_SFX_CANCEL)
+                exitfunction
+            endif
         endif
         if QB_PHASE = 3 then QB_PHASE = 0
         REQUEST_COMBO_CHECK = 1
@@ -1462,22 +3077,20 @@ endfunction qbcl
 
 
 ` ---------------------------------------------------------------------------------------------
-` THE BUTTONS OF THE PUZZLE. see fish_headers_qboard.
+` THE KEYS OF THE PUZZLE. see fish_headers_qboard.
 ` ---------------------------------------------------------------------------------------------
 
-function qbBtnIn()
-    QB_BTN_IN_MS = game ms()
-    QB_BTN_OUT_MS = -1
-    QB_BTN_SHOWN = 1
-    for qbbiI = 0 to 1
-        show text QB_BTN_KEY_TEXT(qbbiI)
-        show text QB_BTN_NAME_TEXT(qbbiI)
-    next
+` the line of key hints along the bottom says what the keys do on the quest board, the way that it does for Ava's
+` puzzles: the info key starts over, and the first move key takes a swap back
+function qbHintsIn()
+    QB_HINTS = 1
+    set text loc HINT_PART_TEXTS(2), "angler.puzzle.hint"
 endfunction
 
-function qbBtnOut()
-    if QB_BTN_SHOWN = 0 then exitfunction
-    QB_BTN_OUT_MS = game ms()
+function qbHintsOut()
+    if QB_HINTS = 0 then exitfunction
+    QB_HINTS = 0
+    anglerHintRefresh() `the info hint, with the lights that are kept
 endfunction
 
 ` a bounce, from 0 to a little over 1 and back down to 1, as t goes from 0 to 1
@@ -1488,64 +3101,6 @@ function qbBounce(qbbT#)
     qbbV# = 1 + 2.7 * qbbU# * qbbU# * qbbU# + 1.7 * qbbU# * qbbU#
 endfunction qbbV#
 
-function qbBtnStep()
-    if QB_BTN_SHOWN = 0 then exitfunction
-    qbbsNow = game ms()
-    qbbsTime# = QB_BTN_TIME
-    qbbsGone = 1
-    for qbbsI = 0 to 1
-        ` the first one comes in first, and goes out last
-        qbbsScale# = 0
-        if QB_BTN_OUT_MS >= 0
-            qbbsAge = qbbsNow - QB_BTN_OUT_MS
-            qbbsAge = qbbsAge - (1 - qbbsI) * QB_BTN_GAP
-            qbbsAge# = qbbsAge
-            qbbsScale# = qbBounce(1 - qbbsAge# / qbbsTime#)
-            if qbbsAge < QB_BTN_TIME then qbbsGone = 0
-        else
-            qbbsGone = 0
-            qbbsAge = qbbsNow - QB_BTN_IN_MS
-            qbbsAge = qbbsAge - qbbsI * QB_BTN_GAP
-            qbbsAge# = qbbsAge
-            qbbsScale# = qbBounce(qbbsAge# / qbbsTime#)
-        endif
-
-        ` it punches when its key is pressed
-        if QB_BTN_PUNCH_MS(qbbsI) >= 0
-            qbbsPunch# = qbbsNow - QB_BTN_PUNCH_MS(qbbsI)
-            if qbbsPunch# < 300
-                qbbsScale# = qbbsScale# * (1 + .35 * sin(qbbsPunch# / 300 * 3.14159))
-            endif
-        endif
-
-        ` the undo is faint while there is nothing to take back, and calls out once the puzzle is lost
-        qbbsAlpha# = qbbsScale#
-        if qbbsAlpha# > 1 then qbbsAlpha# = 1
-        qbbsName = rgb(140, 210, 255)
-        if qbbsI = 0
-            if QB_UNDO_N = 0 then qbbsAlpha# = qbbsAlpha# * .4
-            if QB_LOST
-                qbbsGlow# = .5 + .5 * sin(qbbsNow * .008)
-                qbbsName = rgb(140 + 115 * qbbsGlow#, 210 + 30 * qbbsGlow#, 255)
-            endif
-        endif
-        if qbbsScale# < .05 then qbbsScale# = .05
-        size text y QB_BTN_KEY_TEXT(qbbsI), 16 * qbbsScale#
-        set text alpha QB_BTN_KEY_TEXT(qbbsI), 255 * qbbsAlpha#
-        size text x QB_BTN_NAME_TEXT(qbbsI), MOVE_LIST_NAME_WIDTH * qbbsScale#, HUD_LIST_SCALE# * qbbsScale# * .4, HUD_LIST_SCALE# * qbbsScale#
-        color text QB_BTN_NAME_TEXT(qbbsI), qbbsName
-        set text alpha QB_BTN_NAME_TEXT(qbbsI), 255 * qbbsAlpha#
-    next
-
-    if qbbsGone
-        QB_BTN_SHOWN = 0
-        QB_BTN_OUT_MS = -1
-        for qbbsI = 0 to 1
-            hide text QB_BTN_KEY_TEXT(qbbsI)
-            hide text QB_BTN_NAME_TEXT(qbbsI)
-        next
-    endif
-endfunction
 
 
 ` ---------------------------------------------------------------------------------------------
@@ -1557,6 +3112,15 @@ function qsReset()
     qdClose()
     QS_N = 0
     QS_FOCUS = -1
+    QS_SWIM_ID = 0
+    QS_BUMP = 0
+    for qsrI = 0 to 39
+        QS_BAG(qsrI) = 0
+    next
+    QS_BAG_LAST = 0
+    QS_PAY_MS = -1
+    QB_CALM_LEFT = 0
+    QB_SCHOOL_AT = -1
     for qsrI = 0 to 39
         QB_LEVEL_OF(qsrI) = 0
         QD_MET(qsrI) = 0
@@ -1578,24 +3142,125 @@ function qsSlotAtRow(qssRow)
     next
 endfunction qssAt
 
-` what a quest gives, from the seed of the game, the quest and its level
+` what a quest gives, from the seed of the game, the quest and its level. a hard one gives one of the big ones, and an
+` easy one a small one. see WHAT A QUEST GIVES.
 function qsRewardRoll(qsrrId, qsrrLevel)
     seed random stream QB_RNG, GAME_SEED * 53 + qsrrId * 331 + qsrrLevel * 97 + 5
-    qsrrKind = random stream(QB_RNG, QB_REWARD_KINDS)
+    qsrrHard = qsrrLevel
+    if qsrrId = QUEST_SHARK then qsrrHard = qsrrHard + 1
+    ` the rare ones first, so that the rolls under them are the same whether or not they could have come
+    qsrrRare = random stream(QB_RNG, 1000)
+    if qsrrHard >= QB_REWARD_ROUND_AT
+        if qsrrRare < 1000 / QB_REWARD_ROUND_ONE then exitfunction QB_REWARD_ROUND
+    endif
+    if qsrrHard >= QB_REWARD_BIG_AT
+        if qsrrRare >= 500 and qsrrRare < 500 + 1000 / QB_REWARD_BIG_ONE
+            qsrrBig = random stream(QB_RNG, 2) `the moves halved, or the multiplier doubled
+            exitfunction qsrrBig
+        endif
+    endif
+    ` the pool of the step. a light is only worth having while there is room to keep it, and somebody to ask.
+    qsrrLightOk = 1
+    if ANGLER_BANKED >= ANGLER_BANK_MAX then qsrrLightOk = 0
+    qsrrGone = puzzleGone()
+    if qsrrGone then qsrrLightOk = 0
+    QS_POOL_N = 0
+    if qsrrHard >= 5
+        qsPoolAdd(QB_REWARD_LESS3)
+        qsPoolAdd(QB_REWARD_ADD3)
+        qsPoolAdd(QB_REWARD_CALM)
+        qsPoolAdd(QB_REWARD_SCHOOL)
+    else
+        if qsrrHard >= 3
+            qsPoolAdd(QB_REWARD_LESS2)
+            qsPoolAdd(QB_REWARD_ADD2)
+            qsPoolAdd(QB_REWARD_CALM)
+        else
+            qsPoolAdd(QB_REWARD_LESS)
+            qsPoolAdd(QB_REWARD_ADD)
+        endif
+    endif
+    qsPoolAdd(QB_REWARD_POINTS)
+    if qsrrLightOk then qsPoolAdd(QB_REWARD_LIGHT)
+    qsrrKind = QS_POOL(random stream(QB_RNG, QS_POOL_N))
 endfunction qsrrKind
 
+function qsPoolAdd(qspaKind)
+    QS_POOL(QS_POOL_N) = qspaKind
+    QS_POOL_N = QS_POOL_N + 1
+endfunction
+
+` what POINTS gives for a quest that turns up now: a share of the round that is being played, more for a harder quest,
+` to the next 10 up. see NEW REWARDS.
+function qsPointsFor(qspfId, qspfLevel)
+    qspfHard = qspfLevel
+    if qspfId = QUEST_SHARK then qspfHard = qspfHard + 1
+    qspfShare = 10
+    if qspfHard >= 3 then qspfShare = 15
+    if qspfHard >= 5 then qspfShare = 20
+    qspfSpan = SCORE_BAR.endVal - SCORE_BAR.startVal
+    qspf = ((qspfSpan * qspfShare / 100 + 9) / 10) * 10
+    if qspf < 100 then qspf = 100
+endfunction qspf
+
+` how many moves a reward takes off the count, or 0
+function qsRewardMoves(qsrmvKind)
+    qsrmv = 0
+    if qsrmvKind = QB_REWARD_LESS then qsrmv = 3
+    if qsrmvKind = QB_REWARD_LESS2 then qsrmv = 5
+    if qsrmvKind = QB_REWARD_LESS3 then qsrmv = 8
+endfunction qsrmv
+
+` how many a reward puts on the multiplier, or 0
+function qsRewardMult(qsrmuKind)
+    qsrmu = 0
+    if qsrmuKind = QB_REWARD_ADD then qsrmu = 1
+    if qsrmuKind = QB_REWARD_ADD2 then qsrmu = 2
+    if qsrmuKind = QB_REWARD_ADD3 then qsrmu = 3
+endfunction qsrmu
+
+` the multiplier goes up by qmuN, as "+1"s that rise into its bar one after another, the way that it goes up in play.
+` past what can wait in line, the rest is put on quietly, and the first "+1" shows it.
+function qsMultUp(qmuN)
+    if qmuN < 1 then exitfunction
+    qmuFly = qmuN
+    if qmuFly > MULT_FLY_MOST - 1 then qmuFly = MULT_FLY_MOST - 1
+    SCORE_MULTIPLIER = SCORE_MULTIPLIER + qmuN - qmuFly
+    for qmuI = 1 to qmuFly
+        SCORE_MULTIPLIER = SCORE_MULTIPLIER + 1
+        if SCORE_MULTIPLIER > BEST_MULTIPLIER then BEST_MULTIPLIER = SCORE_MULTIPLIER
+        multFlySend(1)
+    next
+endfunction
+
 ` what it gives, in a word or two, for its box and the corner of the talk
-function qsRewardTag(qsrtKind)
+function qsRewardTag(qsrtKind, qsrtPoints)
     qsrt$ = loc$("quest.q2.reward.moves")
     if qsrtKind = QB_REWARD_MULT then qsrt$ = loc$("quest.q2.reward.mult")
     if qsrtKind = QB_REWARD_ROUND then qsrt$ = loc$("quest.q2.reward.round")
+    qsrtMoves = qsRewardMoves(qsrtKind)
+    if qsrtMoves > 0 then qsrt$ = loc$("quest.q2.reward.less", "moves", qsrtMoves)
+    qsrtMult = qsRewardMult(qsrtKind)
+    if qsrtMult > 0 then qsrt$ = loc$("quest.q2.reward.add", "mult", qsrtMult)
+    if qsrtKind = QB_REWARD_LIGHT then qsrt$ = loc$("quest.q2.reward.light")
+    if qsrtKind = QB_REWARD_CALM then qsrt$ = loc$("quest.q2.reward.calm")
+    if qsrtKind = QB_REWARD_SCHOOL then qsrt$ = loc$("quest.q2.reward.school")
+    if qsrtKind = QB_REWARD_POINTS then qsrt$ = loc$("quest.q2.reward.points", "points", qsrtPoints)
 endfunction qsrt$
 
 ` and the way that the one whose quest it is says it: "and I'll ..."
-function qsRewardSay(qsrsKind)
+function qsRewardSay(qsrsKind, qsrsPoints)
     qsrs$ = loc$("quest.q2.give.moves")
     if qsrsKind = QB_REWARD_MULT then qsrs$ = loc$("quest.q2.give.mult")
     if qsrsKind = QB_REWARD_ROUND then qsrs$ = loc$("quest.q2.give.round")
+    qsrsMoves = qsRewardMoves(qsrsKind)
+    if qsrsMoves > 0 then qsrs$ = loc$("quest.q2.give.less", "moves", qsrsMoves)
+    qsrsMult = qsRewardMult(qsrsKind)
+    if qsrsMult > 0 then qsrs$ = loc$("quest.q2.give.add", "mult", qsrsMult)
+    if qsrsKind = QB_REWARD_LIGHT then qsrs$ = loc$("quest.q2.give.light")
+    if qsrsKind = QB_REWARD_CALM then qsrs$ = loc$("quest.q2.give.calm")
+    if qsrsKind = QB_REWARD_SCHOOL then qsrs$ = loc$("quest.q2.give.school")
+    if qsrsKind = QB_REWARD_POINTS then qsrs$ = loc$("quest.q2.give.points", "points", qsrsPoints)
 endfunction qsrs$
 
 ` a quest turns up, on the top of the stack. 0 if there is no room, or it is there already.
@@ -1611,6 +3276,7 @@ function qsAdd(qsaId)
     if QB_LEVEL_OF(qsaId) < 1 then QB_LEVEL_OF(qsaId) = 1
     QS_ID(QS_N) = qsaId
     QS_REWARD(QS_N) = qsRewardRoll(qsaId, QB_LEVEL_OF(qsaId))
+    QS_POINTS(QS_N) = qsPointsFor(qsaId, QB_LEVEL_OF(qsaId))
     QS_BORN_MS(QS_N) = game ms()
     QS_DRAWN_Y#(QS_N) = getCellY(qsRow(QS_N))
     QUEST_USED(qsaId) = 1
@@ -1632,6 +3298,7 @@ function qsRemove(qsrmSlot)
     for qsrmI = qsrmSlot to QS_N - 2
         QS_ID(qsrmI) = QS_ID(qsrmI + 1)
         QS_REWARD(qsrmI) = QS_REWARD(qsrmI + 1)
+        QS_POINTS(qsrmI) = QS_POINTS(qsrmI + 1)
         QS_BORN_MS(qsrmI) = QS_BORN_MS(qsrmI + 1)
         QS_DRAWN_Y#(qsrmI) = QS_DRAWN_Y#(qsrmI + 1)
     next
@@ -1640,26 +3307,60 @@ endfunction
 
 ` THE SAVED GAME. questSave and questLoad call these. see QS_PREF.
 function qsSave()
-    set pref QS_PREF, 1
+    set pref QS_PREF, 2
     set pref QS_PREF + 1, QS_N
     for qsvI = 0 to QS_MAX - 1
         qsvIs = 0
         if qsvI < QS_N then qsvIs = QS_ID(qsvI) + QS_REWARD(qsvI) * 100
         set pref QS_PREF + 2 + qsvI, qsvIs
+        qsvPoints = 0
+        if qsvI < QS_N then qsvPoints = QS_POINTS(qsvI)
+        set pref QS_PREF + 5 + qsvI, qsvPoints `what POINTS gives. +5 to +9 were free.
     next
-    for qsvN = 1 to 3
-        set pref QS_PREF + 4 + qsvN, QB_LEVEL_OF(qsReady(qsvN))
-        set pref QS_PREF + 7 + qsvN, QD_MET(qsReady(qsvN))
+    set pref QS_PREF + 9, QS_BUMP `see EACH QUEST RAISES THE BAR
+    ` THE BAG: a bit for each quest that has come, by its place in qsReady, and a thousand times the last one
+    qsvBag = 0
+    qsvBit = 1
+    for qsvN = 1 to QS_READY_N
+        if QS_BAG(qsReady(qsvN)) then qsvBag = qsvBag + qsvBit
+        qsvBit = qsvBit * 2
+    next
+    set pref QS_PREF + 8, qsvBag + QS_BAG_LAST * 1000
+    for qsvN = 1 to QS_READY_N
+        qsvId = qsReady(qsvN)
+        set pref QS_PREF + 10 + qsvId, QB_LEVEL_OF(qsvId)
+        set pref QS_PREF + 50 + qsvId, QD_MET(qsvId)
     next
 endfunction
 
 function qsLoad()
     qsReset()
-    if get pref(QS_PREF, 0) <> 1 then exitfunction
-    for qslN = 1 to 3
-        QB_LEVEL_OF(qsReady(qslN)) = get pref(QS_PREF + 4 + qslN, 0)
-        QD_MET(qsReady(qslN)) = get pref(QS_PREF + 7 + qslN, 0)
-    next
+    qslWay = get pref(QS_PREF, 0)
+    if qslWay < 1 or qslWay > 2 then exitfunction
+    if qslWay = 1
+        for qslN = 1 to 3
+            QB_LEVEL_OF(qsReady(qslN)) = get pref(QS_PREF + 4 + qslN, 0)
+            QD_MET(qsReady(qslN)) = get pref(QS_PREF + 7 + qslN, 0)
+        next
+    else
+        for qslN = 1 to QS_READY_N
+            qslId = qsReady(qslN)
+            QB_LEVEL_OF(qslId) = get pref(QS_PREF + 10 + qslId, 0)
+            QD_MET(qslId) = get pref(QS_PREF + 50 + qslId, 0)
+        next
+        qslBag = get pref(QS_PREF + 8, 0)
+        QS_BAG_LAST = qslBag / 1000
+        if QS_BAG_LAST > 39 then QS_BAG_LAST = 0
+        qslBag = qslBag mod 1000
+        for qslN = 1 to QS_READY_N
+            QS_BAG(qsReady(qslN)) = qslBag mod 2
+            qslBag = qslBag / 2
+        next
+        QS_BUMP = get pref(QS_PREF + 9, 0)
+        if QS_BUMP < 0 then QS_BUMP = 0
+        if QS_BUMP > QS_BUMP_MOST then QS_BUMP = QS_BUMP_MOST
+        QUEST_DOT_COUNT = questDotCount()
+    endif
     qslCount = get pref(QS_PREF + 1, 0)
     if qslCount > QS_MAX then qslCount = QS_MAX
     if qslCount <= 0 then exitfunction
@@ -1674,6 +3375,8 @@ function qsLoad()
         if qslOk
             QS_ID(QS_N) = qslId
             QS_REWARD(QS_N) = qslReward
+            QS_POINTS(QS_N) = get pref(QS_PREF + 5 + qslI, 0)
+            if QS_POINTS(QS_N) < 100 then QS_POINTS(QS_N) = 100
             QS_BORN_MS(QS_N) = game ms()
             QS_DRAWN_Y#(QS_N) = getCellY(qsRow(QS_N))
             QUEST_USED(qslId) = 1
@@ -1688,44 +3391,178 @@ function qsSignature()
     if QS_N > 0
         for qsgI = 0 to QS_N - 1
             qsgIs = qsgIs + (QS_ID(qsgI) + QS_REWARD(qsgI) * 100) * (151 + qsgI * 10)
+            qsgIs = qsgIs + (QS_POINTS(qsgI) / 10) * (163 + qsgI)
         next
     endif
-    for qsgN = 1 to 3
+    for qsgN = 1 to QS_READY_N
         qsgIs = qsgIs + QB_LEVEL_OF(qsReady(qsgN)) * (157 + qsgN * 10)
+    next
+    qsgIs = qsgIs + QS_BUMP * 167 + QS_BAG_LAST * 173
+    for qsgN = 1 to QS_READY_N
+        qsgIs = qsgIs + QS_BAG(qsReady(qsgN)) * (179 + qsgN * 10)
     next
 endfunction qsgIs
 
-` a round is starting, and a quest turns up, if there is room for it. only Hatch has a puzzle so far.
-function qsRoundStarted()
-    ` one of the quests that have puzzles, that is not waiting already, picked from the seed of the game
-    qsrsLeft = 0
-    for qsrsI = 1 to 3
-        qsrsId = qsReady(qsrsI)
-        qsrsThere = 0
-        if QS_N > 0
-            for qsrsJ = 0 to QS_N - 1
-                if QS_ID(qsrsJ) = qsrsId then qsrsThere = 1
-            next
+` A QUEST SWIMS IN: a turn has popped enough groups. the quest that it brings sets off from under the screen, and
+` the dots of the strip bounce so that the last one does as it gets there. forceId picks the quest, or 0 for one
+` that is not waiting already, from the seed of the game. 1 if one set off.
+function qsArriveStart(qsasForce)
+    if QS_SWIM_ID > 0 then exitfunction 0
+    if QB_PHASE > 0 then exitfunction 0
+    ` not while the cursor is out on the stack, or a talk is open: the places of the stack stay as they are
+    if QS_FOCUS >= 0 or QD_ON then exitfunction 0
+
+    qsasId = qsasForce
+    if qsasId = 0 then qsasId = qsPickNext()
+    ` a full stack, or one that has every quest in it, lets go of the one that has waited longest
+    if qsasId = 0 or QS_N >= QS_MAX
+        if QS_N = 0 then exitfunction 0
+        qsKnockOut(0)
+        if qsasId = 0 then qsasId = qsPickNext()
+    endif
+    if qsasId = 0 then exitfunction 0
+    if QS_N > 0
+        for qsasI = 0 to QS_N - 1
+            if QS_ID(qsasI) = qsasId then exitfunction 0
+        next
+    endif
+
+    QS_SWIM_ID = qsasId
+    QS_SWIM_MS = game ms()
+    qsBagTake(qsasId)
+    ` the last dot is at the top of its bounce as it gets there
+    qsasLast = QUEST_DOT_GAP * (QUEST_DOT_COUNT - 1) + QUEST_DOT_TIME / 2
+    qsasWait = QS_SWIM_TIME - qsasLast
+    if qsasWait < 0 then qsasWait = 0
+    questDotsWave(1, qsasWait)
+endfunction 1
+
+` a quest that is not waiting already, from the seed of the game, or 0 when every one is. it comes out of THE BAG:
+` one that has not come since the bag was filled, and not the last one to come. when there is none, the bag is
+` filled again, and if even that leaves none, any that is not waiting will do.
+function qsPickNext()
+    qspFresh = 1
+    qspLeft = qsPickLeft(1)
+    if qspLeft = 0
+        for qspI = 0 to 39
+            QS_BAG(qspI) = 0
+        next
+        qspLeft = qsPickLeft(1)
+    endif
+    if qspLeft = 0
+        qspFresh = 0
+        qspLeft = qsPickLeft(0)
+    endif
+    if qspLeft = 0 then exitfunction 0
+    qspSkip = random stream(RNG_QUESTS, qspLeft)
+    qspPick = 0
+    for qspI = 1 to QS_READY_N
+        qspId = qsReady(qspI)
+        qspCan = qsPickable(qspId, qspFresh)
+        if qspCan
+            if qspSkip = 0 then qspPick = qspId
+            qspSkip = qspSkip - 1
         endif
-        if qsrsThere = 0 then qsrsLeft = qsrsLeft + 1
     next
-    if qsrsLeft = 0 then exitfunction
-    qsrsSkip = random stream(RNG_QUESTS, qsrsLeft)
-    for qsrsI = 1 to 3
-        qsrsId = qsReady(qsrsI)
-        qsrsThere = 0
-        if QS_N > 0
-            for qsrsJ = 0 to QS_N - 1
-                if QS_ID(qsrsJ) = qsrsId then qsrsThere = 1
-            next
-        endif
-        if qsrsThere = 0
-            if qsrsSkip = 0
-                qsrsOk = qsAdd(qsrsId)
-            endif
-            qsrsSkip = qsrsSkip - 1
-        endif
+endfunction qspPick
+
+` 1 if this quest can come: it is not waiting, and, when fresh is 1, it is still in THE BAG and did not come last
+function qsPickable(qpkId, qpkFresh)
+    qpk = 1
+    if QS_N > 0
+        for qpkJ = 0 to QS_N - 1
+            if QS_ID(qpkJ) = qpkId then qpk = 0
+        next
+    endif
+    if qpkFresh
+        if QS_BAG(qpkId) then qpk = 0
+        if qpkId = QS_BAG_LAST then qpk = 0
+    endif
+endfunction qpk
+
+function qsPickLeft(qplFresh)
+    qpl = 0
+    for qplI = 1 to QS_READY_N
+        qplCan = qsPickable(qsReady(qplI), qplFresh)
+        qpl = qpl + qplCan
     next
+endfunction qpl
+
+` a quest has come, and is out of THE BAG
+function qsBagTake(qsbtId)
+    QS_BAG(qsbtId) = 1
+    QS_BAG_LAST = qsbtId
+endfunction
+
+` a quest that is waiting is let go of: it pops, the way that the old pickup did (questPopPickup), for a few
+` points, and the ones over it slide down
+function qsKnockOut(qskoSlot)
+    qskoX = getCellX(CELL_COLUMN_COUNT)
+    qskoY = getCellY(qsRow(qskoSlot))
+    qskoPoints = QUEST_SWAP_POINTS * SCORE_MULTIPLIER
+    queueScore(qskoPoints, 0)
+    qskoPos as vec = {
+        x = qskoX,
+        y = qskoY
+    }
+    qskoText = spawnBoardPointsText(qskoPos, qskoPoints, 0, 800)
+    color text qskoText, rgb(255, 220, 64)
+    spawnBubbles(qskoX, qskoY, CELL_SIZE / 3, 14, 0, rgb(255, 220, 64))
+    spawnBubbles(qskoX, qskoY, CELL_SIZE / 2, 8, 60, rgb(255, 255, 255))
+    playBubblePop(qskoX, 10, .8)
+    qsRemove(qskoSlot)
+endfunction
+
+` every frame: the quest that is swimming in rises to its place, wiggling, slowing as it gets there, and then pops in
+function qsSwimStep()
+    if QS_SPRITES_MADE = 0 then exitfunction
+    if QS_SWIM_ID = 0
+        hide sprite QS_SWIM_SPRITE
+        exitfunction
+    endif
+    qssmT# = game ms() - QS_SWIM_MS
+    qssmT# = qssmT# / QS_SWIM_TIME
+    if qssmT# >= 1
+        hide sprite QS_SWIM_SPRITE
+        qssmId = QS_SWIM_ID
+        QS_SWIM_ID = 0
+        qssmOk = qsAdd(qssmId)
+        qsBump(1)
+        exitfunction
+    endif
+    qssmShow = 1
+    if QB_PHASE > 0 then qssmShow = 0
+    if TUTORIAL_STAGE > 0 then qssmShow = 0
+    if qssmShow = 0
+        hide sprite QS_SWIM_SPRITE
+        exitfunction
+    endif
+    ` it comes up the right edge of the screen from under it, curls over its place, and drops into it. a curve from
+    ` the corner, pulled up past the place, so that it is seen the whole way even when its place is the bottom row.
+    qssmLeft# = 1 - qssmT#
+    qssmEase# = 1 - qssmLeft# * qssmLeft#
+    qssmToX# = getCellX(CELL_COLUMN_COUNT)
+    qssmToY# = getCellY(qsRow(QS_N))
+    qssmFromX# = WORLD_WIDTH - CELL_SIZE / 2
+    qssmFromY# = WORLD_HEIGHT + CELL_SIZE
+    qssmPullX# = WORLD_WIDTH - CELL_SIZE
+    qssmPullY# = qssmToY# - CELL_SIZE * 3
+    if qssmPullY# < CELL_SIZE then qssmPullY# = CELL_SIZE
+    qssmU# = qssmEase#
+    qssmV# = 1 - qssmU#
+    qssmA# = qssmV# * qssmV#
+    qssmB# = 2 * qssmV# * qssmU#
+    qssmC# = qssmU# * qssmU#
+    qssmWag# = sin(qssmT# * 18.8)
+    qssmX# = qssmA# * qssmFromX# + qssmB# * qssmPullX# + qssmC# * qssmToX#
+    qssmY# = qssmA# * qssmFromY# + qssmB# * qssmPullY# + qssmC# * qssmToY#
+    qssmX# = qssmX# + qssmWag# * 4 * qssmLeft#
+    set sprite texture QS_SWIM_SPRITE, questPickTex(QS_SWIM_ID)
+    position sprite QS_SWIM_SPRITE, qssmX#, qssmY#
+    size sprite QS_SWIM_SPRITE, CELL_ART_SIZE, CELL_ART_SIZE
+    rotate sprite QS_SWIM_SPRITE, qssmWag# * .3 * qssmLeft#
+    color sprite QS_SWIM_SPRITE, rgb(255, 255, 255, 255 * HUD_KEEP#)
+    show sprite QS_SWIM_SPRITE
 endfunction
 
 ` the quests that have puzzles of their own
@@ -1733,6 +3570,17 @@ function qsReady(qsrdN)
     qsrd = QUEST_HATCH
     if qsrdN = 2 then qsrd = QUEST_SHARK
     if qsrdN = 3 then qsrd = QUEST_WAKE
+    if qsrdN = 4 then qsrd = QUEST_GLASS_FISH
+    if qsrdN = 5 then qsrd = QUEST_PROTECTED
+    if qsrdN = 6 then qsrd = QUEST_CONTINUOUS
+    if qsrdN = 7 then qsrd = QUEST_SEQUENCE `Tempo. see THE TURNS.
+    ` past QS_READY_N: these have puzzles, but they do not come. only the debug window offers them.
+    ` Echo (Chris, 2026-11-16: "echo as a quest isn't working well for me. I'd like to drop it from the rotation")
+    if qsrdN = 8 then qsrd = QUEST_ECHO
+    ` Lantern (Chris, 2026-11-16: "lets drop it for now")
+    if qsrdN = 9 then qsrd = QUEST_LANTERN
+    ` Totem had a puzzle here once. it is gone (Chris, 2026-11-16: "I don't like the totem quest"). the old quests
+    ` of FISH_QUEST1 still have theirs.
 endfunction qsrd
 
 ` the cursor is out on a place in the stack. that quest is the quest of the round, waiting to be taken, so its
@@ -1745,7 +3593,9 @@ function qsFocus(qsfSlot)
     QUEST_CURSOR_OUT = 1
     SELECTION_POS.x = CELL_COLUMN_COUNT - 1
     SELECTION_POS.y = qsRow(qsfSlot)
-    questNote(loc$("quest.q2.reward", "reward", qsRewardTag(QS_REWARD(qsfSlot))))
+    questNote(loc$("quest.q2.reward", "reward", qsRewardTag(QS_REWARD(qsfSlot), QS_POINTS(qsfSlot))))
+    QUEST_NOTE_UNDER = 1
+    qdAvaIntro(qsfSlot)
 endfunction
 
 function qsUnfocus()
@@ -1774,6 +3624,10 @@ function qsCursorBumped(qscX, qscY, qscSwap)
     if qscX = 1 and qscY = 0
         if SELECTION_POS.x = CELL_COLUMN_COUNT - 1
             qscSlot = qsSlotAtRow(SELECTION_POS.y)
+            ` a box that is done, and is about to give what it said, cannot be gone out to
+            if qscSlot >= 0 and QS_PAY_MS >= 0
+                if QS_ID(qscSlot) = QS_PAY_ID then exitfunction 1
+            endif
             if qscSlot >= 0
                 qsFocus(qscSlot)
                 exitfunction 1
@@ -1801,15 +3655,13 @@ endfunction
 ` a quest is finished: it leaves the stack, comes back a level harder, and gives what it said that it would.
 ` one that was not in the stack, from the debug window or a test, gives what it would have.
 function qsWon(qswSlot, qswId)
-    qswX = getCellX(CELL_COLUMN_COUNT)
-    qswY = getCellY(CELL_ROW_COUNT / 2)
     qswKind = 0
     if qswSlot >= 0
         qswKind = QS_REWARD(qswSlot)
-        qswY = getCellY(qsRow(qswSlot))
-        qsRemove(qswSlot)
+        QS_PAY_POINTS = QS_POINTS(qswSlot)
     else
         qswKind = qsRewardRoll(qswId, QB_LEVEL_OF(qswId))
+        QS_PAY_POINTS = qsPointsFor(qswId, QB_LEVEL_OF(qswId))
     endif
     if QB_REWARD_FORCE >= 0 then qswKind = QB_REWARD_FORCE
     QB_LEVEL_OF(qswId) = QB_LEVEL_OF(qswId) + 1
@@ -1820,27 +3672,250 @@ function qsWon(qswSlot, qswId)
         set pref QUEST_PREF_DONE + qswId, 1
     endif
     achieveQuests()
-    play sfx SFX_QUEST_DONE
-    spawnBubbles(qswX, qswY, CELL_SIZE, 20, 0, rgb(255, 220, 64))
-    qsGiveReward(qswKind, qswX, qswY)
+    ` the box pops, and gives, once the game's board has been up a moment. see WHAT IS GIVEN WAITS.
+    QS_PAY_ID = qswId
+    QS_PAY_KIND = qswKind
+    QS_PAY_FROM = 0
+    if qswSlot >= 0 then QS_PAY_FROM = 1
+    QS_PAY_MS = game ms() + QB_SPIN_TIME / 2 + QS_PAY_WAIT
 endfunction
 
-function qsGiveReward(qsgKind, qsgX, qsgY)
+` every frame: what a quest that was done gives, when it is due. its box is found by its quest, because the stack
+` may have changed while it waited.
+function qsPay()
+    if QS_PAY_MS < 0 then exitfunction
+    if QB_PHASE <> 0 then exitfunction
+    if game ms() < QS_PAY_MS then exitfunction
+    QS_PAY_MS = -1
+    qspX = getCellX(CELL_COLUMN_COUNT)
+    qspY = getCellY(CELL_ROW_COUNT / 2)
+    if QS_PAY_FROM and QS_N > 0
+        qspSlot = -1
+        for qspI = 0 to QS_N - 1
+            if QS_ID(qspI) = QS_PAY_ID then qspSlot = qspI
+        next
+        if qspSlot >= 0
+            qspY = getCellY(qsRow(qspSlot))
+            qsRemove(qspSlot)
+        endif
+    endif
+    play sfx SFX_QUEST_DONE
+    spawnBubbles(qspX, qspY, CELL_SIZE, 20, 0, rgb(255, 220, 64))
+    qsGiveReward(QS_PAY_KIND, QS_PAY_POINTS, qspX, qspY)
+    qsBump(-1)
+endfunction
+
+` EACH QUEST RAISES THE BAR: one more dot, or one fewer, never under none or over what there is room for
+function qsBump(qsbBy)
+    QS_BUMP = QS_BUMP + qsbBy
+    if QS_BUMP < 0 then QS_BUMP = 0
+    ` one that is over the top counts for nothing, so that the next quest done takes a dot off right away
+    qsbKeep = QS_BUMP
+    QS_BUMP = 0
+    qsbBase = questDotCount()
+    QS_BUMP = qsbKeep
+    qsbMost = QS_BUMP_MOST
+    if qsbBase > qsbMost then qsbMost = qsbBase
+    if qsbBase + QS_BUMP > qsbMost then QS_BUMP = qsbMost - qsbBase
+    QUEST_DOT_COUNT = questDotCount()
+endfunction
+
+function qsGiveReward(qsgKind, qsgPoints, qsgX, qsgY)
+    qsgMoves = qsRewardMoves(qsgKind)
+    qsgMult = qsRewardMult(qsgKind)
     if qsgKind = QB_REWARD_MOVES
         extinctHalveMoves()
     endif
-    if qsgKind = QB_REWARD_MULT
-        addMultiplier(SCORE_MULTIPLIER)
+    if qsgMoves > 0
+        ` like the halving, the moves come back as free ones. never more than have been made.
+        qsgHas = CURRENT_MOVE_COUNT - PENDING_FREE_MOVES
+        if qsgHas > qsgMoves then qsgHas = qsgMoves
+        if qsgHas > 0 then PENDING_FREE_MOVES = PENDING_FREE_MOVES + qsgHas
     endif
-    if qsgKind = QB_REWARD_ROUND
-        queueScore(questPayout(), 300)
+    if qsgKind = QB_REWARD_LIGHT
+        qsgKept = anglerBankAdd()
+    endif
+    ` the multiplier and the points go up the way that they do in play, with no words of their own. see A LITTLE AT
+    ` A TIME in fish_headers_qboard.
+    if qsgKind = QB_REWARD_MULT
+        qsMultUp(SCORE_MULTIPLIER)
+        exitfunction
+    endif
+    if qsgMult > 0
+        qsMultUp(qsgMult)
+        exitfunction
+    endif
+    if qsgKind = QB_REWARD_CALM
+        qsCalmStart()
+    endif
+    if qsgKind = QB_REWARD_SCHOOL
+        qsgSchool = qsSchoolStart()
+        exitfunction
+    endif
+    if qsgKind = QB_REWARD_ROUND or qsgKind = QB_REWARD_POINTS
+        qsgPay = questPayout()
+        if qsgKind = QB_REWARD_POINTS then qsgPay = qsgPoints
+        qsgGiven = 0
+        qsgSharePos as vec = {
+            x = qsgX,
+            y = qsgY
+        }
+        for qsgS = 1 to 5
+            qsgShare = ((qsgPay / 5) / 10) * 10
+            if qsgS = 5 then qsgShare = qsgPay - qsgGiven
+            qsgGiven = qsgGiven + qsgShare
+            queueScore(qsgShare, (qsgS - 1) * 160)
+            qsgSharePos.x = qsgX - 12 + rnd(24)
+            qsgShareText = spawnPointsText(qsgSharePos, qsgShare, (qsgS - 1) * 160, 800, 1.1)
+            color text qsgShareText, rgb(255, 220, 64)
+        next
+        exitfunction
+    endif
+    ` the words of the rest splash where what it changed is on the screen (Chris, 2026-11-13): the count of moves,
+    ` and the lights after the hint for info mode
+    if qsgMoves > 0 or qsgKind = QB_REWARD_MOVES
+        qsgX = text x(MOVE_COUNT_TEXT_ID)
+        qsgY = text y(MOVE_COUNT_TEXT_ID)
+        ` the words are wider than the number, and the number is near the left edge of the screen
+        if qsgX < 72 then qsgX = 72
+    endif
+    if qsgKind = QB_REWARD_CALM
+        qsgX = WORLD_WIDTH / 2
+        qsgY = getCellY(0) - 10
+        for qsgC = 0 to CELL_COLUMN_COUNT - 1
+            spawnBubbles(getCellX(qsgC), getCellY(0), 6, 4, 0, rgb(170, 230, 255))
+        next
+    endif
+    if qsgKind = QB_REWARD_LIGHT
+        qsgX = text x(HINT_PART_TEXTS(2)) + get text size x(HINT_PART_TEXTS(2))
+        qsgY = WORLD_HEIGHT - 16
+        spawnBubbles(qsgX, qsgY, 8, 14, 0, rgb(255, 230, 150))
     endif
     qsgPos as vec = {
         x = qsgX,
         y = qsgY
     }
-    qsgText = spawnScoreTextScaled(qsgPos, qsRewardTag(qsgKind), 0, 2200, 1.2)
+    qsgText = spawnScoreTextScaled(qsgPos, qsRewardTag(qsgKind, qsgPoints), 0, 2200, 1.2)
+    ` they rise once, all the way, and do not hop up the way that points do (Chris, 2026-11-16: "one clean
+    ` uprising"). frame_texts leaves a text that glides alone.
+    qsgSlot = SCORE_TEXT_NUM - 1
+    if qsgSlot < 0 then qsgSlot = SCORE_TEXT_COUNT - 1
+    SCORE_TEXTS(qsgSlot).glides = 1
+    create basic tween SCORE_TEXTS(qsgSlot).floatTweenIdX, qsgX, qsgX, 2200, 0
+    create basic tween SCORE_TEXTS(qsgSlot).floatTweenIdY, qsgY, qsgY - 40, 2150, 50
+    set tween easing SCORE_TEXTS(qsgSlot).floatTweenIdY, EASING_LINEAR
 endfunction
+
+` CALM WATER: the three kinds that there are most of on the board. see NEW REWARDS.
+function qsCalmStart()
+    for qscK = 0 to 63
+        QUEST_TEMP(qscK) = 0
+    next
+    qscLast = CELL_COUNT - 1
+    for qscI = 0 to qscLast
+        qscV = CELLS(qscI).value
+        if qscV >= 1 and qscV <= 7 then QUEST_TEMP(qscV) = QUEST_TEMP(qscV) + 1
+    next
+    for qscN = 0 to 2
+        qscBest = 1
+        for qscK = 1 to 7
+            if EXTINCT_OUT(qscK) = 0
+                if QUEST_TEMP(qscK) > QUEST_TEMP(qscBest) then qscBest = qscK
+            endif
+        next
+        QB_CALM_KIND(qscN) = qscBest
+        QUEST_TEMP(qscBest) = -1
+    next
+    QB_CALM_LEFT = QB_CALM_TURNS
+    QB_CALM_SWAPPED = 0
+endfunction
+
+` the kind of a new fish while the water is calm, or 0 when it is not
+function qsCalmKind()
+    if QB_CALM_LEFT <= 0 then exitfunction 0
+    if QB_ON then exitfunction 0
+    qsck = QB_CALM_KIND(random stream(RNG_BOARD, 3))
+endfunction qsck
+
+` the board is still: a swap since the last time was a calm turn
+function qsCalmSettled()
+    if QB_CALM_SWAPPED = 0 then exitfunction
+    QB_CALM_SWAPPED = 0
+    if QB_CALM_LEFT > 0 then QB_CALM_LEFT = QB_CALM_LEFT - 1
+endfunction
+
+` A SCHOOL: the kind that there is most of turns one way, and swims off a moment later. 0 if no kind can.
+function qsSchoolStart()
+    for qssK = 0 to 63
+        QUEST_TEMP(qssK) = 0
+    next
+    qssLast = CELL_COUNT - 1
+    for qssI = 0 to qssLast
+        qssV = CELLS(qssI).value
+        if qssV > 0 and qssV < 64
+            qssCan = schoolArtFace(qssV)
+            if qssCan <> 0 then QUEST_TEMP(qssV) = QUEST_TEMP(qssV) + 1
+        endif
+    next
+    qssBest = 0
+    for qssK = 1 to 63
+        if QUEST_TEMP(qssK) > 0
+            if qssBest = 0
+                qssBest = qssK
+            else
+                if QUEST_TEMP(qssK) > QUEST_TEMP(qssBest) then qssBest = qssK
+            endif
+        endif
+    next
+    if qssBest = 0 then exitfunction 0
+    ` the way that most of them face already
+    qssWay = 0
+    for qssI = 0 to qssLast
+        if CELLS(qssI).value = qssBest then qssWay = qssWay + SCHOOL_FACE(qssI)
+    next
+    qssTo = 1
+    if qssWay < 0 then qssTo = -1
+    for qssI = 0 to qssLast
+        if CELLS(qssI).value = qssBest then SCHOOL_FACE(qssI) = qssTo
+    next
+    QB_SCHOOL_KIND = qssBest
+    QB_SCHOOL_AT = game ms() + QB_SCHOOL_WAIT
+endfunction 1
+
+` every frame: the school sets off when it is due, once the board is still
+function qsSchoolStep()
+    if QB_SCHOOL_AT < 0 then exitfunction
+    if QB_PHASE <> 0 then exitfunction
+    if game ms() < QB_SCHOOL_AT then exitfunction
+    qsstBusy = REQUEST_COMBO_CHECK + LIVE_MOVE_ACTIVE + COMBO_PHASE
+    if qsstBusy > 0 then exitfunction
+    QB_SCHOOL_AT = -1
+    qsstLast = CELL_COUNT - 1
+    qsstN = 0
+    for qsstI = 0 to qsstLast
+        if CELLS(qsstI).value = QB_SCHOOL_KIND
+            CELLS(qsstI).comboForce = FORCE_SENT_SCHOOL
+            qsstN = qsstN + 1
+        endif
+    next
+    if qsstN > 0 then REQUEST_COMBO_CHECK = 1
+endfunction
+
+` how far through its wave a place in the stack is, from -1 to 1. the wave runs up the stack, one place after
+` another, slowly (Chris, 2026-11-16: "a subtle bounce ... more as a wave moving through all available options").
+function qsWave(qswSlot)
+    qsw# = sin(game ms() * QS_WAVE_SPEED# - qswSlot * QS_WAVE_STEP#)
+endfunction qsw#
+
+` the picture of a quest beside the board. on quests 2.0 it is the one whose quest it is (Chris, 2026-11-16: "quest
+` items should be the characters"), the same picture as in the talk.
+function questPickTex(qptQuest)
+    qpt = QUEST_DEFS(qptQuest).pickTex
+    if QUEST2_ON
+        qptWho = qdSpeaker(qptQuest)
+        if QTALK_TEX(qptWho) > 0 then qpt = QTALK_TEX(qptWho)
+    endif
+endfunction qpt
 
 ` every frame: the quest that the cursor was out on stops being the quest of the round once it comes back in,
 ` and the stack is drawn
@@ -1854,6 +3929,9 @@ function qsStep()
             QUEST_PICK_CELL = qsRow(QS_FOCUS) * CELL_COLUMN_COUNT + CELL_COLUMN_COUNT - 1
         endif
     endif
+    qsPay()
+    qsSchoolStep()
+    qsSwimStep()
     qsDraw()
 endfunction
 
@@ -1864,12 +3942,16 @@ function qsHideSlot(qshI)
     set text alpha QS_LABEL_TEXT(qshI), 0
 endfunction
 
-` the box beside a pickup, with what it gives in it
-function qsDrawBox(qsdbI, qsdbKind, qsdbX#, qsdbY#, qsdbBright)
+` what a pickup gives, in the cell centred on qsdbX#, qsdbY#: two lines, no wider than a cell (Chris, 2026-11-13:
+` the box beside it ran into the names of the passive cards; 2026-11-16: "the hint text is too small ... only appear
+` when we are on the item, and give it 2 lines"). the cell over a pickup on the game's board is empty: the check
+` mark is under it, and the next place in the stack is two rows up.
+function qsDrawBox(qsdbI, qsdbKind, qsdbPoints, qsdbX#, qsdbY#)
     qsdbHalf = CELL_SIZE / 2
     qsdbKeep# = HUD_KEEP#
-    if QS_LABEL_KIND(qsdbI) <> qsdbKind
-        QS_LABEL_KIND(qsdbI) = qsdbKind
+    qsdbIs = qsdbKind + qsdbPoints * 100
+    if QS_LABEL_KIND(qsdbI) <> qsdbIs
+        QS_LABEL_KIND(qsdbI) = qsdbIs
         if qsdbKind = QB_REWARD_MOVES
             set text loc QS_LABEL_TEXT(qsdbI), "quest.q2.reward.moves"
         endif
@@ -1879,22 +3961,35 @@ function qsDrawBox(qsdbI, qsdbKind, qsdbX#, qsdbY#, qsdbBright)
         if qsdbKind = QB_REWARD_ROUND
             set text loc QS_LABEL_TEXT(qsdbI), "quest.q2.reward.round"
         endif
+        qsdbMoves = qsRewardMoves(qsdbKind)
+        if qsdbMoves > 0
+            set text loc QS_LABEL_TEXT(qsdbI), "quest.q2.reward.less", "moves", qsdbMoves
+        endif
+        qsdbMult = qsRewardMult(qsdbKind)
+        if qsdbMult > 0
+            set text loc QS_LABEL_TEXT(qsdbI), "quest.q2.reward.add", "mult", qsdbMult
+        endif
+        if qsdbKind = QB_REWARD_LIGHT
+            set text loc QS_LABEL_TEXT(qsdbI), "quest.q2.reward.light"
+        endif
+        if qsdbKind = QB_REWARD_CALM
+            set text loc QS_LABEL_TEXT(qsdbI), "quest.q2.reward.calm"
+        endif
+        if qsdbKind = QB_REWARD_SCHOOL
+            set text loc QS_LABEL_TEXT(qsdbI), "quest.q2.reward.school"
+        endif
+        if qsdbKind = QB_REWARD_POINTS
+            set text loc QS_LABEL_TEXT(qsdbI), "quest.q2.reward.points", "points", qsdbPoints
+        endif
     endif
-    qsdbBoxAlpha = 30
-    qsdbLabelAlpha = 160
-    qsdbEdge# = QUEST_ZONE_EDGE#
-    if qsdbBright
-        qsdbBoxAlpha = 60
-        qsdbLabelAlpha = 255
-        qsdbEdge# = QUEST_ZONE_EDGE_ON#
-    endif
-    position sprite QS_BOX_SPRITE(qsdbI), qsdbX# - qsdbHalf, qsdbY# - qsdbHalf
-    size sprite QS_BOX_SPRITE(qsdbI), CELL_SIZE, CELL_SIZE
-    color sprite QS_BOX_SPRITE(qsdbI), rgb(255, 225, 130, qsdbBoxAlpha * qsdbKeep#)
-    set sprite all texcoord1 QS_BOX_SPRITE(qsdbI), QUEST_ZONE_FILL#, qsdbEdge#, qsdbI * 1.3 + 23, QUEST_ZONE_WAVE#
-    show sprite QS_BOX_SPRITE(qsdbI)
+    hide sprite QS_BOX_SPRITE(qsdbI)
+    qsdbW = CELL_SIZE + 4
+    qsdbH = QS_LABEL_H
+    if qsdbH > CELL_SIZE - 2 then qsdbH = CELL_SIZE - 2
+    set text wrap QS_LABEL_TEXT(qsdbI), qsdbW
+    size text max QS_LABEL_TEXT(qsdbI), qsdbW, qsdbH
     set text position QS_LABEL_TEXT(qsdbI), qsdbX#, qsdbY#
-    set text alpha QS_LABEL_TEXT(qsdbI), qsdbLabelAlpha * qsdbKeep#
+    set text alpha QS_LABEL_TEXT(qsdbI), 255 * qsdbKeep#
 endfunction
 
 function qsDraw()
@@ -1907,7 +4002,6 @@ function qsDraw()
     qsdKeep# = HUD_KEEP#
     qsdHalf = CELL_SIZE / 2
     qsdColX = getCellX(CELL_COLUMN_COUNT)
-    qsdWave# = sin(qsdNow# * .005)
 
     for qsdI = 0 to QS_MAX - 1
         qsdOn = qsdShow
@@ -1920,6 +4014,7 @@ function qsDraw()
             if abs(qsdRowY - qsdY#) < .5 then qsdY# = qsdRowY
             QS_DRAWN_Y#(qsdI) = qsdY#
 
+            qsdWave# = qsWave(qsdI)
             qsdFocused = 0
             if qsdI = QS_FOCUS then qsdFocused = 1
             qsdEdge# = QUEST_ZONE_EDGE#
@@ -1941,22 +4036,31 @@ function qsDraw()
                     qsdBornP# = qsdBornAge# / 500
                     qsdSize# = CELL_ART_SIZE * qbBounce(qsdBornP#)
                 endif
-                set sprite texture QS_ICON_SPRITE(qsdI), QUEST_DEFS(QS_ID(qsdI)).pickTex
-                position sprite QS_ICON_SPRITE(qsdI), qsdColX, qsdY# - (1 + 2 * qsdWave#)
+                set sprite texture QS_ICON_SPRITE(qsdI), questPickTex(QS_ID(qsdI))
+                position sprite QS_ICON_SPRITE(qsdI), qsdColX, qsdY# - QS_BOB# * qsdWave#
                 size sprite QS_ICON_SPRITE(qsdI), qsdSize#, qsdSize#
                 color sprite QS_ICON_SPRITE(qsdI), rgb(255, 255, 255, 255 * qsdKeep#)
                 show sprite QS_ICON_SPRITE(qsdI)
             endif
-            qsDrawBox(qsdI, QS_REWARD(qsdI), qsdColX + CELL_SIZE, qsdY# - (1 + 2 * qsdWave#), qsdFocused)
+            ` what it gives, only for the one that the cursor is out on (Chris, 2026-11-16), in the cell over it
+            if qsdFocused
+                qsDrawBox(qsdI, QS_REWARD(qsdI), QS_POINTS(qsdI), qsdColX, qsdY# - CELL_SIZE)
+            else
+                hide sprite QS_BOX_SPRITE(qsdI)
+                set text alpha QS_LABEL_TEXT(qsdI), 0
+            endif
         else
             qsHideSlot(qsdI)
         endif
     next
 
-    ` on the quest board, what the quest gives is beside its pickup the whole time
-    if QB_PHASE = 2 and QUEST_PICK_CELL >= 0 and QS_FOCUS >= 0
-        qsdPickY# = getCellY(QUEST_PICK_CELL / CELL_COLUMN_COUNT)
-        qsDrawBox(0, QS_REWARD(QS_FOCUS), qsdColX + CELL_SIZE, qsdPickY# - (1 + 2 * qsdWave#), 1)
+    ` on the quest board, what the quest gives is over the X while the cursor is out on the question mark, or under
+    ` the one who talks when the X is at the top. see THE WAY OUT.
+    if QB_PHASE = 2 and QUEST_PICK_CELL >= 0 and QS_FOCUS >= 0 and QUEST_CURSOR_OUT
+        qsdPickRow = QUEST_PICK_CELL / CELL_COLUMN_COUNT
+        qsdLabelRow = qsdPickRow - 2
+        if qsdLabelRow < 0 then qsdLabelRow = qsdPickRow + 2
+        qsDrawBox(0, QS_REWARD(QS_FOCUS), QS_POINTS(QS_FOCUS), qsdColX, getCellY(qsdLabelRow))
     endif
 endfunction
 
@@ -1971,11 +4075,21 @@ function qdSpeaker(qdsQuest)
     qdsWho = QUEST_HATCH
     if qdsQuest = QUEST_SHARK then qdsWho = QUEST_SHARK
     if qdsQuest = QUEST_WAKE then qdsWho = QUEST_WAKE
+    if qdsQuest = QUEST_GLASS_FISH then qdsWho = QUEST_GLASS_FISH
+    if qdsQuest = QUEST_PROTECTED then qdsWho = QUEST_PROTECTED
+    if qdsQuest = QUEST_ECHO then qdsWho = QUEST_ECHO
+    if qdsQuest = QUEST_LANTERN then qdsWho = QUEST_LANTERN
+    if qdsQuest = QUEST_CONTINUOUS then qdsWho = QUEST_CONTINUOUS
+    if qdsQuest = QUEST_SEQUENCE then qdsWho = QUEST_SEQUENCE
 endfunction qdsWho
 
 ` what can be asked: the question, and its answer. the keys are written out, one quest at a time.
 function qdScript(qdscQuest)
     QD_ASK_N = 4
+    ` all of them are THE SAME RULES, but for the one about how Finn or Ripple works
+    for qdscI = 1 to QD_ASK_N
+        QD_ASK_SAME(qdscI) = 1
+    next
     qdscWho = qdSpeaker(qdscQuest)
     if qdscWho = QUEST_HATCH
         QD_ASK$(1) = loc$("questtalk.hatch.q2.ask.game")
@@ -1991,7 +4105,8 @@ function qdScript(qdscQuest)
         QD_ASK$(1) = loc$("questtalk.shark.q2.ask.game")
         QD_ANS$(1) = loc$("questtalk.shark.q2.ans.game")
         QD_ASK$(2) = loc$("questtalk.shark.q2.ask.how")
-        QD_ANS$(2) = loc$("questtalk.shark.q2.ans.how")
+        QD_ASK_SAME(2) = 0
+        QD_ANS$(2) = loc$("questtalk.shark.q2.ans.pop")
         QD_ASK$(3) = loc$("questtalk.shark.q2.ask.miss")
         QD_ANS$(3) = loc$("questtalk.shark.q2.ans.miss")
         QD_ASK$(4) = loc$("questtalk.shark.q2.ask.leave")
@@ -2001,14 +4116,100 @@ function qdScript(qdscQuest)
         QD_ASK$(1) = loc$("questtalk.wake.q2.ask.game")
         QD_ANS$(1) = loc$("questtalk.wake.q2.ans.game")
         QD_ASK$(2) = loc$("questtalk.wake.q2.ask.how")
+        QD_ASK_SAME(2) = 0
         QD_ANS$(2) = loc$("questtalk.wake.q2.ans.how")
         QD_ASK$(3) = loc$("questtalk.wake.q2.ask.miss")
         QD_ANS$(3) = loc$("questtalk.wake.q2.ans.miss")
         QD_ASK$(4) = loc$("questtalk.wake.q2.ask.leave")
         QD_ANS$(4) = loc$("questtalk.wake.q2.ans.leave")
     endif
+    ` the four that came after them (FOUR MORE) ask about their own puzzle, and have the same rules said the same way
+    qdscNew = 0
+    if qdscWho = QUEST_GLASS_FISH then qdscNew = 1
+    if qdscWho = QUEST_PROTECTED then qdscNew = 1
+    if qdscWho = QUEST_ECHO then qdscNew = 1
+    if qdscWho = QUEST_LANTERN then qdscNew = 1
+    if qdscWho = QUEST_CONTINUOUS then qdscNew = 1
+    if qdscWho = QUEST_SEQUENCE then qdscNew = 1
+    if qdscNew
+        QD_ASK$(1) = loc$("quest.q2.ask.game")
+        QD_ANS$(1) = loc$("quest.q2.ans.game")
+        QD_ASK$(3) = loc$("quest.q2.ask.miss")
+        QD_ANS$(3) = loc$("quest.q2.ans.miss")
+        QD_ASK$(4) = loc$("quest.q2.ask.leave")
+        QD_ANS$(4) = loc$("quest.q2.ans.leave")
+        QD_ASK_SAME(2) = 0
+    endif
+    if qdscWho = QUEST_GLASS_FISH
+        QD_ASK$(2) = loc$("questtalk.glassfish.q2.ask.how")
+        QD_ANS$(2) = loc$("questtalk.glassfish.q2.ans.how")
+    endif
+    if qdscWho = QUEST_PROTECTED
+        QD_ASK$(2) = loc$("questtalk.protected.q2.ask.how")
+        QD_ANS$(2) = loc$("questtalk.protected.q2.ans.how")
+    endif
+    if qdscWho = QUEST_ECHO
+        QD_ASK$(2) = loc$("questtalk.echo.q2.ask.how")
+        QD_ANS$(2) = loc$("questtalk.echo.q2.ans.how")
+    endif
+    if qdscWho = QUEST_LANTERN
+        QD_ASK$(2) = loc$("questtalk.lantern.q2.ask.how")
+        QD_ANS$(2) = loc$("questtalk.lantern.q2.ans.how")
+    endif
+    if qdscWho = QUEST_CONTINUOUS
+        QD_ASK$(2) = loc$("questtalk.continuous.q2.ask.how")
+        QD_ANS$(2) = loc$("questtalk.continuous.q2.ans.how")
+    endif
+    if qdscWho = QUEST_SEQUENCE
+        QD_ASK$(2) = loc$("questtalk.sequence.q2.ask.how")
+        QD_ANS$(2) = loc$("questtalk.sequence.q2.ans.how")
+    endif
 endfunction
 
+
+` the rules of the puzzle, as the one whose quest it is says them: the first time that the talk is had, and on the
+` quest's board, when the player asks again
+function qdRule(qdruQuest)
+    qdruWho = qdSpeaker(qdruQuest)
+    qdruLevel = QB_LEVEL_OF(qdruQuest)
+    if qdruLevel < 1 then qdruLevel = 1
+    if qdruWho = QUEST_HATCH
+        qdQueue(loc$("questtalk.hatch.q2.rule"))
+        qdQueue(loc$("questtalk.hatch.q2.rule2"))
+    endif
+    if qdruWho = QUEST_SHARK
+        qdQueue(loc$("questtalk.shark.q2.rule.pop"))
+        qdQueue(loc$("questtalk.shark.q2.rule2"))
+    endif
+    if qdruWho = QUEST_WAKE
+        qdQueue(loc$("questtalk.wake.q2.rule", "glow", qbGlowFor(qdruLevel)))
+        qdQueue(loc$("questtalk.wake.q2.rule2"))
+    endif
+    if qdruWho = QUEST_GLASS_FISH
+        qdQueue(loc$("questtalk.glassfish.q2.rule"))
+        qdQueue(loc$("questtalk.glassfish.q2.rule2"))
+    endif
+    if qdruWho = QUEST_PROTECTED
+        qdQueue(loc$("questtalk.protected.q2.rule"))
+        qdQueue(loc$("questtalk.protected.q2.rule2"))
+    endif
+    if qdruWho = QUEST_ECHO
+        qdQueue(loc$("questtalk.echo.q2.rule", "lag", qbEchoLagFor(qdruLevel)))
+        qdQueue(loc$("questtalk.echo.q2.rule2"))
+    endif
+    if qdruWho = QUEST_LANTERN
+        qdQueue(loc$("questtalk.lantern.q2.rule"))
+        qdQueue(loc$("questtalk.lantern.q2.rule2"))
+    endif
+    if qdruWho = QUEST_CONTINUOUS
+        qdQueue(loc$("questtalk.continuous.q2.rule"))
+        qdQueue(loc$("questtalk.continuous.q2.rule2"))
+    endif
+    if qdruWho = QUEST_SEQUENCE
+        qdQueue(loc$("questtalk.sequence.q2.rule"))
+        qdQueue(loc$("questtalk.sequence.q2.rule2"))
+    endif
+endfunction
 
 ` what it says when the talk opens: who it is and the rules the first time, hello again after that, and what it
 ` gives, either way
@@ -2016,37 +4217,52 @@ function qdIntro(qdiQuest, qdiMet, qdiReward$)
     qdiWho = qdSpeaker(qdiQuest)
     qdiLevel = QB_LEVEL_OF(qdiQuest)
     if qdiLevel < 1 then qdiLevel = 1
-    if qdiWho = QUEST_HATCH
-        if qdiMet = 0
-            qdQueue(loc$("questtalk.hatch.q2.hello"))
-            qdQueue(loc$("questtalk.hatch.q2.rule"))
-            qdQueue(loc$("questtalk.hatch.q2.rule2"))
-        else
-            qdQueue(loc$("questtalk.hatch.q2.again"))
-        endif
-        qdQueue(loc$("questtalk.hatch.q2.offer", "reward", qdiReward$))
+    if qdiMet = 0
+        if qdiWho = QUEST_HATCH then qdQueue(loc$("questtalk.hatch.q2.hello"))
+        if qdiWho = QUEST_SHARK then qdQueue(loc$("questtalk.shark.q2.hello"))
+        if qdiWho = QUEST_WAKE then qdQueue(loc$("questtalk.wake.q2.hello"))
+        if qdiWho = QUEST_GLASS_FISH then qdQueue(loc$("questtalk.glassfish.q2.hello"))
+        if qdiWho = QUEST_PROTECTED then qdQueue(loc$("questtalk.protected.q2.hello"))
+        if qdiWho = QUEST_ECHO then qdQueue(loc$("questtalk.echo.q2.hello"))
+        if qdiWho = QUEST_LANTERN then qdQueue(loc$("questtalk.lantern.q2.hello"))
+        if qdiWho = QUEST_CONTINUOUS then qdQueue(loc$("questtalk.continuous.q2.hello"))
+        if qdiWho = QUEST_SEQUENCE then qdQueue(loc$("questtalk.sequence.q2.hello2"))
+        qdRule(qdiQuest)
+    else
+        if qdiWho = QUEST_HATCH then qdQueue(loc$("questtalk.hatch.q2.again"))
+        if qdiWho = QUEST_SHARK then qdQueue(loc$("questtalk.shark.q2.again"))
+        if qdiWho = QUEST_WAKE then qdQueue(loc$("questtalk.wake.q2.again"))
+        if qdiWho = QUEST_GLASS_FISH then qdQueue(loc$("questtalk.glassfish.q2.again"))
+        if qdiWho = QUEST_PROTECTED then qdQueue(loc$("questtalk.protected.q2.again"))
+        if qdiWho = QUEST_ECHO then qdQueue(loc$("questtalk.echo.q2.again"))
+        if qdiWho = QUEST_LANTERN then qdQueue(loc$("questtalk.lantern.q2.again"))
+        if qdiWho = QUEST_CONTINUOUS then qdQueue(loc$("questtalk.continuous.q2.again"))
+        if qdiWho = QUEST_SEQUENCE then qdQueue(loc$("questtalk.sequence.q2.again"))
     endif
-    if qdiWho = QUEST_SHARK
-        if qdiMet = 0
-            qdQueue(loc$("questtalk.shark.q2.hello"))
-            qdQueue(loc$("questtalk.shark.q2.rule"))
-            qdQueue(loc$("questtalk.shark.q2.rule2"))
-        else
-            qdQueue(loc$("questtalk.shark.q2.again"))
-        endif
-        qdQueue(loc$("questtalk.shark.q2.offer", "count", qbSharkNeedFor(qdiLevel), "reward", qdiReward$))
-    endif
-    if qdiWho = QUEST_WAKE
-        if qdiMet = 0
-            qdQueue(loc$("questtalk.wake.q2.hello"))
-            qdQueue(loc$("questtalk.wake.q2.rule", "glow", qbGlowFor(qdiLevel)))
-            qdQueue(loc$("questtalk.wake.q2.rule2"))
-        else
-            qdQueue(loc$("questtalk.wake.q2.again"))
-        endif
-        qdQueue(loc$("questtalk.wake.q2.offer", "reward", qdiReward$))
-    endif
+    if qdiWho = QUEST_HATCH then qdQueue(loc$("questtalk.hatch.q2.offer", "reward", qdiReward$))
+    if qdiWho = QUEST_SHARK then qdQueue(loc$("questtalk.shark.q2.offer", "count", qbSharkNeedFor(qdiLevel), "reward", qdiReward$))
+    if qdiWho = QUEST_WAKE then qdQueue(loc$("questtalk.wake.q2.offer", "reward", qdiReward$))
+    if qdiWho = QUEST_GLASS_FISH then qdQueue(loc$("questtalk.glassfish.q2.offer", "reward", qdiReward$))
+    if qdiWho = QUEST_PROTECTED then qdQueue(loc$("questtalk.protected.q2.offer", "count", qbProtFor(qdiLevel), "reward", qdiReward$))
+    if qdiWho = QUEST_ECHO then qdQueue(loc$("questtalk.echo.q2.offer", "need", QB_ECHO_NEED, "reward", qdiReward$))
+    if qdiWho = QUEST_LANTERN then qdQueue(loc$("questtalk.lantern.q2.offer", "reward", qdiReward$))
+    if qdiWho = QUEST_CONTINUOUS then qdQueue(loc$("questtalk.continuous.q2.offer", "swaps", qbClearMaxFor(qdiLevel), "reward", qdiReward$))
+    if qdiWho = QUEST_SEQUENCE then qdQueue(loc$("questtalk.sequence.q2.offer", "count", qbTurnsFor(qdiLevel), "reward", qdiReward$))
 endfunction
+
+` what the one whose quest it is says when its puzzle is done
+function qdWonLine(qdwlQuest)
+    qdwlWho = qdSpeaker(qdwlQuest)
+    qdwl$ = loc$("questtalk.hatch.q2.won")
+    if qdwlWho = QUEST_SHARK then qdwl$ = loc$("questtalk.shark.q2.won")
+    if qdwlWho = QUEST_WAKE then qdwl$ = loc$("questtalk.wake.q2.won")
+    if qdwlWho = QUEST_GLASS_FISH then qdwl$ = loc$("questtalk.glassfish.q2.won")
+    if qdwlWho = QUEST_PROTECTED then qdwl$ = loc$("questtalk.protected.q2.won")
+    if qdwlWho = QUEST_ECHO then qdwl$ = loc$("questtalk.echo.q2.won")
+    if qdwlWho = QUEST_LANTERN then qdwl$ = loc$("questtalk.lantern.q2.won")
+    if qdwlWho = QUEST_CONTINUOUS then qdwl$ = loc$("questtalk.continuous.q2.won")
+    if qdwlWho = QUEST_SEQUENCE then qdwl$ = loc$("questtalk.sequence.q2.won")
+endfunction qdwl$
 
 
 function qdQueue(qdqLine$)
@@ -2061,27 +4277,63 @@ function qdOpen(qdoSlot)
     if QD_ON then exitfunction
     if qdoSlot < 0 then exitfunction
     if qdoSlot >= QS_N then exitfunction
-    questTalkStop()
-    QD_ON = 1
-    QD_SLOT = qdoSlot
-    QD_QUEST = QS_ID(qdoSlot)
-    QD_OPEN_MS = game ms()
-    qdoWho = qdSpeaker(QD_QUEST)
-    QTALK_ID = qdoWho `the voice of the letters
-    qdScript(QD_QUEST)
-    for qdoI = 0 to 7
-        QD_ASKED(qdoI) = 0
-    next
+    qdBegin(QS_ID(qdoSlot), qdoSlot, QS_REWARD(qdoSlot), QD_MODE_OFFER)
 
     ` the first time, it says who it is and what the puzzle is. after that, hello again. what it gives, either way.
     QD_LINE_N = 0
-    qdIntro(QD_QUEST, QD_MET(QD_QUEST), qsRewardSay(QS_REWARD(qdoSlot)))
+    qdIntro(QD_QUEST, QD_MET(QD_QUEST), qsRewardSay(QD_REWARD_KIND, QD_REWARD_POINTS))
     QD_MET(QD_QUEST) = 1
+    qdSayLine()
 
-    set text QTALK_NAME_TEXT_ID, loc$(QTALK_WHO$(qdoWho))
-    set sprite texture QTALK_FACE_SPRITE, QTALK_TEX(qdoWho)
+    ` and the board turns over to the quest's puzzle, under the talk. see THE BOARD TURNS AS THE TALK OPENS.
+    qbEnter(QD_QUEST)
+endfunction
+
+` the talk opens on the quest's board: the player has questions (QD_MODE_ASK), or the puzzle is done
+` (QD_MODE_WON). see THE WAY OUT.
+function qdOpenHere(qdohMode)
+    if QD_ON then exitfunction
+    if QB_PHASE <> 2 then exitfunction
+    qdohKind = 0
+    if QS_FOCUS >= 0 and QS_FOCUS < QS_N
+        qdohKind = QS_REWARD(QS_FOCUS)
+    else
+        qdohKind = qsRewardRoll(QB_QUEST, QB_LEVEL_OF(QB_QUEST))
+    endif
+    if QB_REWARD_FORCE >= 0 then qdohKind = QB_REWARD_FORCE
+    qdBegin(QB_QUEST, QS_FOCUS, qdohKind, qdohMode)
+    QD_LINE_N = 0
+    if qdohMode = QD_MODE_WON
+        qdQueue(qdWonLine(QB_QUEST))
+    else
+        qdRule(QB_QUEST)
+    endif
+    qdSayLine()
+endfunction
+
+` the box comes up, with the one whose quest it is in it, and what it gives in the corner
+function qdBegin(qdbQuest, qdbSlot, qdbKind, qdbMode)
+    questTalkStop()
+    QD_ON = 1
+    QD_AVA = 0
+    QD_MODE = qdbMode
+    QD_SLOT = qdbSlot
+    QD_QUEST = qdbQuest
+    QD_REWARD_KIND = qdbKind
+    QD_REWARD_POINTS = 100
+    if qdbSlot >= 0 then QD_REWARD_POINTS = QS_POINTS(qdbSlot)
+    QD_OPEN_MS = game ms()
+    qdbWho = qdSpeaker(QD_QUEST)
+    QTALK_ID = qdbWho `the voice of the letters
+    qdScript(QD_QUEST)
+    for qdbI = 0 to 7
+        QD_ASKED(qdbI) = 0
+    next
+
+    set text QTALK_NAME_TEXT_ID, loc$(QTALK_WHO$(qdbWho))
+    set sprite texture QTALK_FACE_SPRITE, QTALK_TEX(qdbWho)
     size sprite QTALK_FACE_SPRITE, 42, 42
-    set text QD_REWARD_TEXT, loc$("quest.q2.reward", "reward", qsRewardTag(QS_REWARD(qdoSlot)))
+    set text QD_REWARD_TEXT, loc$("quest.q2.reward", "reward", qsRewardTag(qdbKind, QD_REWARD_POINTS))
     show sprite QTALK_BOX_SPRITE
     show sprite QTALK_FACE_SPRITE
     showInfoBorder(QTALK_BOX_BORDER, 1)
@@ -2090,7 +4342,6 @@ function qdOpen(qdoSlot)
     show text QD_REWARD_TEXT
     QD_PICK = 0
     QD_LINE_AT = 0
-    qdSayLine()
     create basic tween QD_FADE_TWEEN_ID, 0, 1, 200, 0
 endfunction
 
@@ -2110,27 +4361,79 @@ function qdNextLine()
     if QD_LINE_AT < QD_LINE_N
         qdSayLine()
     else
-        qdMenu()
+        if QD_MODE = QD_MODE_AVA
+            qdBubbleClose() `she has no list. the cursor is still out on the quest.
+        else
+            qdMenu()
+        endif
     endif
+endfunction
+
+` AVA SAYS WHAT A QUEST IS, the first time that the cursor is ever out on one
+function qdAvaIntro(qdaSlot)
+    if AVA_QUEST_INTRO_ON = 0 then exitfunction
+    if QD_ON then exitfunction
+    if DEMO_MODE then exitfunction
+    if TUTORIAL_STAGE > 0 then exitfunction
+    if get pref(AVA_PREF_QUESTS, 0) > 0 then exitfunction
+    if get pref(PUZZLE_GONE_PREF, 0) > 0 then exitfunction `she has gone. see SHE HAS GONE in fish_headers_ava.
+    set pref AVA_PREF_QUESTS, 1
+    guideOff() `the end of the first dive may still have her beside the board
+    qdBegin(QS_ID(qdaSlot), qdaSlot, QS_REWARD(qdaSlot), QD_MODE_AVA)
+    QD_AVA = 1
+    set text QTALK_NAME_TEXT_ID, loc$("angler.quest.who")
+    set sprite texture QTALK_FACE_SPRITE, TEX_ANGLER
+    size sprite QTALK_FACE_SPRITE, 42, 42 * ANGLER_ART_H / ANGLER_ART_W
+    hide text QD_REWARD_TEXT `what the quest gives is under its name, at the top
+    QD_LINE_N = 0
+    qdQueue(loc$("angler.quest.q.a"))
+    qdQueue(loc$("angler.quest.q.b"))
+    qdQueue(loc$("angler.quest.q.c"))
+    qdSayLine()
 endfunction
 
 ` the list: take it, the questions, not now
 function qdMenu()
     QD_STAGE = 1
     QD_CHOICE_N = 0
-    QD_CHOICE$(QD_CHOICE_N) = loc$("quest.q2.take")
-    QD_CHOICE_DO(QD_CHOICE_N) = QD_DO_TAKE
-    QD_CHOICE_N = QD_CHOICE_N + 1
-    for qdmI = 1 to QD_ASK_N
-        if QD_CHOICE_N < QD_CHOICE_MAX - 1
-            QD_CHOICE$(QD_CHOICE_N) = QD_ASK$(qdmI)
-            QD_CHOICE_DO(QD_CHOICE_N) = qdmI
+    ` a puzzle that is done has only the one thing to do
+    if QD_MODE = QD_MODE_WON
+        QD_CHOICE$(QD_CHOICE_N) = loc$("quest.q2.claim")
+        QD_CHOICE_DO(QD_CHOICE_N) = QD_DO_CLAIM
+        QD_CHOICE_N = QD_CHOICE_N + 1
+    else
+        if QD_MODE = QD_MODE_OFFER
+            QD_CHOICE$(QD_CHOICE_N) = loc$("quest.q2.take")
+            QD_CHOICE_DO(QD_CHOICE_N) = QD_DO_TAKE
             QD_CHOICE_N = QD_CHOICE_N + 1
         endif
-    next
-    QD_CHOICE$(QD_CHOICE_N) = loc$("quest.q2.later")
-    QD_CHOICE_DO(QD_CHOICE_N) = QD_DO_LATER
-    QD_CHOICE_N = QD_CHOICE_N + 1
+        ` on the quest's board, back to it and the way out are both after the questions
+        qdmRoom = QD_CHOICE_MAX - 1
+        if QD_MODE = QD_MODE_ASK then qdmRoom = QD_CHOICE_MAX - 2
+        qdmKnown = qdKnowsTheRules()
+        for qdmI = 1 to QD_ASK_N
+            qdmOn = 1
+            if QD_ASK_SAME(qdmI) and qdmKnown then qdmOn = 0
+            if QD_CHOICE_N >= qdmRoom then qdmOn = 0
+            if qdmOn
+                QD_CHOICE$(QD_CHOICE_N) = QD_ASK$(qdmI)
+                QD_CHOICE_DO(QD_CHOICE_N) = qdmI
+                QD_CHOICE_N = QD_CHOICE_N + 1
+            endif
+        next
+        if QD_MODE = QD_MODE_OFFER
+            QD_CHOICE$(QD_CHOICE_N) = loc$("quest.q2.later")
+            QD_CHOICE_DO(QD_CHOICE_N) = QD_DO_LATER
+            QD_CHOICE_N = QD_CHOICE_N + 1
+        else
+            QD_CHOICE$(QD_CHOICE_N) = loc$("quest.q2.back")
+            QD_CHOICE_DO(QD_CHOICE_N) = QD_DO_BACK
+            QD_CHOICE_N = QD_CHOICE_N + 1
+            QD_CHOICE$(QD_CHOICE_N) = loc$("quest.q2.leave")
+            QD_CHOICE_DO(QD_CHOICE_N) = QD_DO_LEAVE
+            QD_CHOICE_N = QD_CHOICE_N + 1
+        endif
+    endif
     for qdmI = 0 to QD_CHOICE_MAX - 1
         if qdmI < QD_CHOICE_N
             set text QD_CHOICE_TEXT(qdmI), QD_CHOICE$(qdmI)
@@ -2142,6 +4445,14 @@ function qdMenu()
     if QD_PICK >= QD_CHOICE_N then QD_PICK = 0
     show sprite QD_PICK_SPRITE
 endfunction
+
+` 1 once any quest has been finished, in any game: the questions of THE SAME RULES have been had by then
+function qdKnowsTheRules()
+    qdktr = 0
+    for qdktrN = 1 to QS_READY_N
+        if QUEST_EVER_DONE(qsReady(qdktrN)) then qdktr = 1
+    next
+endfunction qdktr
 
 function qdHideMenu()
     for qdhI = 0 to QD_CHOICE_MAX - 1
@@ -2158,6 +4469,22 @@ function qdChoose()
     endif
     if qdcDo = QD_DO_LATER
         qdBubbleClose()
+        qbNotNow()
+        exitfunction
+    endif
+    if qdcDo = QD_DO_BACK
+        qdBubbleClose()
+        exitfunction
+    endif
+    if qdcDo = QD_DO_LEAVE
+        qdBubbleClose()
+        qbQuit()
+        exitfunction
+    endif
+    ` the puzzle is done: the board turns back, and what it gives comes after (qsBack)
+    if qdcDo = QD_DO_CLAIM
+        qdBubbleClose()
+        qbLeave()
         exitfunction
     endif
     ` a question: its answer, and then the list again
@@ -2173,14 +4500,23 @@ endfunction
 function qdTake()
     qdtSlot = QD_SLOT
     qdBubbleClose()
-    if qdtSlot <> QS_FOCUS then exitfunction
+    if qdtSlot <> QS_FOCUS
+        qbNotNow()
+        exitfunction
+    endif
     qdtPos as vec = {
-        x = getCellX(CELL_COLUMN_COUNT) + CELL_SIZE,
-        y = getCellY(qsRow(qdtSlot)) - 6
+        x = getCellX(CELL_COLUMN_COUNT),
+        y = getCellY(qsRow(qdtSlot)) - CELL_SIZE / 2
     }
-    qdtText = spawnScoreTextScaled(qdtPos, qsRewardTag(QS_REWARD(qdtSlot)), 0, 1400, 1)
+    qdtText = spawnScoreTextScaled(qdtPos, qsRewardTag(QS_REWARD(qdtSlot), QS_POINTS(qdtSlot)), 0, 1400, 1)
     color text qdtText, rgb(255, 225, 130)
     questPickUp()
+    ` the quest's board may be up already, from when the talk opened. questPickUp moved the pickup and cleared the
+    ` count for the game's board, which qbSwapIn would have put right, had it come after.
+    if QB_ON
+        QUEST_PICK_CELL = (QB_H / 2) * QB_W + QB_W - 1
+        qbShowProgress()
+    endif
 endfunction
 
 ` the talk goes, at once. resetQuests comes here from setup, before the board has a size, so nothing in here
@@ -2189,6 +4525,7 @@ function qdClose()
     if QS_SPRITES_MADE = 0 then exitfunction
     if QD_ON = 0 then exitfunction
     QD_ON = 0
+    QD_AVA = 0
     questTalkStop()
     qdHideMenu()
     hide text QD_REWARD_TEXT
@@ -2207,7 +4544,9 @@ endfunction
 function qdStep(qdNow)
     if QD_ON = 0 then exitfunction
     if INFO_MODE
+        qdcMode = QD_MODE
         qdClose()
+        if qdcMode = QD_MODE_OFFER then qbNotNow()
         exitfunction
     endif
 
@@ -2270,8 +4609,10 @@ function qdStep(qdNow)
     set text position QD_REWARD_TEXT, qdX + QTALK_BOX_W - 8, qdY + 7
     set text alpha QD_REWARD_TEXT, 255 * qdFade#
 
+    ` the list sits on the bottom of the box, whatever its length, clear of the line over it
     if QD_STAGE = 1
-        qdPickY = qdY + 58 + QD_PICK * 12
+        qdListY = qdY + QD_BOX_H - 6 - QD_CHOICE_N * 12
+        qdPickY = qdListY + QD_PICK * 12
         position sprite QD_PICK_SPRITE, qdX + 62, qdPickY - 1
         size sprite QD_PICK_SPRITE, QTALK_BOX_W - 70, 13
         color sprite QD_PICK_SPRITE, rgb(255, 210, 120, (40 + 16 * sin(qdNow * .008)) * qdFade#)
@@ -2285,7 +4626,7 @@ function qdStep(qdNow)
             if qdI = QD_PICK then qdColor = rgb(255, 236, 190)
             qdShift = 0
             if qdI = QD_PICK then qdShift = 3
-            set text position QD_CHOICE_TEXT(qdI), qdX + 68 + qdShift, qdY + 58 + qdI * 12
+            set text position QD_CHOICE_TEXT(qdI), qdX + 68 + qdShift, qdListY + qdI * 12
             color text QD_CHOICE_TEXT(qdI), qdColor
             set text alpha QD_CHOICE_TEXT(qdI), 255 * qdFade#
         next
