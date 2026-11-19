@@ -604,6 +604,18 @@ public class Game1 : Microsoft.Xna.Framework.Game
 
     }
 
+    /// <summary>
+    /// The program asked to be started again from the top (`restart program`). It happens at the
+    /// start of the next update, the same way the F1 restart does, so the frame that asked finishes
+    /// first. A test run never restarts: the test platform owns which program runs.
+    /// </summary>
+    public bool RequestRestart()
+    {
+        if (_testMode) return false;
+        _reloadRequestedFromUi = true;
+        return true;
+    }
+
     // Public entry point for swapping in a newly-compiled Fade program at
     // runtime (browser hot-reload, desktop test runner). Sets the new
     // ILaunchable and flags a reload — the Update loop picks it up on the

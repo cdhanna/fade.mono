@@ -92,6 +92,48 @@ public partial class FadeMonoGameCommands
     }
 
     /// <summary>
+    /// <para>Sets an environment variable for the rest of this run of the game.</para>
+    /// <para>An empty value removes the variable.</para>
+    /// </summary>
+    /// <remarks>
+    /// The variable lasts until the game closes. It is not written anywhere, and nothing outside
+    /// the game sees it. It does last through <c>restart program</c>, so it is a way for a program
+    /// to leave a note for its own next start.
+    ///
+    /// The browser has no environment variables, so there this does nothing.
+    /// </remarks>
+    /// <example>
+    /// Restart, and skip the intro the second time:
+    /// <code>
+    /// IF is env set("SKIP_INTRO") = 0
+    ///   set env "SKIP_INTRO", "1"
+    ///   restarting = restart program()
+    /// ENDIF
+    ///
+    /// do
+    ///   sync
+    /// loop
+    /// </code>
+    /// </example>
+    /// <param name="name">The name of the environment variable.</param>
+    /// <param name="value">Its new value, or an empty string to remove it.</param>
+    /// <seealso cref="GetEnv">env$</seealso>
+    /// <seealso cref="IsEnvSet">is env set</seealso>
+    [FadeBasicCommand("set env")]
+    public static void SetEnv(string name, string value)
+    {
+        if (string.IsNullOrEmpty(name)) return;
+        try
+        {
+            Environment.SetEnvironmentVariable(name, string.IsNullOrEmpty(value) ? null : value);
+        }
+        catch (Exception)
+        {
+            // the browser, or a name the OS refuses. nothing to do.
+        }
+    }
+
+    /// <summary>
     /// <para>Returns the hour of the day on the player's clock, from <c>0</c> to <c>23</c>.</para>
     /// <para><c>0</c> is midnight, <c>12</c> is noon, and <c>18</c> is six in the evening.</para>
     /// </summary>

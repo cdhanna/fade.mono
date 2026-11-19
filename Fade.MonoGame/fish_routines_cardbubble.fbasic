@@ -1,0 +1,2139 @@
+goto routines_cardbubble_exit
+
+remstart
+    THE CARD BUBBLES. see fish_headers_cardbubble for what they are. the upgrade screen in
+    fish_routines_ability comes here at a few places, and only when CARD_BUBBLES is on:
+
+        card_bubble_bound       once the cards have been dealt (bind_ability_choices)
+        card_bubble_open        as the screen comes up, so that they drift up as the wave finishes
+        card_bubble_deal        after a new deal, so that the new ones drift up
+        card_bubble_leave_all   before a new deal, and when nothing is taken: they all go up
+        card_bubble_pick        when one is taken, in place of pop_card_pips
+        frame_card_bubbles      at the end of frame_ability_selection, every frame
+
+    everything is drawn to TARGET_UPGRADE, so that the wave of bubbles brings it in.
+remend
+
+
+` the sprites and the panel, made the first time the screen comes up with the bubbles on
+card_bubble_make:
+    if CB_MADE then return
+    CB_MADE = 1
+
+    reserve effect id(CB_FX_ID)
+    effect CB_FX_ID, "Fish/Shaders/CardBubbleEffect"
+
+    ` a bubble is drawn over the art, so that its shine is on top
+    for cbMakeI = 0 to ABILITY_CHOICE_LENGTH - 1
+        reserve sprite id(CB_SPRITE(cbMakeI))
+        sprite CB_SPRITE(cbMakeI), 0, 0, TEX_PIXEL
+        set sprite offset CB_SPRITE(cbMakeI), .5, .5
+        set sprite effect CB_SPRITE(cbMakeI), CB_FX_ID
+        order sprite CB_SPRITE(cbMakeI), ORDER_ABILITY_ART
+        set sprite render target CB_SPRITE(cbMakeI), TARGET_UPGRADE
+        hide sprite CB_SPRITE(cbMakeI)
+        CB_SEED#(cbMakeI) = cbMakeI * 2.7 + .4
+
+        ` the deeper water inside it, under the art. it is a solid circle of the bubble effect.
+        reserve sprite id(CB_BACK(cbMakeI))
+        sprite CB_BACK(cbMakeI), 0, 0, TEX_PIXEL
+        set sprite offset CB_BACK(cbMakeI), .5, .5
+        set sprite effect CB_BACK(cbMakeI), BUBBLE_FX_ID
+        order sprite CB_BACK(cbMakeI), ORDER_ABILITY_CARD
+        set sprite render target CB_BACK(cbMakeI), TARGET_UPGRADE
+        hide sprite CB_BACK(cbMakeI)
+    next
+
+    ` the panel, which looks like a card did: dark, with a faint outline
+    CB_PANEL_X = WORLD_WIDTH / 2 - CB_PANEL_W / 2
+    reserve sprite id(CB_PANEL_SPRITE)
+    sprite CB_PANEL_SPRITE, CB_PANEL_X, CB_PANEL_Y, TEX_PIXEL
+    set sprite offset CB_PANEL_SPRITE, 0, 0
+    size sprite CB_PANEL_SPRITE, CB_PANEL_W, CB_PANEL_H
+    order sprite CB_PANEL_SPRITE, ORDER_ABILITY_CARD
+    set sprite render target CB_PANEL_SPRITE, TARGET_UPGRADE
+    hide sprite CB_PANEL_SPRITE
+
+    global CB_PANEL_BORDER as infoBorder = createInfoBorder(ORDER_ABILITY_ART)
+    setInfoBorderTarget(CB_PANEL_BORDER, TARGET_UPGRADE)
+    showInfoBorder(CB_PANEL_BORDER, 0)
+
+    ` what kind of card it is, with the icon of the kind
+    reserve text id(CB_KIND_TEXT_ID)
+    text CB_KIND_TEXT_ID, WORLD_WIDTH / 2, CB_KIND_Y, SCORE_FONT, "kind"
+    size text y CB_KIND_TEXT_ID, 16
+    set text offset CB_KIND_TEXT_ID, .5, 0
+    enable rich text CB_KIND_TEXT_ID
+    order text CB_KIND_TEXT_ID, ORDER_ABILITY_TEXT
+    set text render target CB_KIND_TEXT_ID, TARGET_UPGRADE
+    hide text CB_KIND_TEXT_ID
+
+    ` and what it does, which wraps to the panel, with the lines centered
+    reserve text id(CB_DESC_TEXT_ID)
+    text CB_DESC_TEXT_ID, WORLD_WIDTH / 2, CB_DESC_Y, SCORE_FONT, "desc"
+    size text y CB_DESC_TEXT_ID, 16
+    set text offset CB_DESC_TEXT_ID, .5, 0
+    set text wrap CB_DESC_TEXT_ID, CB_PANEL_W - 24
+    set text align CB_DESC_TEXT_ID, .5
+    enable rich text CB_DESC_TEXT_ID
+    color text CB_DESC_TEXT_ID, rgb(150, 190, 255)
+    order text CB_DESC_TEXT_ID, ORDER_ABILITY_TEXT
+    set text render target CB_DESC_TEXT_ID, TARGET_UPGRADE
+    hide text CB_DESC_TEXT_ID
+
+    ` the pips of the panel. see THE PIPS in setup_ability_selection.
+    for cbMakeI = 0 to CARD_PIP_MAX - 1
+        reserve sprite id(CB_USE_PIPS(cbMakeI))
+        sprite CB_USE_PIPS(cbMakeI), 0, 0, TEX_PIXEL
+        size sprite CB_USE_PIPS(cbMakeI), CARD_PIP_SIZE, CARD_PIP_SIZE
+        set sprite offset CB_USE_PIPS(cbMakeI), .5, .5
+        order sprite CB_USE_PIPS(cbMakeI), ORDER_ABILITY_TEXT
+        set sprite render target CB_USE_PIPS(cbMakeI), TARGET_UPGRADE
+        hide sprite CB_USE_PIPS(cbMakeI)
+
+        reserve sprite id(CB_SLOT_PIPS(cbMakeI))
+        sprite CB_SLOT_PIPS(cbMakeI), 0, 0, TEX_PIXEL
+        size sprite CB_SLOT_PIPS(cbMakeI), CARD_PIP_SIZE, CARD_PIP_SIZE
+        set sprite offset CB_SLOT_PIPS(cbMakeI), .5, .5
+        order sprite CB_SLOT_PIPS(cbMakeI), ORDER_ABILITY_TEXT
+        set sprite render target CB_SLOT_PIPS(cbMakeI), TARGET_UPGRADE
+        hide sprite CB_SLOT_PIPS(cbMakeI)
+    next
+
+    ` THE NAME TAGS. they hang off of the card's transform, under its name.
+    reserve effect id(CB_TAG_FX_ID)
+    effect CB_TAG_FX_ID, "Fish/Shaders/CardTagEffect"
+    reserve effect id(CB_POP_FX_ID)
+    effect CB_POP_FX_ID, "Fish/Shaders/PopBurstEffect"
+    for cbMakeI = 0 to ABILITY_CHOICE_LENGTH - 1
+        reserve sprite id(CB_TAG(cbMakeI))
+        sprite CB_TAG(cbMakeI), 0, 0, TEX_PIXEL
+        set sprite offset CB_TAG(cbMakeI), .5, 0
+        set sprite effect CB_TAG(cbMakeI), CB_TAG_FX_ID
+        order sprite CB_TAG(cbMakeI), ORDER_ABILITY_ART
+        set sprite render target CB_TAG(cbMakeI), TARGET_UPGRADE
+        attach sprite to transform CB_TAG(cbMakeI), ABILITY_CHOICES(cbMakeI).transformId
+        hide sprite CB_TAG(cbMakeI)
+    next
+
+    ` THE LINES. small round bubbles, with an icon inside, and their words under them. the icons are 24
+    ` pixels, white, the same way that the art of a card is, and drawn at that size.
+    texture reserve texture id(CB_LINE_TEX(0)), "Fish/Textures/UpgradeNothing"
+    texture reserve texture id(CB_LINE_TEX(1)), "Fish/Textures/UpgradeReroll"
+    texture reserve texture id(CB_LINE_TEX(2)), "Fish/Textures/UpgradeDrop"
+    for cbMakeI = 0 to 2
+        reserve sprite id(CB_LINE_SPRITE(cbMakeI))
+        sprite CB_LINE_SPRITE(cbMakeI), 0, 0, TEX_PIXEL
+        set sprite offset CB_LINE_SPRITE(cbMakeI), .5, .5
+        set sprite effect CB_LINE_SPRITE(cbMakeI), CB_FX_ID
+        order sprite CB_LINE_SPRITE(cbMakeI), ORDER_ABILITY_ART
+        set sprite render target CB_LINE_SPRITE(cbMakeI), TARGET_UPGRADE
+        hide sprite CB_LINE_SPRITE(cbMakeI)
+
+        reserve sprite id(CB_LINE_BACK(cbMakeI))
+        sprite CB_LINE_BACK(cbMakeI), 0, 0, TEX_PIXEL
+        set sprite offset CB_LINE_BACK(cbMakeI), .5, .5
+        set sprite effect CB_LINE_BACK(cbMakeI), BUBBLE_FX_ID
+        order sprite CB_LINE_BACK(cbMakeI), ORDER_ABILITY_CARD
+        set sprite render target CB_LINE_BACK(cbMakeI), TARGET_UPGRADE
+        hide sprite CB_LINE_BACK(cbMakeI)
+
+        reserve sprite id(CB_LINE_ICON(cbMakeI))
+        sprite CB_LINE_ICON(cbMakeI), 0, 0, CB_LINE_TEX(cbMakeI)
+        set sprite offset CB_LINE_ICON(cbMakeI), .5, .5
+        size sprite CB_LINE_ICON(cbMakeI), 24, 24
+        order sprite CB_LINE_ICON(cbMakeI), ORDER_ABILITY_ART
+        set sprite render target CB_LINE_ICON(cbMakeI), TARGET_UPGRADE
+        hide sprite CB_LINE_ICON(cbMakeI)
+    next
+
+    ` the words under them are smaller than they were as lines
+    size text max UPGRADE_SKIP_TEXT_ID, 140, 16
+    size text max UPGRADE_DROP_TEXT_ID, 140, 16
+
+    ` THE FLIP'S OWN PICTURE. see fish_headers_cardbubble.
+    create texture target reserve texture id(CB_FLIP_TEX), 48, 48
+    reserve render target id(CB_FLIP_TARGET)
+    render target CB_FLIP_TARGET, CB_FLIP_TEX
+    set render target background color CB_FLIP_TARGET, rgb(0, 0, 0, 0)
+    reserve sprite id(CB_FLIP_SRC)
+    sprite CB_FLIP_SRC, 0, 0, TEX_PIXEL
+    set sprite offset CB_FLIP_SRC, 0, 0
+    size sprite CB_FLIP_SRC, 48, 48
+    set sprite render target CB_FLIP_SRC, CB_FLIP_TARGET
+    hide sprite CB_FLIP_SRC
+    reserve sprite id(CB_FLIP_SPRITE)
+    sprite CB_FLIP_SPRITE, 0, 0, CB_FLIP_TEX
+    set sprite offset CB_FLIP_SPRITE, .5, .5
+    set sprite effect CB_FLIP_SPRITE, FISH_FX_ID
+    order sprite CB_FLIP_SPRITE, ORDER_ABILITY_TEXT
+    set sprite render target CB_FLIP_SPRITE, TARGET_UPGRADE
+    hide sprite CB_FLIP_SPRITE
+
+    ` THE SOUNDS. see the end of fish_headers_cardbubble.
+    for cbMakeI = 0 to 2
+        CB_SFX_MOVE(cbMakeI) = tideLoadSound("Fish/Audio/upgrade-move", SFX_GROUP_SFX, 0)
+        CB_SFX_DEAL(cbMakeI) = tideLoadSound("Fish/Audio/upgrade-deal", SFX_GROUP_SFX, 0)
+    next
+    CB_SFX_DENY = tideLoadSound("Fish/Audio/upgrade-deny", SFX_GROUP_SFX, 0)
+    CB_SFX_REROLL = tideLoadSound("Fish/Audio/upgrade-reroll", SFX_GROUP_SFX, 0)
+    CB_SFX_WOBBLE = tideLoadSound("Fish/Audio/upgrade-wobble", SFX_GROUP_SFX, 0)
+    CB_SFX_POP = tideLoadSound("Fish/Audio/upgrade-pop", SFX_GROUP_SFX, 0)
+    CB_SFX_FLIP = tideLoadSound("Fish/Audio/upgrade-flip", SFX_GROUP_SFX, 0)
+    CB_SFX_SKIP = tideLoadSound("Fish/Audio/upgrade-skip", SFX_GROUP_SFX, 0)
+    for cbMakeI = 0 to 2
+        CB_SFX_LETTER(cbMakeI) = tideLoadSound("Fish/Audio/upgrade-letter", SFX_GROUP_SFX, 0)
+    next
+    CB_SFX_PUNCH = tideLoadSound("Fish/Audio/upgrade-punch", SFX_GROUP_SFX, 0)
+    CB_SFX_ARRIVE = tideLoadSound("Fish/Audio/upgrade-arrive", SFX_GROUP_SFX, 0)
+
+    ` THE POP. the bits that fly out of a bubble that bursts.
+    for cbMakeI = 0 to CB_PART_MAX - 1
+        reserve sprite id(CB_PART_SPRITE(cbMakeI))
+        sprite CB_PART_SPRITE(cbMakeI), 0, 0, TEX_PIXEL
+        set sprite offset CB_PART_SPRITE(cbMakeI), .5, .5
+        set sprite effect CB_PART_SPRITE(cbMakeI), BUBBLE_FX_ID
+        order sprite CB_PART_SPRITE(cbMakeI), ORDER_ABILITY_TEXT
+        set sprite render target CB_PART_SPRITE(cbMakeI), TARGET_UPGRADE
+        hide sprite CB_PART_SPRITE(cbMakeI)
+        CB_PART_ON(cbMakeI) = 0
+    next
+return
+
+
+` the name of a bubble, under it, on its tag. the name is fitted narrower than on a card, so that the tags of
+` close bubbles are side by side. the tag is as wide as the name, with a little room on each side, and its
+` point goes up into the gap between the name and the bubble. card_bubble_bound calls it, and so does the
+` trailer when it puts cards of its own on the screen (trailerOffer), so that each tag fits its own name.
+function cbFitName(cbfB)
+    size text x ABILITY_CHOICES(cbfB).titleTextId, CB_NAME_FIT, .1, .33
+    set text position ABILITY_CHOICES(cbfB).titleTextId, 0, CB_NAME_DY
+    cbfNameW = get text size x(ABILITY_CHOICES(cbfB).titleTextId)
+    cbfNameH = get text size y(ABILITY_CHOICES(cbfB).titleTextId)
+    CB_TAG_W(cbfB) = cbfNameW + CB_TAG_PAD * 2
+    CB_TAG_TIP_H(cbfB) = CB_TAG_TIP
+    CB_TAG_H(cbfB) = cbfNameH + 3 + CB_TAG_TIP_H(cbfB)
+    size sprite CB_TAG(cbfB), CB_TAG_W(cbfB), CB_TAG_H(cbfB)
+    cbfTagY = CB_NAME_DY - CB_TAG_TIP
+    position sprite CB_TAG(cbfB), 0, cbfTagY - 2
+endfunction
+
+
+` the cards have been dealt. the parts of a card that the panel has instead are put away, the art goes in
+` the middle of its bubble, and the name under it.
+card_bubble_bound:
+    CB_CARDS_UP = choiceCount + 1 `for the question about the cards, bubbles or not. see THE CARDS in fish_headers_shop.
+    if CARD_BUBBLES = 0 then return
+    gosub card_bubble_make
+
+    for cbB = 0 to ABILITY_CHOICE_LENGTH - 1
+        hide sprite ABILITY_CHOICES(cbB).spriteId
+        hide text ABILITY_CHOICES(cbB).typeTextId
+        hide text ABILITY_CHOICES(cbB).descTextId
+        hide text ABILITY_CHOICES(cbB).slotTextId
+        for cbPipN = 0 to CARD_PIP_MAX - 1
+            hide sprite CARD_USE_PIPS(cbB * CARD_PIP_MAX + cbPipN)
+            hide sprite CARD_SLOT_PIPS(cbB * CARD_PIP_MAX + cbPipN)
+        next
+
+        ` the art is 48 pixels across, and it is drawn at that, so that its pixels stay square
+        set sprite offset ABILITY_CHOICES(cbB).artSpriteId, .5, .5
+        size sprite ABILITY_CHOICES(cbB).artSpriteId, 48, 48
+        position sprite ABILITY_CHOICES(cbB).artSpriteId, 0, 0
+        cbFitName(cbB)
+
+        ` where it rests, spread out from the middle, close together. 140 apart is as close as two long names
+        ` can be (a name is fitted to 124 pixels, and its tag is a little wider) before their tags touch.
+        cbSpacing = CB_SPACING
+        cbOff = cbB * 2
+        cbOff = cbOff - choiceCount
+        cbRest# = cbOff * cbSpacing
+        cbRest# = cbRest# / 2
+        CB_REST_X#(cbB) = cbRest# + CB_CARDS_MID_X
+
+        ` and down the screen, all on one row
+        CB_REST_Y#(cbB) = CB_ROW_Y
+    next
+
+    ` the panel shows the new card, whatever it showed before
+    CB_PANEL_ABILITY = -1
+return
+
+
+` the screen is coming up. the bubbles wait below the screen, and drift up as the wave finishes.
+card_bubble_open:
+    if CARD_BUBBLES = 0 then return
+    cbNow = game ms()
+    for cbO = 0 to ABILITY_CHOICE_LENGTH - 1
+        CB_DEAL_AT(cbO) = cbNow + CB_OPEN_DELAY_MS + cbO * CB_DEAL_STEP_MS
+        CB_LEAVE_AT(cbO) = 0
+    next
+    CB_PICK = -1
+    CB_PANEL_ABILITY = -1
+    CB_PANEL_CARD = -1
+    CB_SEL_WAS = -1
+    CB_FOCUS_WAS = -1
+    for cbO = 0 to ABILITY_CHOICE_LENGTH - 1
+        CB_DEAL_SOUNDED(cbO) = 0
+    next
+    for cbO = 0 to ABILITY_CHOICE_LENGTH - 1
+        CB_BUMP_AT(cbO) = 0
+    next
+
+    ` the lines come up after the cards, and they start with none of them highlighted
+    CB_LINES_AT = cbNow + CB_OPEN_DELAY_MS + 280 + choiceCount * CB_DEAL_STEP_MS
+    CB_LINES_LEAVE_AT = 0
+    for cbO = 0 to 2
+        CB_LINE_EMPH#(cbO) = 0
+    next
+    CB_POPPED = 0
+    CB_SHAKE_AT = 0
+    hide sprite CB_FLIP_SRC
+    hide sprite CB_FLIP_SPRITE
+    for cbO = 0 to CB_PART_MAX - 1
+        CB_PART_ON(cbO) = 0
+    next
+    CB_LAST_FRAME_MS = cbNow
+return
+
+
+` a new deal: the new ones drift up from below, one after another
+card_bubble_deal:
+    cbNow = game ms()
+    for cbO = 0 to ABILITY_CHOICE_LENGTH - 1
+        CB_DEAL_AT(cbO) = cbNow + cbO * CB_DEAL_STEP_MS
+        CB_LEAVE_AT(cbO) = 0
+        CB_DEAL_SOUNDED(cbO) = 0
+    next
+return
+
+
+` they all go up and out of sight, one after another, and this waits until they have. the lines go too,
+` unless it is for a new deal (UPGRADE_REROLLING... is not set yet, so cbLeaveLines says so).
+card_bubble_leave_all:
+    cbNow = game ms()
+    for cbL = 0 to choiceCount
+        CB_LEAVE_AT(cbL) = cbNow + cbL * CB_LEAVE_STEP_MS
+    next
+    if cbLeaveLines then CB_LINES_LEAVE_AT = cbNow + 60
+    if cbLeaveLines
+        cbSoundPlay(CB_SFX_SKIP, .6)
+    else
+        cbSoundPlay(CB_SFX_REROLL, .6)
+    endif
+    cbLeaveEnd = cbNow + CB_LEAVE_MS + choiceCount * CB_LEAVE_STEP_MS
+    while game ms() < cbLeaveEnd
+        gosub frame_ability_selection
+        sync
+    endwhile
+return
+
+` the highlighted one is taken. it wobbles and pops where it is, the way a cartoon bubble does, the others
+` drift away, and its art spins and flips away, up, breaking into little bubbles. the pip that it uses pops
+` in the panel at the same time.
+card_bubble_pick:
+    cbNow = game ms()
+    CB_PICK = ABILITY_SELECTION_INDEX
+    CB_PICK_AT = cbNow
+    CB_POP_X# = CB_LAST_X#(CB_PICK)
+    CB_POP_Y# = CB_LAST_Y#(CB_PICK)
+
+    CB_POPPED = 0
+    cbSoundPlay(CB_SFX_WOBBLE, .55)
+
+    ` the title slides up and away, a moment after
+    create basic tween titleDropTweenId, UPGRADE_TITLE_Y, UPGRADE_TITLE_Y - 26, 320, CB_TITLE_OUT_AFTER
+    create basic tween ABILITY_SELECT_LABEL_FADE_TWEEN_ID, tweenVal(ABILITY_SELECT_LABEL_FADE_TWEEN_ID), 0, 320, CB_TITLE_OUT_AFTER
+    set sprite texture CB_FLIP_SRC, CARDS(ABILITY_CHOICES(CB_PICK).abilityIndex).artTexId
+    size sprite CB_FLIP_SRC, 48, 48
+    show sprite CB_FLIP_SRC
+    cbK = 0
+    for cbP = 0 to choiceCount
+        if cbP <> CB_PICK
+            CB_LEAVE_AT(cbP) = cbNow + 120 + cbK * CB_LEAVE_STEP_MS
+            cbK = cbK + 1
+        endif
+    next
+    CB_LINES_LEAVE_AT = cbNow + 160
+
+    CB_PUFF_MS = 0
+
+    gosub pop_card_pips
+
+    ` long enough for the pop, and for the art to spin away
+    cbPickEnd = CB_PICK_AT + CB_SWELL_MS + CB_FLIP_MS
+    cbPickEnd = cbPickEnd + 120
+    while game ms() < cbPickEnd
+        gosub frame_ability_selection
+        sync
+    endwhile
+return
+
+
+` every frame of the upgrade screen
+frame_card_bubbles:
+    if CARD_BUBBLES = 0 then return
+    if CB_MADE = 0 then return
+
+    cbNow = game ms()
+    cbT# = cbNow
+    cbT# = cbT# * .001
+    cbDealMs# = CB_DEAL_MS
+    cbLeaveMs# = CB_LEAVE_MS
+    cbSwellMs# = CB_SWELL_MS
+    cbBurstMs# = CB_BURST_MS
+    cbBodyD# = CB_BODY_D
+
+    ` how far the highlighted one has pushed the others aside
+    cbSelS# = tweenVal(ABILITY_CHOICES(ABILITY_SELECTION_INDEX).sizeTweenId)
+    cbPush# = cbSelS# - .95
+    cbPush# = cbPush# * 10
+    if cbPush# < 0
+        cbPush# = 0
+    endif
+    if cbPush# > 1
+        cbPush# = 1
+    endif
+
+    ` THE JOSTLE. the bubbles are close, so when the highlight moves to one, it bumps the others aside
+    if ABILITY_SELECTION_INDEX <> CB_SEL_WAS
+        if CB_SEL_WAS >= 0
+            for cbJ = 0 to choiceCount
+                if cbJ <> ABILITY_SELECTION_INDEX
+                    CB_BUMP_AT(cbJ) = cbNow
+                    CB_BUMP_DIR(cbJ) = 1
+                    if cbJ < ABILITY_SELECTION_INDEX then CB_BUMP_DIR(cbJ) = -1
+                endif
+            next
+        endif
+        CB_SEL_WAS = ABILITY_SELECTION_INDEX
+    endif
+
+    ` the highlight plips a note where it goes: up D minor along the bubbles, and lower down the column. not
+    ` as the screen comes up, and not once one has been taken.
+    cbFocus = ABILITY_SELECTION_INDEX
+    if UPGRADE_SKIP_SELECTED then cbFocus = 100 + UPGRADE_ROW_PICK
+    if cbFocus <> CB_FOCUS_WAS
+        if CB_FOCUS_WAS >= 0
+            if CB_PICK < 0
+                if UPGRADE_SKIP_SELECTED
+                    cbFocusNote = cbLineNote(UPGRADE_ROW_PICK)
+                else
+                    cbFocusNote = cbCardNote(ABILITY_SELECTION_INDEX)
+                endif
+                cbSoundNote(0, cbFocusNote, .55)
+            endif
+        endif
+        CB_FOCUS_WAS = cbFocus
+    endif
+
+    for cbI = 0 to ABILITY_CHOICE_LENGTH - 1
+        cbSprite = CB_SPRITE(cbI)
+        cbTf = ABILITY_CHOICES(cbI).transformId
+        cbArt = ABILITY_CHOICES(cbI).artSpriteId
+        cbName = ABILITY_CHOICES(cbI).titleTextId
+
+        ` the size tween of the card says how much of it shows (.95 is all of it), and whether it is
+        ` the highlighted one (1.05). the pages that put the cards away shrink it to nothing.
+        cbS# = tweenVal(ABILITY_CHOICES(cbI).sizeTweenId)
+        cbPresence# = cbS# / .95
+        if cbPresence# > 1
+            cbPresence# = 1
+        endif
+        cbEmph# = cbS# - .95
+        cbEmph# = cbEmph# * 10
+        if cbEmph# < 0
+            cbEmph# = 0
+        endif
+        if cbEmph# > 1
+            cbEmph# = 1
+        endif
+
+        cbShow = 1
+        if cbI > choiceCount then cbShow = 0
+        if ABILITY_CHOICES(cbI).available = 0 then cbShow = 0
+        if cbPresence# < .02
+            cbShow = 0
+        endif
+
+        ` it bobs, and leans away from the highlighted one
+        cbSeed# = CB_SEED#(cbI)
+        cbScale# = cbPresence# * (1 + .14 * cbEmph#)
+        cbX# = CB_REST_X#(cbI) + sin(cbT# * .9 + cbSeed#) * 2
+        cbY# = CB_REST_Y#(cbI) + sin(cbT# * 1.3 + cbSeed# * 2) * 3
+        if cbI < ABILITY_SELECTION_INDEX
+            cbX# = cbX# - 4 * cbPush#
+        endif
+        if cbI > ABILITY_SELECTION_INDEX
+            cbX# = cbX# + 4 * cbPush#
+        endif
+        cbShake# = 1 + .3 * cbEmph#
+        cbAlpha# = 1
+        if CB_BUMP_AT(cbI) > 0
+            cbBumpAge = cbNow - CB_BUMP_AT(cbI)
+            if cbBumpAge < 380
+                cbBumpP# = cbBumpAge
+                cbBumpMs# = 380
+                cbBumpP# = cbBumpP# / cbBumpMs#
+                cbX# = cbX# + CB_BUMP_DIR(cbI) * 3 * sin(cbBumpP# * 3.14159) * (1 - cbBumpP#)
+                cbShake# = cbShake# + .7 * (1 - cbBumpP#)
+            endif
+        endif
+
+        ` THE DEAL. it drifts up from below the screen, overshoots a little, and settles, swaying as it goes
+        cbAge = cbNow - CB_DEAL_AT(cbI)
+        if cbAge < CB_DEAL_MS
+            cbP# = cbAge
+            cbP# = cbP# / cbDealMs#
+            if cbP# < 0
+                cbP# = 0
+            endif
+            cbQ# = cbP# - 1
+            cbE# = 1 + 2.2 * cbQ# * cbQ# * cbQ# + 1.2 * cbQ# * cbQ#
+            cbRise# = WORLD_HEIGHT - CB_REST_Y#(cbI)
+            cbRise# = cbRise# + 70
+            cbY# = cbY# + (1 - cbE#) * cbRise#
+            cbX# = cbX# + sin(cbP# * 7 + cbSeed#) * 8 * (1 - cbP#)
+            cbShake# = cbShake# + 1.5 * (1 - cbP#)
+        endif
+
+        ` LEAVING. it rises faster and faster, and fades as it goes
+        if CB_LEAVE_AT(cbI) > 0
+            cbAge = cbNow - CB_LEAVE_AT(cbI)
+            if cbAge > 0
+                cbP# = cbAge
+                cbP# = cbP# / cbLeaveMs#
+                if cbP# > 1
+                    cbP# = 1
+                endif
+                cbUp# = CB_REST_Y#(cbI) + 110
+                cbY# = cbY# - cbP# * cbP# * cbUp#
+                cbX# = cbX# + sin(cbP# * 5 + cbSeed#) * 6 * cbP#
+                ` they fade fast, so that they are gone before they get up to the title
+                cbAlpha# = 1 - cbP# * 2.2
+                if cbAlpha# < 0
+                    cbAlpha# = 0
+                endif
+                cbShake# = cbShake# + cbP#
+            endif
+        endif
+
+        ` TAKEN. it wobbles where it was, pops, and the art spins away
+        cbBurst# = 0
+        cbFlash# = 0
+        cbStretchX# = 1
+        cbStretchY# = 1
+        cbArtSpin# = 0
+        cbArtYaw# = 0
+        cbArtPitch# = 0
+        cbArtTilt = 0
+        cbArtX# = cbX#
+        cbArtY# = cbY#
+        cbArtScale# = cbPresence#
+        cbArtAlpha# = cbAlpha# * (.72 + .28 * cbEmph#)
+        cbNameAlpha# = cbAlpha# * (.55 + .45 * cbEmph#)
+        cbDim# = .6 + .4 * cbEmph#
+        if cbI = CB_PICK
+            cbX# = CB_POP_X#
+            cbY# = CB_POP_Y#
+            cbArtX# = cbX#
+            cbArtY# = cbY#
+            cbArtAlpha# = 1
+            cbDim# = 1
+            cbAge = cbNow - CB_PICK_AT
+            cbAge# = cbAge
+            cbHoldMs# = CB_HOLD_MS
+            if cbAge < CB_SWELL_MS
+                ` THE POP, the way a cartoon does it. first it wobbles: it squashes and stretches, faster and
+                ` harder, and grows a little. then it squeezes down, gathering itself, and blows up, and pops at
+                ` its biggest. the art goes along with it, and the name goes.
+                cbNameMs# = 120
+                cbNameAlpha# = 1 - cbAge# / cbNameMs#
+                if cbNameAlpha# < 0
+                    cbNameAlpha# = 0
+                endif
+                if cbAge < CB_WOBBLE_MS
+                    cbWobbleMs# = CB_WOBBLE_MS
+                    cbP# = cbAge# / cbWobbleMs#
+                    cbWob# = sin(cbP# * cbP# * 14) * cbP#
+                    cbStretchX# = 1 + .1 * cbP# + .16 * cbWob#
+                    cbStretchY# = 1 + .1 * cbP# - .16 * cbWob#
+                    cbShake# = cbShake# + cbP#
+                    cbArtScale# = 1 + .2 * cbP#
+                else
+                    cbSqueezeAt = CB_WOBBLE_MS + CB_SQUEEZE_MS
+                    if cbAge < cbSqueezeAt
+                        cbP# = cbAge - CB_WOBBLE_MS
+                        cbSqueezeMs# = CB_SQUEEZE_MS
+                        cbP# = cbP# / cbSqueezeMs#
+                        cbP# = cbP# * cbP# * (3 - 2 * cbP#)
+                        cbStretchX# = 1.1 - .28 * cbP#
+                        cbStretchY# = cbStretchX#
+                        cbShake# = cbShake# + 1
+                        cbArtScale# = 1.2 - .3 * cbP#
+                    else
+                        cbP# = cbAge - cbSqueezeAt
+                        cbBlowMs# = CB_SWELL_MS - cbSqueezeAt
+                        cbP# = cbP# / cbBlowMs#
+                        cbP# = 1 - (1 - cbP#) * (1 - cbP#)
+                        cbStretchX# = .82 + (CB_BLOW_TO# - .82) * cbP#
+                        cbStretchY# = cbStretchX#
+                        cbShake# = cbShake# + 2
+                        cbArtScale# = .9 + .45 * cbP#
+                    endif
+                endif
+            else
+                ` then it is gone, all at once, and the pop is where it was. the art spins and flips away,
+                ` up, smaller and fainter, and breaks up into little bubbles as it goes.
+                cbNameAlpha# = 0
+                cbBurst# = 1
+                cbBurstAge# = cbAge# - cbSwellMs#
+                cbFlipMs# = CB_FLIP_MS
+                cbQ# = cbBurstAge# / cbFlipMs#
+                if cbQ# > 1
+                    cbQ# = 1
+                endif
+                cbArtY# = cbArtY# - 44 * cbQ# * (2 - cbQ#)
+                cbArtX# = cbArtX# + sin(cbQ# * 5) * 5 * cbQ#
+                ` it turns round one and a half times, the way that a fish turns (FishEffect), tips back as it
+                ` rises, and rolls a little
+                cbTurn# = cbQ# * (2 - cbQ#)
+                cbArtYaw# = cbTurn# * 9.4248
+                cbArtPitch# = cbQ# * .7
+                cbArtSpin# = cbQ# * .9
+                cbArtTilt = 1
+                cbArtScale# = 1.25 - .6 * cbQ#
+                cbArtAlpha# = 1 - cbQ# * cbQ#
+                if cbQ# < 1
+                    if cbNow - CB_PUFF_MS >= 60
+                        CB_PUFF_MS = cbNow
+                        cbPopPuff(cbArtX#, cbArtY#, 2)
+                    endif
+                endif
+                if CB_POPPED = 0
+                    CB_POPPED = 1
+                    cbPopTint = CARDS(ABILITY_CHOICES(cbI).abilityIndex).abilityType
+                    cbPopSize# = cbBodyD# * cbScale# * CB_BLOW_TO#
+                    CB_SHAKE_AT = cbNow
+
+                    cbPopBurst(CB_POP_X#, CB_POP_Y#, cbPopSize#, cbPopTint)
+                    cbSoundPlay(CB_SFX_POP, .85)
+                    cbSoundPlay(CB_SFX_FLIP, .5)
+                    cbPopPuff(CB_POP_X#, CB_POP_Y#, 14)
+                endif
+            endif
+
+        else
+            CB_LAST_X#(cbI) = cbX#
+            CB_LAST_Y#(cbI) = cbY#
+        endif
+
+        if cbAlpha# < .01
+            cbShow = 0
+        endif
+
+        ` it blubs its note as it gets up to where it rests
+        if cbShow
+            if CB_DEAL_SOUNDED(cbI) = 0
+                cbDealHeard = cbNow - CB_DEAL_AT(cbI)
+                if cbDealHeard >= CB_DEAL_SOUND_MS
+                    CB_DEAL_SOUNDED(cbI) = 1
+                    cbDealNote = cbCardNote(cbI)
+                    cbSoundNote(1, cbDealNote, .6)
+                endif
+            endif
+        endif
+
+        if cbShow = 0
+            hide sprite cbSprite
+            hide sprite CB_BACK(cbI)
+            hide sprite CB_TAG(cbI)
+            set transform scale cbTf, 0, 0
+        else
+            cbTintKind = CARDS(ABILITY_CHOICES(cbI).abilityIndex).abilityType
+            gosub card_bubble_tint
+
+            ` the bubble. its rim is the color of the kind, paled, and the shader wobbles it.
+            cbSwell# = 1 + cbBurst# * .45
+            cbSize# = cbBodyD# / CB_BODY_FRAC#
+            cbSize# = cbSize# * cbScale# * cbSwell#
+            if cbBurst# >= 1
+                hide sprite cbSprite
+            else
+                cbRimR = (cbR + 255) / 2
+                cbRimG = (cbG + 255) / 2
+                cbRimB = (cbB + 255) / 2
+                cbA = 255 * cbAlpha# * cbDim#
+                position sprite cbSprite, cbX#, cbY#
+                cbSizeX# = cbSize# * cbStretchX#
+                cbSizeY# = cbSize# * cbStretchY#
+                size sprite cbSprite, cbSizeX#, cbSizeY#
+                set sprite all texcoord1 cbSprite, cbSize#, 1.4 + .8 * cbEmph#, cbT# + cbSeed#, CB_BODY_FRAC# / cbSwell#
+                ` its shine is its own: turned, and longer or shorter, by its seed, and drifting a little
+                cbShineTurn# = sin(cbSeed# * 3.1) * .6 + sin(cbT# * .4 + cbSeed#) * .25
+                cbShineLen# = sin(cbSeed# * 5.3) * .35
+                set sprite all texcoord2 cbSprite, cbShake#, cbBurst#, cbShineTurn#, cbShineLen#
+                color sprite cbSprite, rgb(cbRimR, cbRimG, cbRimB, cbA)
+                show sprite cbSprite
+            endif
+
+            ` the deeper water inside it. it is a little smaller than the bubble, so that the rim can
+            ` wobble outside of it, and it is gone as soon as the bubble bursts.
+            cbBackA# = cbAlpha# * (1 - cbBurst# * 4)
+            if cbBackA# < .01
+                hide sprite CB_BACK(cbI)
+            else
+                cbBackD# = cbBodyD# * cbScale# * .93
+                cbA = 205 * cbBackA#
+                position sprite CB_BACK(cbI), cbX#, cbY#
+                cbBackW# = cbBackD# * cbStretchX#
+                cbBackH# = cbBackD# * cbStretchY#
+                size sprite CB_BACK(cbI), cbBackW#, cbBackH#
+                set sprite all texcoord1 CB_BACK(cbI), cbBackD#, 1, 0, 0
+                color sprite CB_BACK(cbI), rgb(8, 12, 30, cbA)
+                show sprite CB_BACK(cbI)
+            endif
+
+            ` the art floats inside it, and the name hangs under it. they are on the card's transform.
+            set transform position cbTf, cbArtX#, cbArtY#
+            set transform scale cbTf, cbArtScale#, cbArtScale#
+
+            ` a card's art that flips away is drawn by the flip's own picture, the way that a fish is, so that
+            ` it can tilt and turn, and the art itself is hidden. it does not glow at night.
+            if cbArtTilt
+                cbArtPx# = 48 * cbArtScale#
+                position sprite CB_FLIP_SPRITE, cbArtX#, cbArtY#
+                size sprite CB_FLIP_SPRITE, cbArtPx#, cbArtPx#
+                set sprite all texcoord1 CB_FLIP_SPRITE, cbArtPitch#, cbArtYaw#, cbArtSpin# - 10, cbArtPx#
+                set sprite all texcoord2 CB_FLIP_SPRITE, 0, 0, 0, -1
+                cbA = 255 * cbArtAlpha#
+                if CARD_ART_COLOR
+                    color sprite CB_FLIP_SPRITE, rgb(255, 255, 255, cbA) `art with colours of its own. see THE ART IN COLOUR in fish_headers.
+                else
+                    color sprite CB_FLIP_SPRITE, rgb(cbR, cbG, cbB, cbA)
+                endif
+                show sprite CB_FLIP_SPRITE
+                color sprite cbArt, rgb(cbR, cbG, cbB, 0)
+            endif
+            position sprite cbArt, sin(cbT# * 1.7 + cbSeed#) * 1.5, cos(cbT# * 1.1 + cbSeed#) * 1.5
+            cbA = 255 * cbArtAlpha#
+            if cbArtTilt
+                cbA = 0 `the flip's own picture draws it
+            endif
+            cbArtR = cbR + (255 - cbR) * cbFlash#
+            cbArtG = cbG + (255 - cbG) * cbFlash#
+            cbArtB = cbB + (255 - cbB) * cbFlash#
+            ` art with colours of its own is not tinted the colour of its kind. see THE ART IN COLOUR in fish_headers.
+            if CARD_ART_COLOR
+                cbArtR = 255
+                cbArtG = 255
+                cbArtB = 255
+            endif
+            color sprite cbArt, rgb(cbArtR, cbArtG, cbArtB, cbA)
+            cbA = 255 * cbNameAlpha#
+            set text alpha cbName, cbA
+
+            ` the tag under the name: dark, in the color of the kind, and brighter when it is highlighted
+            cbTagShade# = .3 + .2 * cbEmph#
+            cbTagR = cbR * cbTagShade#
+            cbTagG = cbG * cbTagShade#
+            cbTagB = cbB * cbTagShade#
+            cbA = 235 * cbNameAlpha#
+            color sprite CB_TAG(cbI), rgb(cbTagR, cbTagG, cbTagB, cbA)
+            cbTagHalf# = CB_TAG_HALF * cbEmph# `only the highlighted card's tag points at its bubble
+            set sprite all texcoord1 CB_TAG(cbI), CB_TAG_W(cbI), CB_TAG_H(cbI), CB_TAG_TIP_H(cbI), cbTagHalf#
+            show sprite CB_TAG(cbI)
+        endif
+    next
+
+    gosub card_bubble_lines_frame
+    gosub card_bubble_parts_frame
+
+    ` Ava fades out from the moment that a card is taken, and is gone by the time that it pops
+    if CB_PICK >= 0
+        if GUIDE_SHOP
+            cbAvaA# = cbNow - CB_PICK_AT
+            cbAvaA# = 1 - cbAvaA# / cbSwellMs#
+            if cbAvaA# < 0
+                cbAvaA# = 0
+            endif
+            cbA = 255 * cbAvaA#
+            set sprite alpha ANGLER_SPRITE, cbA
+            cbA = 150 * cbAvaA#
+            set sprite alpha ANGLER_GLOW_SPRITE, cbA
+            set sprite alpha ANGLER_BULB_SPRITE, cbA
+            if SHOP_ASK_TEXT_ID > 0
+                cbA = 255 * cbAvaA#
+                set text alpha SHOP_ASK_TEXT_ID, cbA
+            endif
+        endif
+    endif
+
+    ` the knock of the pop: the screen shakes, hard at first, and settles
+    if CB_SHAKE_AT > 0
+        cbShakeAge = cbNow - CB_SHAKE_AT
+        if cbShakeAge < CB_SHAKE_MS
+            cbShakeP# = cbShakeAge
+            cbShakeMs# = CB_SHAKE_MS
+            cbShakeP# = cbShakeP# / cbShakeMs#
+            cbShakeAmount# = CB_SHAKE_AMOUNT# * (1 - cbShakeP#) * (1 - cbShakeP#)
+            set screen shake bounce .5
+            set screen shake amount cbShakeAmount#
+        else
+            set screen shake amount 0
+            CB_SHAKE_AT = 0
+        endif
+    endif
+    gosub card_bubble_panel_frame
+return
+
+
+` THE LINES, every frame. they come up after the cards, bob a little, and swell when highlighted. they show
+` as much as the cards do, so the pages that put the cards away put them away too.
+card_bubble_lines_frame:
+    cbFrameMs = cbNow - CB_LAST_FRAME_MS
+    if cbFrameMs < 0 then cbFrameMs = 0
+    if cbFrameMs > 100 then cbFrameMs = 100
+    CB_LAST_FRAME_MS = cbNow
+    cbChase# = cbFrameMs
+    cbChase# = cbChase# * .015
+    if cbChase# > 1
+        cbChase# = 1
+    endif
+
+    cbLinesUp# = 0
+    for cbLn = 0 to choiceCount
+        cbLnS# = tweenVal(ABILITY_CHOICES(cbLn).sizeTweenId)
+        cbLnS# = cbLnS# / .95
+        if cbLnS# > cbLinesUp#
+            cbLinesUp# = cbLnS#
+        endif
+    next
+    if cbLinesUp# > 1
+        cbLinesUp# = 1
+    endif
+
+    for cbLn = 0 to 2
+        cbLnSprite = CB_LINE_SPRITE(cbLn)
+        cbLnText = UPGRADE_SKIP_TEXT_ID
+        cbLnX = UPGRADE_SKIP_X
+        if cbLn = 1
+            cbLnText = UPGRADE_REROLL_TEXT_ID
+            cbLnX = UPGRADE_REROLL_X
+        endif
+        if cbLn = 2
+            cbLnText = UPGRADE_DROP_TEXT_ID
+            cbLnX = UPGRADE_DROP_X
+        endif
+
+        ` how highlighted it is chases whether it is the one
+        cbLnWant# = 0
+        if UPGRADE_SKIP_SELECTED
+            if UPGRADE_ROW_PICK = cbLn
+                cbLnWant# = 1
+            endif
+        endif
+        CB_LINE_EMPH#(cbLn) = CB_LINE_EMPH#(cbLn) + (cbLnWant# - CB_LINE_EMPH#(cbLn)) * cbChase#
+        cbLnE# = CB_LINE_EMPH#(cbLn)
+
+        ` whether it can be picked at all
+        cbLnOk = 1
+        if cbLn = 1
+            if UPGRADE_REROLLS >= UPGRADE_REROLL_MAX then cbLnOk = 0
+            if FAST_RUNG > 0 then cbLnOk = 0
+            cbLnBook = fastBookOn()
+            if cbLnBook then cbLnOk = 1
+        endif
+        if cbLn = 2
+            cbLnDrops = getDroppableCount()
+            if cbLnDrops = 0 then cbLnOk = 0
+        endif
+
+        cbLnSeed# = cbLn * 1.9 + 3
+        cbLnX = cbLineX(cbLn)
+        cbLnMidY# = cbLineY(cbLn)
+        cbLnY# = cbLnMidY# + sin(cbT# * 1.1 + cbLnSeed#) * 1.5
+        cbLnXF# = cbLnX + sin(cbT# * .7 + cbLnSeed#) * 1.5
+        cbLnA# = cbLinesUp#
+        cbLnShake# = 1 + .3 * cbLnE#
+
+        ` they come up after the cards, one after another
+        cbAge = cbNow - CB_LINES_AT
+        cbAge = cbAge - cbLn * 70
+        if cbAge < CB_DEAL_MS
+            cbP# = cbAge
+            cbP# = cbP# / cbDealMs#
+            if cbP# < 0
+                cbP# = 0
+            endif
+            cbQ# = cbP# - 1
+            cbE# = 1 + 2.2 * cbQ# * cbQ# * cbQ# + 1.2 * cbQ# * cbQ#
+            cbRise# = WORLD_HEIGHT - cbLnMidY#
+            cbRise# = cbRise# + 40
+            cbLnY# = cbLnY# + (1 - cbE#) * cbRise#
+            cbLnShake# = cbLnShake# + 1.5 * (1 - cbP#)
+        endif
+
+        ` and go up and away with them
+        if CB_LINES_LEAVE_AT > 0
+            cbAge = cbNow - CB_LINES_LEAVE_AT
+            cbAge = cbAge - cbLn * 50
+            if cbAge > 0
+                cbP# = cbAge
+                cbP# = cbP# / cbLeaveMs#
+                if cbP# > 1
+                    cbP# = 1
+                endif
+                cbUp# = cbLnMidY# + 40
+                cbLnY# = cbLnY# - cbP# * cbP# * cbUp#
+                cbLnFade# = 1 - cbP# * 2.5
+                if cbLnFade# < 0
+                    cbLnFade# = 0
+                endif
+                cbLnA# = cbLnA# * cbLnFade# `they are gone before they reach the panel
+            endif
+        endif
+
+        if cbLnA# < .01
+            hide sprite cbLnSprite
+            hide sprite CB_LINE_BACK(cbLn)
+            hide sprite CB_LINE_ICON(cbLn)
+            set text alpha cbLnText, 0
+        else
+            ` a small round bubble, like a card's, with its icon in it
+            cbLnTone# = .5 + .5 * cbLnE#
+            if cbLnOk = 0
+                cbLnTone# = .3
+            endif
+            cbLnScale# = 1 + .12 * cbLnE#
+            cbLnD# = CB_LINE_D
+            cbLnD# = cbLnD# * cbLnScale#
+            cbLnSize# = cbLnD# / CB_BODY_FRAC#
+            position sprite cbLnSprite, cbLnXF#, cbLnY#
+            size sprite cbLnSprite, cbLnSize#, cbLnSize#
+            set sprite all texcoord1 cbLnSprite, cbLnSize#, 1.2 + .8 * cbLnE#, cbT# + cbLnSeed#, CB_BODY_FRAC#
+            cbLnShineTurn# = sin(cbLnSeed# * 2.3) * .6 + sin(cbT# * .35 + cbLnSeed#) * .25
+            cbLnShineLen# = sin(cbLnSeed# * 4.1) * .35
+            set sprite all texcoord2 cbLnSprite, cbLnShake#, 0, cbLnShineTurn#, cbLnShineLen#
+            cbA = 255 * cbLnA# * cbLnTone#
+            color sprite cbLnSprite, rgb(190, 215, 255, cbA)
+            show sprite cbLnSprite
+
+            cbLnBackD# = cbLnD# * .93
+            position sprite CB_LINE_BACK(cbLn), cbLnXF#, cbLnY#
+            size sprite CB_LINE_BACK(cbLn), cbLnBackD#, cbLnBackD#
+            set sprite all texcoord1 CB_LINE_BACK(cbLn), cbLnBackD#, 1, 0, 0
+            cbA = 205 * cbLnA#
+            color sprite CB_LINE_BACK(cbLn), rgb(8, 12, 30, cbA)
+            show sprite CB_LINE_BACK(cbLn)
+
+            ` the icon floats a little inside it, and is brighter when it is highlighted
+            cbLnIconX# = cbLnXF# + sin(cbT# * 1.6 + cbLnSeed#)
+            cbLnIconY# = cbLnY# + cos(cbT# * 1.2 + cbLnSeed#)
+            position sprite CB_LINE_ICON(cbLn), cbLnIconX#, cbLnIconY#
+            cbLnIconA# = .55 + .45 * cbLnE#
+            if cbLnOk = 0
+                cbLnIconA# = .3
+            endif
+            cbA = 255 * cbLnA# * cbLnIconA#
+            color sprite CB_LINE_ICON(cbLn), rgb(190, 215, 255, cbA)
+            if cbLnE# > .5
+                color sprite CB_LINE_ICON(cbLn), rgb(255, 255, 255, cbA)
+            endif
+            show sprite CB_LINE_ICON(cbLn)
+
+            ` its words are not shown: the panel says them, for the highlighted one
+            set text alpha cbLnText, 0
+        endif
+    next
+return
+
+
+` THE POP, every frame: the bits fly out, slow down, and fade. stars twinkle and drift down a little,
+` bubbles float up, and the ring and the flash grow as they fade.
+card_bubble_parts_frame:
+    cbDt# = cbFrameMs
+    cbDt# = cbDt# * .001
+    cbDrag# = 1 - 3.2 * cbDt#
+    if cbDrag# < 0
+        cbDrag# = 0
+    endif
+    for cbPn = 0 to CB_PART_MAX - 1
+        if CB_PART_ON(cbPn)
+            cbPSprite = CB_PART_SPRITE(cbPn)
+            cbPAge = cbNow - CB_PART_BORN(cbPn)
+            if cbPAge >= CB_PART_LIFE(cbPn)
+                CB_PART_ON(cbPn) = 0
+                hide sprite cbPSprite
+            else
+                cbPP# = cbPAge
+                cbPLife# = CB_PART_LIFE(cbPn)
+                cbPP# = cbPP# / cbPLife#
+                cbPKind = CB_PART_KIND(cbPn)
+
+                if cbPKind = 1
+                    CB_PART_VY#(cbPn) = CB_PART_VY#(cbPn) - 70 * cbDt#
+                endif
+                if cbPKind = 0
+                    CB_PART_VY#(cbPn) = CB_PART_VY#(cbPn) + 30 * cbDt#
+                endif
+                CB_PART_VX#(cbPn) = CB_PART_VX#(cbPn) * cbDrag#
+                CB_PART_VY#(cbPn) = CB_PART_VY#(cbPn) * cbDrag#
+                CB_PART_X#(cbPn) = CB_PART_X#(cbPn) + CB_PART_VX#(cbPn) * cbDt#
+                CB_PART_Y#(cbPn) = CB_PART_Y#(cbPn) + CB_PART_VY#(cbPn) * cbDt#
+
+                cbPSize# = CB_PART_SIZE#(cbPn)
+                cbPA# = 1 - cbPP#
+                cbPStar = 0
+                cbPSolid = 0
+                cbPShape = 0
+                if cbPKind = 0
+                    cbPTwinkle# = .7 + .3 * sin(cbPAge * .045 + cbPn)
+                    cbPSize# = cbPSize# * (1 - cbPP# * .6) * cbPTwinkle#
+                    cbPA# = 1 - cbPP# * cbPP#
+                    cbPStar = 1
+                endif
+                if cbPKind >= 2
+                    cbPOut# = 1 - (1 - cbPP#) * (1 - cbPP#)
+                    cbPSize# = cbPSize# + (CB_PART_GROW#(cbPn) - cbPSize#) * cbPOut#
+                endif
+                if cbPKind = 2
+                    cbPShape = 4
+                endif
+                if cbPKind = 3
+                    cbPSolid = 1
+                    cbPA# = (1 - cbPP#) * (1 - cbPP#) * .8
+                endif
+                if cbPKind = 5
+                    ` a drop of water: a solid dot that shrinks as it goes
+                    cbPSolid = 1
+                    cbPSize# = cbPSize# * (1 - cbPP# * .5)
+                endif
+
+                position sprite cbPSprite, CB_PART_X#(cbPn), CB_PART_Y#(cbPn)
+                size sprite cbPSprite, cbPSize#, cbPSize#
+                set sprite all texcoord1 cbPSprite, cbPSize#, cbPSolid, cbPStar, cbPShape
+                if cbPKind = 4
+                    ` the cartoon pop draws itself from how far it has got. it is turned by which bit it is.
+                    set sprite all texcoord1 cbPSprite, cbPSize#, cbPP#, cbPn, 0
+                    cbPA# = 1
+                endif
+                color sprite cbPSprite, CB_PART_COLOR(cbPn)
+                cbA = 255 * cbPA#
+                set sprite alpha cbPSprite, cbA
+                show sprite cbPSprite
+            endif
+        endif
+    next
+return
+
+
+` the panel under the bubbles shows the highlighted card. it comes and goes with that card.
+card_bubble_panel_frame:
+    cbSel = ABILITY_SELECTION_INDEX
+    cbSelKind = ABILITY_CHOICES(cbSel).abilityIndex
+    if UPGRADE_SKIP_SELECTED
+        ` a line is highlighted: the panel says what it does. 100 and up are the lines, and the number of
+        ` new deals is kept with it, because the price of the next one goes up.
+        cbLineKey = 100 + UPGRADE_ROW_PICK
+        if cbLineKey <> CB_PANEL_CARD or UPGRADE_REROLLS <> CB_PANEL_ABILITY
+            gosub card_bubble_panel_bind_line
+        endif
+    else
+        if cbSel <> CB_PANEL_CARD or cbSelKind <> CB_PANEL_ABILITY
+            gosub card_bubble_panel_bind
+        endif
+    endif
+
+    cbPanelA# = tweenVal(ABILITY_CHOICES(cbSel).sizeTweenId)
+    cbPanelA# = cbPanelA# / .95
+    if cbPanelA# > 1
+        cbPanelA# = 1
+    endif
+
+    ` it shows up as its card is nearly in
+    cbAge = cbNow - CB_DEAL_AT(cbSel)
+    cbP# = cbAge
+    cbP# = cbP# / cbDealMs#
+    cbP# = cbP# * 1.6 - .6
+    if cbP# < 0
+        cbP# = 0
+    endif
+    if cbP# > 1
+        cbP# = 1
+    endif
+    cbPanelA# = cbPanelA# * cbP#
+
+    ` and it goes with its card. a card that is taken keeps it until its pip has popped.
+    cbPanelDY# = 0
+    if CB_PICK >= 0
+        ` it fades and goes down, once the pip that the card used has burst
+        cbAge = cbNow - CB_PICK_AT
+        cbAge = cbAge - CB_PANEL_OUT_AFTER
+        cbP# = cbAge
+        cbPanelOutMs# = CB_PANEL_OUT_MS
+        cbP# = cbP# / cbPanelOutMs#
+        if cbP# < 0
+            cbP# = 0
+        endif
+        if cbP# > 1
+            cbP# = 1
+        endif
+        cbPanelA# = cbPanelA# * (1 - cbP#)
+        cbPanelDY# = CB_PANEL_OUT_DROP * cbP# * cbP#
+    else
+        if CB_LEAVE_AT(cbSel) > 0
+            cbAge = cbNow - CB_LEAVE_AT(cbSel)
+            cbP# = cbAge
+            cbP# = cbP# / cbLeaveMs#
+            if cbP# < 0
+                cbP# = 0
+            endif
+            if cbP# > 1
+                cbP# = 1
+            endif
+            cbPanelA# = cbPanelA# * (1 - cbP#)
+            cbPanelDY# = CB_PANEL_OUT_DROP * cbP# * cbP#
+        endif
+    endif
+
+    ` new words come in with a little drop
+    cbAge = cbNow - CB_PANEL_AT
+    cbIn# = cbAge
+    cbIn# = cbIn# / 150
+    if cbIn# > 1
+        cbIn# = 1
+    endif
+
+    if cbPanelA# < .01
+        hide sprite CB_PANEL_SPRITE
+        showInfoBorder(CB_PANEL_BORDER, 0)
+        hide text CB_KIND_TEXT_ID
+        hide text CB_DESC_TEXT_ID
+        for cbPipN = 0 to CARD_PIP_MAX - 1
+            hide sprite CB_USE_PIPS(cbPipN)
+            hide sprite CB_SLOT_PIPS(cbPipN)
+        next
+    else
+        cbA = 235 * cbPanelA#
+        color sprite CB_PANEL_SPRITE, rgb(10, 14, 30, cbA)
+        cbPanelYNow = CB_PANEL_Y + cbPanelDY#
+        position sprite CB_PANEL_SPRITE, CB_PANEL_X, cbPanelYNow
+        show sprite CB_PANEL_SPRITE
+        layoutInfoBorder(CB_PANEL_BORDER, CB_PANEL_X, cbPanelYNow, CB_PANEL_W, CB_PANEL_H)
+        cbA = 160 * cbPanelA#
+        colorInfoBorder(CB_PANEL_BORDER, rgb(64, 128, 255, cbA))
+        showInfoBorder(CB_PANEL_BORDER, 1)
+
+        cbTextA# = cbPanelA# * cbIn#
+        cbDrop# = 4 * (1 - cbIn#)
+        cbA = 255 * cbTextA#
+        if CB_PANEL_KIND_ON
+            show text CB_KIND_TEXT_ID
+        else
+            hide text CB_KIND_TEXT_ID
+        endif
+        show text CB_DESC_TEXT_ID
+        set text alpha CB_KIND_TEXT_ID, cbA
+        set text alpha CB_DESC_TEXT_ID, cbA
+        cbDrop# = cbDrop# + cbPanelDY#
+        set text position CB_KIND_TEXT_ID, WORLD_WIDTH / 2, CB_KIND_Y + cbDrop#
+        set text position CB_DESC_TEXT_ID, WORLD_WIDTH / 2, CB_DESC_Y + CB_DESC_OFF + cbDrop#
+
+        cbA = 240 * cbTextA#
+        for cbPipN = 0 to CARD_PIP_MAX - 1
+            if cbPipN < CB_USE_COUNT
+                position sprite CB_USE_PIPS(cbPipN), sprite x(CB_USE_PIPS(cbPipN)), CB_PIP_USE_Y + cbPanelDY#
+                set sprite alpha CB_USE_PIPS(cbPipN), cbA
+                show sprite CB_USE_PIPS(cbPipN)
+            endif
+            if cbPipN < CB_SLOT_COUNT
+                position sprite CB_SLOT_PIPS(cbPipN), sprite x(CB_SLOT_PIPS(cbPipN)), CB_PIP_SLOT_Y + cbPanelDY#
+                set sprite alpha CB_SLOT_PIPS(cbPipN), cbA
+                show sprite CB_SLOT_PIPS(cbPipN)
+            endif
+        next
+    endif
+return
+
+
+` puts the highlighted card in the panel: its kind, what it does, and its pips
+card_bubble_panel_bind:
+    CB_PANEL_CARD = cbSel
+    CB_PANEL_KIND_ON = 1
+    CB_PANEL_ABILITY = cbSelKind
+    CB_PANEL_AT = cbNow
+
+    cbTintKind = CARDS(cbSelKind).abilityType
+    gosub card_bubble_tint
+    select cbTintKind
+        case ABILITY_TYPE_PASSIVE
+            set text CB_KIND_TEXT_ID, loc$("ability.type.passive")
+        endcase
+        case ABILITY_TYPE_MOVE
+            set text CB_KIND_TEXT_ID, loc$("ability.type.move")
+        endcase
+        case ABILITY_TYPE_INSTANT
+            set text CB_KIND_TEXT_ID, loc$("ability.type.instant")
+        endcase
+    endselect
+    color text CB_KIND_TEXT_ID, rgb(cbR, cbG, cbB)
+
+    ` the card is still dealt once Ava has gone, and it says that it does nothing. see SHE HAS GONE in fish_headers_ava.
+    cbDesc$ = CARDS(cbSelKind).desc$
+    if cbSelKind = ABILITY_INDEX_ANGLER
+        cbGone = puzzleGone()
+        if cbGone then cbDesc$ = loc$("ability.angler.gone")
+    endif
+
+    ` the words get smaller until they fit, the same as they did on a card
+    cbUses = CARDS(cbSelKind).maxUses
+    if cbUses < 0 then cbUses = 0
+    cbRoom = CB_DESC_Y - CB_PANEL_Y
+    cbRoom = CB_PANEL_H - cbRoom
+    cbRoom = cbRoom - 4
+    if cbUses > 0 then cbRoom = cbRoom - 12
+    cbLine = 16
+    cbFitted = 0
+    while cbFitted = 0
+        set text CB_DESC_TEXT_ID, "desc"
+        size text y CB_DESC_TEXT_ID, cbLine
+        set text CB_DESC_TEXT_ID, cbDesc$
+        cbDescH# = get text size y(CB_DESC_TEXT_ID)
+        if cbDescH# <= cbRoom then cbFitted = 1
+        if cbLine <= 10 then cbFitted = 1
+        cbLine = cbLine - 1
+    endwhile
+
+    ` a short one sits in the middle of the room it has
+    cbSpare# = cbRoom - cbDescH#
+    CB_DESC_OFF = 0
+    if cbSpare# > 2
+        CB_DESC_OFF = cbSpare# / 2
+    endif
+
+    ` the times that it can still be taken, along the bottom
+    cbLeft = cbUses - CARDS(cbSelKind).uses
+    cbPipY = CB_PANEL_Y + CB_PANEL_H - 8
+    CB_PIP_USE_Y = cbPipY
+    cbLayPips(0, cbUses, cbLeft, WORLD_WIDTH / 2, cbPipY, CARD_PIP_LIT, CARD_PIP_DIM)
+    CB_USE_COUNT = cbUses
+    if CB_USE_COUNT > CARD_PIP_MAX then CB_USE_COUNT = CARD_PIP_MAX
+
+    ` and for a move, the slots, after its kind: bright when empty, orange when none are
+    cbSlots = 0
+    if cbTintKind = ABILITY_TYPE_MOVE then cbSlots = MOVE_SLOTS_OPEN
+    cbEmpty = 0
+    if MOVE_SLOTS_OPEN > 0
+        for cbSlotN = 0 to MOVE_SLOTS_OPEN - 1
+            if MOVE_ABILITY_BINDINGS(cbSlotN).assigned = 0 then cbEmpty = cbEmpty + 1
+        next
+    endif
+    cbKindW = get text size x(CB_KIND_TEXT_ID)
+    cbSlotCx = WORLD_WIDTH / 2 + cbKindW / 2
+    cbSlotCx = cbSlotCx + 10 + cbSlots * CARD_PIP_GAP / 2
+    cbSlotY = CB_KIND_Y + 8
+    CB_PIP_SLOT_Y = cbSlotY
+    if cbEmpty > 0
+        cbLayPips(1, cbSlots, cbEmpty, cbSlotCx, cbSlotY, CARD_PIP_LIT, CARD_PIP_DIM)
+    else
+        cbLayPips(1, cbSlots, 0, cbSlotCx, cbSlotY, CARD_PIP_LIT, CARD_PIP_FULL)
+    endif
+    CB_SLOT_COUNT = cbSlots
+    if CB_SLOT_COUNT > CARD_PIP_MAX then CB_SLOT_COUNT = CARD_PIP_MAX
+return
+
+
+` puts the highlighted line in the panel: only what it does, in the middle of the panel, with no kind and no pips
+card_bubble_panel_bind_line:
+    CB_PANEL_CARD = cbLineKey
+    CB_PANEL_ABILITY = UPGRADE_REROLLS
+    CB_PANEL_AT = cbNow
+    CB_PANEL_KIND_ON = 1
+    cbLayPips(0, 0, 0, 0, 0, CARD_PIP_LIT, CARD_PIP_DIM)
+    cbLayPips(1, 0, 0, 0, 0, CARD_PIP_LIT, CARD_PIP_DIM)
+    CB_USE_COUNT = 0
+    CB_SLOT_COUNT = 0
+
+    ` its name goes in the row where a card has its kind, in the pale color of the lines
+    set text CB_KIND_TEXT_ID, loc$("upgrade.skip")
+    if UPGRADE_ROW_PICK = 2
+        set text CB_KIND_TEXT_ID, loc$("upgrade.drop")
+    endif
+    if UPGRADE_ROW_PICK = 1
+        set text CB_KIND_TEXT_ID, loc$("upgrade.reroll.label")
+        cbNameBook = fastBookOn()
+        if cbNameBook
+            set text CB_KIND_TEXT_ID, loc$("ability.reroll.book")
+        endif
+    endif
+    color text CB_KIND_TEXT_ID, rgb(190, 215, 255)
+
+    cbDesc$ = loc$("upgrade.skip.desc")
+    if UPGRADE_ROW_PICK = 1
+        cbLineBook = fastBookOn()
+        cbLineNone = 0
+        if UPGRADE_REROLLS >= UPGRADE_REROLL_MAX then cbLineNone = 1
+        if FAST_RUNG > 0 then cbLineNone = 1
+        if cbLineBook
+            cbDesc$ = loc$("upgrade.book.desc")
+        else
+            if cbLineNone
+                cbDesc$ = loc$("upgrade.reroll.none.desc")
+            else
+                cbDesc$ = loc$("upgrade.reroll.desc", "moves", getRerollCost())
+            endif
+        endif
+    endif
+    if UPGRADE_ROW_PICK = 2
+        cbLineDrops = getDroppableCount()
+        if cbLineDrops > 0
+            cbDesc$ = loc$("upgrade.drop.desc")
+        else
+            cbDesc$ = loc$("upgrade.drop.none.desc")
+        endif
+    endif
+
+    ` the words get smaller until they fit under the name, and sit in the middle of the room they have
+    cbRoom = CB_DESC_Y - CB_PANEL_Y
+    cbRoom = CB_PANEL_H - cbRoom
+    cbRoom = cbRoom - 4
+    cbLine = 16
+    cbFitted = 0
+    while cbFitted = 0
+        set text CB_DESC_TEXT_ID, "desc"
+        size text y CB_DESC_TEXT_ID, cbLine
+        set text CB_DESC_TEXT_ID, cbDesc$
+        cbDescH# = get text size y(CB_DESC_TEXT_ID)
+        if cbDescH# <= cbRoom then cbFitted = 1
+        if cbLine <= 10 then cbFitted = 1
+        cbLine = cbLine - 1
+    endwhile
+    cbSpare# = cbRoom - cbDescH#
+    CB_DESC_OFF = 0
+    if cbSpare# > 2
+        CB_DESC_OFF = cbSpare# / 2
+    endif
+return
+
+
+` the color of a kind of card: blue for a passive, violet for a move, and green for an instant.
+` cbTintKind is the kind, and cbR, cbG and cbB are the color. it is last in the file, because a
+` variable has to be set before it is read, and the routines above set cbTintKind.
+card_bubble_tint:
+    cbR = 120
+    cbG = 185
+    cbB = 255
+    if cbTintKind = ABILITY_TYPE_MOVE
+        cbR = 205
+        cbG = 150
+        cbB = 255
+    endif
+    if cbTintKind = ABILITY_TYPE_INSTANT
+        cbR = 120
+        cbG = 235
+        cbB = 170
+    endif
+return
+
+
+
+` THE ARRIVAL. see fish_headers_cardbubble. the row of the passive or move that was just taken is held hidden.
+` handle_ability_selection comes here once it has granted it, with selectedAbilityIndex and upgradeType.
+card_arrival_hold:
+    ARR_PENDING = 0
+    ARR_KEY = 0
+    if CARD_BUBBLES = 0 then return
+    if UPGRADE_SKIP_SELECTED then return
+    if upgradeType = ABILITY_TYPE_PASSIVE
+        if PASSIVE_COUNT > 0
+            for arrN = 0 to PASSIVE_COUNT - 1
+                if PASSIVE_BINDINGS(arrN).abilityIndex = selectedAbilityIndex
+                    ARR_PENDING = 1
+                    ARR_TEXT = PASSIVE_BINDINGS(arrN).titleTextId
+                    ARR_FADE = PASSIVE_BINDINGS(arrN).fadeTweenId
+                endif
+            next
+        endif
+        ` the same words that grantPassive gave the row
+        ARR_WORD$ = CARDS(selectedAbilityIndex).name$
+        if CARDS(selectedAbilityIndex).uses > 1
+            ARR_WORD$ = ARR_WORD$ + " x" + str$(CARDS(selectedAbilityIndex).uses)
+        endif
+    endif
+    if upgradeType = ABILITY_TYPE_MOVE
+        for arrN = 0 to MOVE_ABILITY_BINDINGS_LENGTH - 1
+            if MOVE_ABILITY_BINDINGS(arrN).assigned
+                if MOVE_ABILITY_BINDINGS(arrN).abilityIndex = selectedAbilityIndex
+                    ARR_PENDING = 1
+                    ARR_TEXT = MOVE_ABILITY_BINDINGS(arrN).titleTextId
+                    ARR_FADE = MOVE_ABILITY_BINDINGS(arrN).fadeTweenId
+                    ARR_KEY = MOVE_ABILITY_BINDINGS(arrN).keyTextId
+                endif
+            endif
+        next
+        ARR_WORD$ = CARDS(selectedAbilityIndex).name$
+    endif
+    if ARR_PENDING
+        create basic tween ARR_FADE, 0, 0, 1, 0
+    endif
+return
+
+
+` the upgrade screen has gone: the held row arrives, starting on the next frame of the game
+card_arrival_start:
+    if ARR_PENDING = 0 then return
+    ARR_PENDING = 0
+    ARR_ON = 1
+    ARR_MEASURED = 0
+    ARR_PUNCHED = 0
+return
+
+
+` every frame of the game, after the passives and the moves are drawn
+frame_card_arrival:
+    if ARR_ON = 0 then return
+    arrNow = game ms()
+
+    ` the first frame: the letters are laid out over the name, which is where it is by now
+    if ARR_MEASURED = 0
+        ARR_MEASURED = 1
+        if ARR_MADE = 0
+            ARR_MADE = 1
+            for arrN = 0 to ARR_MAX - 1
+                arrId = 0
+                reserve text id(arrId)
+                text arrId, -500, -500, SCORE_FONT, "a"
+                set text offset arrId, 0, 0
+                order text arrId, ORDER_HUD_TEXT + 1
+                enable text drop shadow arrId, 2, -2, rgb(0, 0, 0)
+                hide text arrId
+                ARR_LETTER(arrN) = arrId
+            next
+        endif
+        ARR_BASE_X# = text x(ARR_TEXT)
+        ARR_BASE_Y# = text y(ARR_TEXT)
+        ARR_WORD_W# = get text size x(ARR_TEXT)
+        ARR_H# = get text size y(ARR_TEXT)
+
+        ` the k-th letter is the last of the first k. the word has ended when that does not get any longer.
+        ARR_COUNT = 0
+        arrSum# = 0
+        arrDone = 0
+        arrBefore$ = ""
+        for arrK = 1 to ARR_MAX
+            if arrDone = 0
+                arrUpTo$ = left$(ARR_WORD$, arrK)
+                if arrUpTo$ = arrBefore$ then arrDone = 1
+                if arrDone = 0
+                    arrCh$ = right$(arrUpTo$, 1)
+                    arrId = ARR_LETTER(ARR_COUNT)
+                    set text arrId, arrCh$
+                    size text y arrId, ARR_H#
+                    arrW# = get text size x(arrId)
+                    ARR_LSHOW(ARR_COUNT) = 1
+                    if arrCh$ = " "
+                        arrW# = ARR_H# * .35
+                        ARR_LSHOW(ARR_COUNT) = 0
+                    endif
+                    ARR_LX#(ARR_COUNT) = arrSum#
+                    arrSum# = arrSum# + arrW#
+                    ARR_COUNT = ARR_COUNT + 1
+                    arrBefore$ = arrUpTo$
+                endif
+            endif
+        next
+        ` spread to the width of the name as the row draws it
+        if arrSum# > 0
+            arrSpread# = ARR_WORD_W# / arrSum#
+            for arrN = 0 to ARR_COUNT - 1
+                ARR_LX#(arrN) = ARR_LX#(arrN) * arrSpread#
+            next
+        endif
+        for arrN = 0 to ARR_MAX - 1
+            ARR_LSOUNDED(arrN) = 0
+        next
+        ARR_AT = arrNow
+        arrBurstX = ARR_BASE_X# + 8
+        arrBurstY = ARR_BASE_Y# + ARR_H# / 2
+        spawnBubblesOnLayer(arrBurstX, arrBurstY, 10, 8, 0, rgb(190, 225, 255), ORDER_OVERLAY_BUBBLES, CB_QUIET, 255, 1.0)
+    endif
+
+    arrAge = arrNow - ARR_AT
+    arrAllIn = ARR_COUNT - 1
+    arrAllIn = arrAllIn * ARR_STEP_MS
+    arrAllIn = arrAllIn + ARR_RISE_MS
+    arrPunchAt = arrAllIn + ARR_RAINBOW_MS
+    arrEnd = arrPunchAt + ARR_PUNCH_MS
+
+    ` it is over: the row is shown as it is, and the letters go
+    if arrAge >= arrEnd
+        for arrN = 0 to ARR_MAX - 1
+            hide text ARR_LETTER(arrN)
+        next
+        create basic tween ARR_FADE, 1, 1, 1, 0
+        ARR_ON = 0
+        return
+    endif
+
+    ` the punch, at the end: the word swells and settles, with a last burst of bubbles
+    arrScale# = 1
+    if arrAge >= arrPunchAt
+        arrQ# = arrAge - arrPunchAt
+        arrPunchMs# = ARR_PUNCH_MS
+        arrQ# = arrQ# / arrPunchMs#
+        arrScale# = 1 + .35 * sin(arrQ# * 3.14159)
+        if ARR_PUNCHED = 0
+            ARR_PUNCHED = 1
+            arrBurstX = ARR_BASE_X# + ARR_WORD_W# / 2
+            arrBurstY = ARR_BASE_Y# + ARR_H# / 2
+            arrBurstR = ARR_WORD_W# / 2
+            spawnBubblesOnLayer(arrBurstX, arrBurstY, arrBurstR, 16, 0, rgb(190, 225, 255), ORDER_OVERLAY_BUBBLES, CB_QUIET, 255, 1.0)
+            cbSoundPlay(CB_SFX_PUNCH, .7)
+        endif
+    endif
+
+    ` the band of rainbow, sweeping across from the first letter to the last
+    arrBand# = -10
+    arrRainbowP# = 0
+    if arrAge >= arrAllIn
+        arrRainbowP# = arrAge - arrAllIn
+        arrRainbowMs# = ARR_RAINBOW_MS
+        arrRainbowP# = arrRainbowP# / arrRainbowMs#
+        if arrRainbowP# > 1
+            arrRainbowP# = 1
+        endif
+        arrBand# = ARR_COUNT + 3
+        arrBand# = arrBand# * arrRainbowP# - 1.5
+    endif
+
+    arrMidX# = ARR_BASE_X# + ARR_WORD_W# / 2
+    arrKeep# = HUD_KEEP_CARDS#
+    for arrN = 0 to ARR_COUNT - 1
+        arrId = ARR_LETTER(arrN)
+        arrStart = arrN * ARR_STEP_MS
+        arrLt = arrAge - arrStart
+        if arrLt < 0 or ARR_LSHOW(arrN) = 0
+            hide text arrId
+        else
+            ` it rides in: up from under its place, over the crest of a little wave, and settles
+            arrP# = arrLt
+            arrRiseMs# = ARR_RISE_MS
+            arrP# = arrP# / arrRiseMs#
+            if arrP# > 1
+                arrP# = 1
+            endif
+            arrQ# = arrP# - 1
+            arrE# = 1 + 2.4 * arrQ# * arrQ# * arrQ# + 1.4 * arrQ# * arrQ#
+            arrY# = ARR_BASE_Y# + (1 - arrE#) * 16 - sin(arrP# * 3.14159) * 4
+            arrX# = ARR_BASE_X# + ARR_LX#(arrN) + (1 - arrP#) * 4
+            arrA# = arrP# * 2.5
+            if arrA# > 1
+                arrA# = 1
+            endif
+
+            ` the rainbow: how close the band is to this letter
+            arrNear# = abs(arrN - arrBand#)
+            arrW# = 1 - arrNear# / 2.6
+            if arrW# < 0
+                arrW# = 0
+            endif
+            arrY# = arrY# - 3 * arrW#
+            arrHue# = arrN * .12 + arrRainbowP# * .8
+            arrR = 64 + (cbHueR(arrHue#) - 64) * arrW#
+            arrG = 128 + (cbHueG(arrHue#) - 128) * arrW#
+            arrB = 255 + (cbHueB(arrHue#) - 255) * arrW#
+            arrAlpha = (200 + 55 * arrW#) * arrA# * arrKeep#
+
+            ` and the punch, from the middle of the word
+            arrX# = arrMidX# + (arrX# - arrMidX#) * arrScale#
+            arrY# = arrY# - (ARR_H# * arrScale# - ARR_H#) / 2
+            size text y arrId, ARR_H# * arrScale#
+            set text position arrId, arrX#, arrY#
+            color text arrId, rgb(arrR, arrG, arrB, arrAlpha)
+            show text arrId
+
+            ` the first letter sounds a soft chord, D F A, as the name starts to come in
+            if ARR_LSOUNDED(arrN) = 0
+                ARR_LSOUNDED(arrN) = 1
+                if arrN = 0 and CB_MADE
+                    tidePlaySound(CB_SFX_ARRIVE, .5, 0)
+                endif
+            endif
+        endif
+    next
+
+    ` a move's key fades in while the rainbow goes by
+    if ARR_KEY > 0
+        arrKeyA# = 0
+        if arrAge >= arrAllIn
+            arrKeyA# = arrAge - arrAllIn
+            arrKeyMs# = ARR_RAINBOW_MS
+            arrKeyA# = arrKeyA# / arrKeyMs#
+            if arrKeyA# > 1
+                arrKeyA# = 1
+            endif
+        endif
+        arrKeyAlpha = 255 * arrKeyA# * arrKeep#
+        set text alpha ARR_KEY, arrKeyAlpha
+    endif
+return
+
+
+` THE CUE. see fish_headers_cardbubble. handle_ability_selection comes here when the bar has filled, and the board
+` has settled. the title has said so already (THE TITLE): the cue is the cheer, and a moment to see it.
+round_cue_start:
+    ROUND_CUE_ON = 1
+    ROUND_CUE_DONE = 0
+    ROUND_CUE_AT = game ms()
+    CUE_BURST = 0
+    gosub card_bubble_make `for its sounds
+    ` the cheer, "Upgrade Time!", is the combo label's, and goes up at once. see fish_headers_combolabel.
+    comboLabelSayNow(CL_SAY_UPGRADE)
+return
+
+
+` every frame of the game while the cue plays
+frame_round_cue:
+    if ROUND_CUE_ON = 0 then return
+    if ROUND_CUE_DONE then return
+    cueNow = game ms()
+    cueAge = cueNow - ROUND_CUE_AT
+
+    ` a few bubbles, where the cheer comes up
+    if CUE_BURST = 0
+        CUE_BURST = 1
+        cueBurstX = text x(CUE_TITLE_TEXT)
+        cueBurstX = cueBurstX + 30
+        cueBurstY = text y(CUE_NUM_TEXT)
+        cueBurstY = cueBurstY + 8
+        spawnBubblesOnLayer(cueBurstX, cueBurstY, 16, 8, 0, rgb(255, 232, 150), ORDER_OVERLAY_BUBBLES, CB_QUIET, 255, 1.0)
+        cbSoundNote(1, 0, .5)
+    endif
+
+    ` done: the upgrade screen can come
+    if cueAge >= ROUND_CUE_MS then ROUND_CUE_DONE = 1
+return
+
+
+` the upgrade screen has gone
+round_cue_end:
+    if ROUND_CUE_ON = 0 then return
+    ROUND_CUE_ON = 0
+    ROUND_CUE_DONE = 0
+    comboLabelClear() `the cheer goes with the round. see fish_headers_combolabel.
+return
+
+
+` THE TITLE. see fish_headers_cardbubble. every frame of the game: the title of the round bar says how far the round
+` has got, and when that changes, the letters that differ fly up and away and the new ones ride in.
+frame_round_title:
+    if CUE_TITLE_TEXT = 0 then return
+    cueNow = game ms()
+    cueWords$ = "" `set by round_title_words and round_cue_lay, which come after
+    cueSum# = 0
+    cueTitle = CUE_TITLE_TEXT
+
+    ` what it should say: -1 the round is going, 0 it is complete, and then how many times the bonus has filled
+    cueWant = -1
+    if TITLE_BAR_HOLD > 0 then cueWant = TITLE_TIER_NOW
+
+    if TITLE_SEEN = 0
+        ` the first look, for a new game or a loaded one, says it straight away
+        TITLE_SEEN = 1
+        TITLE_TIER = cueWant
+        cueTier = cueWant
+        gosub round_title_set
+    endif
+
+    if cueWant <> TITLE_TIER
+        if cueWant = -1
+            ` a new round: the bar is empty again, and it is back to "Round Progress" straight away
+            TITLE_SWAP_ON = 0
+            gosub round_title_hide_letters
+            TITLE_TIER = -1
+            cueTier = -1
+            gosub round_title_set
+        else
+            cueTier = TITLE_TIER
+            gosub round_title_words
+            cueOld$ = cueWords$
+            cueOldTier = TITLE_TIER
+            cueTier = cueWant
+            gosub round_title_words
+            cueNew$ = cueWords$
+            TITLE_TIER = cueWant
+            gosub round_title_swap
+        endif
+    endif
+
+    if TITLE_SWAP_ON = 0 then return
+    cueAge = cueNow - TITLE_SWAP_AT
+
+    ` the old letters fly up and away, one after another
+    set text alpha cueTitle, 0
+    for cueN = 0 to CUE_OLD_COUNT - 1
+        cueId = CUE_LETTER(cueN)
+        cueLt = cueAge - 60
+        cueLt = cueLt - cueN * 25
+        cueQ# = 0
+        if cueLt > 0
+            cueQ# = cueLt
+            cueQ# = cueQ# / 240
+        endif
+        if cueQ# >= 1 or CUE_LSHOW(cueN) = 0
+            hide text cueId
+        else
+            cueY# = CUE_Y# - 12 * cueQ# * cueQ#
+            set text position cueId, CUE_X# + CUE_LX#(cueN), cueY#
+            color text cueId, rgb(TITLE_OLD_R, TITLE_OLD_G, TITLE_OLD_B, TITLE_OLD_A * (1 - cueQ#))
+            show text cueId
+        endif
+    next
+
+    ` and the new ones ride in, in their place
+    for cueN = 0 to CUE_NEW_COUNT - 1
+        cueSlot = CUE_OLD_COUNT + cueN
+        cueId = CUE_LETTER(cueSlot)
+        cueLt = cueAge - 220
+        cueLt = cueLt - cueN * 30
+        if cueLt < 0 or CUE_LSHOW(cueSlot) = 0
+            hide text cueId
+        else
+            cueP# = cueLt
+            cueP# = cueP# / 300
+            if cueP# > 1
+                cueP# = 1
+            endif
+            cueQ# = cueP# - 1
+            cueE# = 1 + 2.4 * cueQ# * cueQ# * cueQ# + 1.4 * cueQ# * cueQ#
+            cueY# = CUE_Y# + (1 - cueE#) * 10
+            cueAlpha# = cueP# * 2.5
+            if cueAlpha# > 1
+                cueAlpha# = 1
+            endif
+            set text position cueId, CUE_X# + CUE_LX#(cueSlot), cueY#
+            color text cueId, rgb(150, 200, 255, 220 * cueAlpha#)
+            show text cueId
+        endif
+    next
+
+    ` done: the title says it
+    cueEnd = 220 + CUE_NEW_COUNT * 30
+    cueEnd = cueEnd + 300
+    if cueAge >= cueEnd
+        TITLE_SWAP_ON = 0
+        gosub round_title_hide_letters
+        cueTier = TITLE_TIER
+        gosub round_title_set
+    endif
+return
+
+
+` the words of the title for cueTier, into cueWords$
+round_title_words:
+    cueWords$ = loc$("hud.roundprogress")
+    if cueTier = 0
+        cueWords$ = loc$("hud.roundcomplete")
+    endif
+    if cueTier > 0
+        cueWords$ = loc$("hud.roundcomplete.bonus", "n", cueTier)
+    endif
+return
+
+
+` the title says what it does for cueTier, as itself, in its color, fitted to the bar
+round_title_set:
+    if cueTier < 0
+        set text loc cueTitle, "hud.roundprogress"
+        color text cueTitle, rgb(64, 128, 255, 200)
+    endif
+    if cueTier = 0
+        set text loc cueTitle, "hud.roundcomplete"
+        color text cueTitle, rgb(150, 200, 255, 220)
+    endif
+    if cueTier > 0
+        set text loc cueTitle, "hud.roundcomplete.bonus", "n", cueTier
+        color text cueTitle, rgb(150, 200, 255, 220)
+    endif
+    size text max cueTitle, TITLE_BAR_W, 20
+return
+
+
+round_title_hide_letters:
+    if CUE_MADE
+        for cueN = 0 to CUE_MAX - 1
+            hide text CUE_LETTER(cueN)
+        next
+        hide text CUE_PREFIX
+    endif
+return
+
+
+` the title changes from cueOld$ to cueNew$: the letters at the start that are the same stay, as one text, and the
+` rest are laid out a letter a text, the old ones and then the new ones
+round_title_swap:
+    if CUE_MADE = 0
+        CUE_MADE = 1
+        for cueN = 0 to CUE_MAX - 1
+            cueId = 0
+            reserve text id(cueId)
+            text cueId, -500, -500, SCORE_FONT, "a"
+            set text offset cueId, 0, 1
+            order text cueId, ORDER_HUD_TEXT
+            enable text drop shadow cueId, 1, -1, rgb(0, 0, 0)
+            hide text cueId
+            CUE_LETTER(cueN) = cueId
+        next
+        reserve text id(CUE_PREFIX)
+        text CUE_PREFIX, -500, -500, SCORE_FONT, "a"
+        set text offset CUE_PREFIX, 0, 1
+        order text CUE_PREFIX, ORDER_HUD_TEXT
+        enable text drop shadow CUE_PREFIX, 1, -1, rgb(0, 0, 0)
+        hide text CUE_PREFIX
+    endif
+    gosub round_title_hide_letters
+    TITLE_SWAP_ON = 1
+    TITLE_SWAP_AT = cueNow
+
+    ` the old letters are in the color that the title was
+    TITLE_OLD_R = 150
+    TITLE_OLD_G = 200
+    TITLE_OLD_B = 255
+    TITLE_OLD_A = 220
+    if cueOldTier < 0
+        TITLE_OLD_R = 64
+        TITLE_OLD_G = 128
+        TITLE_OLD_B = 255
+        TITLE_OLD_A = 200
+    endif
+
+    CUE_X# = text x(cueTitle)
+    CUE_Y# = text y(cueTitle)
+    cueSame = 0
+    cueGoing = 1
+    for cueK = 1 to CUE_MAX
+        if cueGoing
+            cueOldUpTo$ = left$(cueOld$, cueK)
+            cueNewUpTo$ = left$(cueNew$, cueK)
+            cueGoing = 0
+            if cueOldUpTo$ = cueNewUpTo$
+                if cueK > cueSame then cueGoing = 1
+            endif
+            if cueGoing then cueSame = cueK
+        endif
+    next
+
+    ` a long one is made smaller, to fit over the bar
+    cueSize# = 20
+    cueFitTry = 0
+    for cueFitTry = 0 to 1
+        cuePrefixW# = 0
+        hide text CUE_PREFIX
+        if cueSame > 0
+            set text CUE_PREFIX, left$(cueOld$, cueSame)
+            size text y CUE_PREFIX, cueSize#
+            color text CUE_PREFIX, rgb(TITLE_OLD_R, TITLE_OLD_G, TITLE_OLD_B, TITLE_OLD_A)
+            set text position CUE_PREFIX, CUE_X#, CUE_Y#
+            cuePrefixW# = get text size x(CUE_PREFIX)
+            show text CUE_PREFIX
+        endif
+        cueLaid = 0
+        CUE_OLD_COUNT = 0
+        cueWord$ = cueOld$
+        gosub round_cue_lay
+        CUE_OLD_COUNT = cueLaid
+        CUE_NEW_COUNT = 0
+        cueWord$ = cueNew$
+        gosub round_cue_lay
+        CUE_NEW_COUNT = cueLaid
+        if cueFitTry = 0
+            if cueSum# > TITLE_BAR_W
+                cueSize# = 20 * TITLE_BAR_W / cueSum#
+            else
+                cueFitTry = 1
+            endif
+        endif
+    next
+    set text alpha cueTitle, 0
+return
+
+
+` lays out the letters of cueWord$ after the part that stays, from CUE_OLD_COUNT on in CUE_LETTER, into cueLaid.
+` cueSum# ends as how far it goes.
+round_cue_lay:
+    cueLaid = 0
+    cueSum# = cuePrefixW#
+    cueBefore$ = left$(cueWord$, cueSame)
+    cueDone = 0
+    for cueK = cueSame + 1 to CUE_MAX
+        if cueDone = 0
+            cueUpTo$ = left$(cueWord$, cueK)
+            if cueUpTo$ = cueBefore$ then cueDone = 1
+            cueSlot = CUE_OLD_COUNT + cueLaid
+            if cueSlot >= CUE_MAX then cueDone = 1
+            if cueDone = 0
+                cueCh$ = right$(cueUpTo$, 1)
+                cueId = CUE_LETTER(cueSlot)
+                set text cueId, cueCh$
+                size text y cueId, cueSize#
+                cueW# = get text size x(cueId)
+                CUE_LSHOW(cueSlot) = 1
+                if cueCh$ = " "
+                    ` as wide as the font's own space, so that the title does not shift when the letters hand over to it
+                    set text cueId, "a a"
+                    cueW# = get text size x(cueId)
+                    set text cueId, "aa"
+                    cueW# = cueW# - get text size x(cueId)
+                    CUE_LSHOW(cueSlot) = 0
+                endif
+                CUE_LX#(cueSlot) = cueSum#
+                cueSum# = cueSum# + cueW#
+                cueLaid = cueLaid + 1
+                cueBefore$ = cueUpTo$
+            endif
+        endif
+    next
+return
+
+
+` as the wave finishes bringing the upgrade screen in, bubbles come up from the bottom of the screen and drift up
+` through it, soft, as another layer of the wave going by. under the upgrade screen its dark hid them, so they are
+` over it, faint.
+card_bubble_rise_bg:
+    if CARD_BUBBLES = 0 then return
+    for cbRiseN = 0 to 13
+        cbRiseX = 20 + rnd(WORLD_WIDTH - 40)
+        cbRiseDelay = cbRiseN * 55
+        spawnBubblesOnLayer(cbRiseX, WORLD_HEIGHT - 4, 20, 3, cbRiseDelay, rgb(170, 210, 255), ORDER_OVERLAY_BUBBLES, CB_QUIET, 130, 1.8)
+    next
+return
+
+
+routines_cardbubble_exit:
+
+
+` the colors of the rainbow, from a hue that goes round from 0 to 1, a little toward white so that they read
+function cbHueR(chrHue#)
+    chrV = 140 + 115 * cos(6.2832 * chrHue#)
+endfunction chrV
+
+function cbHueG(chgHue#)
+    chgV = 140 + 115 * cos(6.2832 * (chgHue# + .33))
+endfunction chgV
+
+function cbHueB(chbHue#)
+    chbV = 140 + 115 * cos(6.2832 * (chbHue# + .67))
+endfunction chbV
+
+
+` THE SOUNDS. play one of them, this loud, as it was made
+function cbSoundPlay(cspSfx, cspLoud#)
+    if CB_MADE
+        tidePlaySound(cspSfx, cspLoud#, 0)
+    endif
+endfunction
+
+
+` play a move (cnPool 0) or a deal (cnPool 1) sound this many semitones up from D. a few of each take turns.
+function cbSoundNote(cnPool, cnSemis, cnLoud#)
+    if CB_MADE
+        cnSfx = CB_SFX_MOVE(CB_SFX_MOVE_NEXT)
+        if cnPool = 2
+            cnSfx = CB_SFX_LETTER(CB_SFX_LETTER_NEXT)
+            CB_SFX_LETTER_NEXT = CB_SFX_LETTER_NEXT + 1
+            if CB_SFX_LETTER_NEXT > 2 then CB_SFX_LETTER_NEXT = 0
+        endif
+        if cnPool = 1
+            cnSfx = CB_SFX_DEAL(CB_SFX_DEAL_NEXT)
+            CB_SFX_DEAL_NEXT = CB_SFX_DEAL_NEXT + 1
+            if CB_SFX_DEAL_NEXT > 2 then CB_SFX_DEAL_NEXT = 0
+        endif
+        if cnPool = 0
+            CB_SFX_MOVE_NEXT = CB_SFX_MOVE_NEXT + 1
+            if CB_SFX_MOVE_NEXT > 2 then CB_SFX_MOVE_NEXT = 0
+        endif
+        cnOctaves# = cnSemis
+        cnTwelve# = 12
+        cnOctaves# = cnOctaves# / cnTwelve#
+        tidePlaySound(cnSfx, cnLoud#, cnOctaves#)
+    endif
+endfunction
+
+
+` the note of a letter as it rides in: up D minor from an octave under the sound, D F G A C D F G A C D, and the
+` top D for any letter after that, so that the run only ever climbs (a sound can go an octave either way)
+function cbLetterNote(clnLetter)
+    clnSemis = 12
+    if clnLetter = 0 then clnSemis = -12
+    if clnLetter = 1 then clnSemis = -9
+    if clnLetter = 2 then clnSemis = -7
+    if clnLetter = 3 then clnSemis = -5
+    if clnLetter = 4 then clnSemis = -2
+    if clnLetter = 5 then clnSemis = 0
+    if clnLetter = 6 then clnSemis = 3
+    if clnLetter = 7 then clnSemis = 5
+    if clnLetter = 8 then clnSemis = 7
+    if clnLetter = 9 then clnSemis = 10
+endfunction clnSemis
+
+
+` a line that cannot be picked was picked
+function cbSoundDeny()
+    if CARD_BUBBLES
+        cbSoundPlay(CB_SFX_DENY, .6)
+    endif
+endfunction
+
+
+` the note of a card, from the left: D, F, A, as semitones up from D
+function cbCardNote(ccnCard)
+    ccnNote = 0
+    if ccnCard = 1 then ccnNote = 3
+    if ccnCard = 2 then ccnNote = 7
+    if ccnCard >= 3 then ccnNote = 10
+endfunction ccnNote
+
+
+` the note of a line in the column, going down it: A, F and D under the bubbles' notes
+function cbLineNote(clnRow)
+    clnSlot = cbLineSlot(clnRow)
+    clnNote = -5
+    if clnSlot = 1 then clnNote = -9
+    if clnSlot = 2 then clnNote = -12
+endfunction clnNote
+
+
+` where a line goes in the column, from the top: a new deal (UPGRADE_ROW_PICK 1), take nothing (0), and drop a
+` passive (2), which is the order they had from the left when they were a row
+function cbLineSlot(clsRow)
+    clsSlot = clsRow
+    if clsRow = 0 then clsSlot = 1
+    if clsRow = 1 then clsSlot = 0
+endfunction clsSlot
+
+
+` and the line that is in that place
+function cbLineAt(claSlot)
+    claRow = claSlot
+    if claSlot = 0 then claRow = 1
+    if claSlot = 1 then claRow = 0
+endfunction claRow
+
+
+` across the screen: each one down sits a little further in from the edge
+function cbLineX(clxRow)
+    clxSlot = cbLineSlot(clxRow)
+    clxX = clxSlot * CB_COLUMN_JOG
+    clxX = clxX + CB_COLUMN_X
+endfunction clxX
+
+
+` the middle of a line's bubble, down the screen. the middle one is in line with the cards.
+function cbLineY(clyRow)
+    clySlot = cbLineSlot(clyRow)
+    clyY = clySlot - 1
+    clyY = clyY * CB_COLUMN_STEP
+    clyY = clyY + CB_ROW_Y
+endfunction clyY
+
+
+` the color of the kind of card, as one rgb, for the bits of a pop. the same colors as card_bubble_tint.
+function cbKindColor(kcKind, kcAlpha)
+    kcColor = rgb(120, 185, 255, kcAlpha)
+    if kcKind = ABILITY_TYPE_MOVE
+        kcColor = rgb(205, 150, 255, kcAlpha)
+    endif
+    if kcKind = ABILITY_TYPE_INSTANT
+        kcColor = rgb(120, 235, 170, kcAlpha)
+    endif
+endfunction kcColor
+
+
+` one bit of a pop. the oldest one goes, when they are all in use. the cartoon pop has an effect of its own,
+` and everything else is a shape of the bubble effect.
+function cbPartAdd(paKind, paX#, paY#, paVX#, paVY#, paLife, paSize#, paGrow#, paColor)
+    paN = CB_PART_NEXT
+    CB_PART_NEXT = CB_PART_NEXT + 1
+    if CB_PART_NEXT >= CB_PART_MAX then CB_PART_NEXT = 0
+    CB_PART_ON(paN) = 1
+    CB_PART_KIND(paN) = paKind
+    CB_PART_X#(paN) = paX#
+    CB_PART_Y#(paN) = paY#
+    CB_PART_VX#(paN) = paVX#
+    CB_PART_VY#(paN) = paVY#
+    CB_PART_BORN(paN) = game ms()
+    CB_PART_LIFE(paN) = paLife
+    CB_PART_SIZE#(paN) = paSize#
+    CB_PART_GROW#(paN) = paGrow#
+    CB_PART_COLOR(paN) = paColor
+    if paKind = 4
+        set sprite effect CB_PART_SPRITE(paN), CB_POP_FX_ID
+    else
+        set sprite effect CB_PART_SPRITE(paN), BUBBLE_FX_ID
+    endif
+endfunction
+
+
+` the bubble of the card that was taken pops, the way a cartoon bubble does: it is gone at once, and where it
+` was there is a jagged white burst with lines shooting out of it (PopBurstEffect), and a few drops of water
+` that fly off and are gone. all on rnd, never a stream, because it is only for the eye.
+function cbPopBurst(pbX#, pbY#, pbSize#, pbKind)
+    cbPartAdd(4, pbX#, pbY#, 0, 0, CB_BURST_MS, pbSize# * 1.7, pbSize# * 1.7, rgb(255, 255, 255))
+    pbCount = 7
+    pbTurn# = rnd(100)
+    pbTurn# = pbTurn# / 100
+    for pbN = 0 to pbCount - 1
+        pbAngle# = pbN * 6.2832 / pbCount
+        pbAngle# = pbAngle# + pbTurn#
+        pbSpeed# = 150 + rnd(90)
+        pbStart# = pbSize# * .45
+        pbSX# = pbX# + cos(pbAngle#) * pbStart#
+        pbSY# = pbY# + sin(pbAngle#) * pbStart#
+        pbDropSize# = 3 + rnd(3)
+        pbLife = 260 + rnd(120)
+        cbPartAdd(5, pbSX#, pbSY#, cos(pbAngle#) * pbSpeed#, sin(pbAngle#) * pbSpeed#, pbLife, pbDropSize#, 0, rgb(225, 240, 255))
+    next
+endfunction
+
+
+` bubbles let off by the art as it spins away, or all at once where the bubble popped. they are the game's own
+` bubbles (spawnBubblesOnLayer), that float up and wobble, over the upgrade screen, and they make no sound of
+` their own: the pop has its sound.
+function cbPopPuff(ppX#, ppY#, ppCount)
+    ppRadius = 6 + ppCount * 3
+    ppX = ppX#
+    ppY = ppY#
+    spawnBubblesOnLayer(ppX, ppY, ppRadius, ppCount, 0, rgb(190, 225, 255), ORDER_OVERLAY_BUBBLES, CB_QUIET, 255, 1.0)
+endfunction
+
+
+` lays out a row of the panel's pips, the same way that layCardPips does on a card. cbLaySlots is 1 for the
+` row of slots, and 0 for the row of times left. cbLayCx is the middle of the row.
+function cbLayPips(cbLaySlots, cbLayCount, cbLayLit, cbLayCx, cbLayY, cbLayLitColor, cbLayDimColor)
+    if cbLayCount > CARD_PIP_MAX then cbLayCount = CARD_PIP_MAX
+    for cbLayN = 0 to CARD_PIP_MAX - 1
+        cbLayId = CB_USE_PIPS(cbLayN)
+        if cbLaySlots
+            cbLayId = CB_SLOT_PIPS(cbLayN)
+        endif
+        if cbLayN < cbLayCount
+            cbLayX = cbLayN * 2 + 1
+            cbLayX = cbLayX - cbLayCount
+            cbLayX = cbLayX * CARD_PIP_GAP / 2
+            cbLayX = cbLayX + cbLayCx
+            position sprite cbLayId, cbLayX, cbLayY
+            set sprite effect cbLayId, BUBBLE_FX_ID
+            if cbLayN < cbLayLit
+                color sprite cbLayId, cbLayLitColor
+                set sprite all texcoord1 cbLayId, CARD_PIP_SIZE, .45, 0, 0
+            else
+                color sprite cbLayId, cbLayDimColor
+                set sprite all texcoord1 cbLayId, CARD_PIP_SIZE, 0, 0, 4
+            endif
+            show sprite cbLayId
+        else
+            hide sprite cbLayId
+        endif
+    next
+endfunction

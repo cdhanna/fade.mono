@@ -1,0 +1,165 @@
+remstart
+    THE COMBO LABEL (a prototype, 2026-11-17). under the left end of the round bar, level with the score, a label tells
+    what is happening. it is drawn behind the score and the number of the charge, which win where they meet.
+
+    THE COUNT. every time points land in the bar the label says the count of this streak ("5x Combo"). landings closer
+    together than CL_STREAK_GAP_MS are one streak. it shows from the second landing. it is blue, warming toward white
+    as the streak grows, and from CL_RAINBOW_AT on its letters are the colors of the rainbow, going round.
+
+    THE LETTERS. the label is a text a letter (CL_LETTER), so that when it changes, the letters that are new bounce in,
+    one after another, the way that the arrival's do (fish_headers_cardbubble), and the ones that are the same stay put:
+    "4x Combo" to "5x Combo" bounces only the 5. then the whole label punches, from its middle. every change in the
+    same run of scoring (CL_LEVEL) bounces higher and punches harder. it stays until the scoring is over, CL_HOLD_MS
+    after the last landing with nothing still flying, and fades.
+
+    THE SAYINGS. a big moment (a rainbow fish is made, a bubbled fish, or a school swims off) is queued with
+    comboLabelSay. it waits
+    until the points of the pop have all landed and the count has had its moment, CL_SAY_WAIT_MS after the last
+    landing, and then has the label to itself for at least CL_SAY_MS. so a pop of five that makes a rainbow fish shows
+    "5x Combo", and then "Rainbow Fish". points that land meanwhile are counted, and the count comes back after it.
+    the routines are in fish_routines_combolabel.
+
+    WHERE IT SITS (2026-11-17). at the left end of the bar, unless the number of the charge (the "+N" that rides the
+    end of the charge, fish_headers_charge) is too near: then its right edge sits just left of that number, and it
+    slides back to the end of the bar once there is room. it chases where it should be, and does not jump.
+
+    THE LETTERS GO. when it changes, every letter that does not stay pops: it grows and fades where it was, one after
+    another (CL_OUT_*), and the new ones bounce in just after. only a count that follows a count keeps the letters
+    that are the same ("4x Combo" to "5x Combo" swaps just the number, at once); anything else pops the whole word.
+
+    EVERY BIG MOMENT IS A SAYING: a rainbow fish, a wild rainbow, a bubbled fish, bubbles that burst, a school, a
+    belly up fish, a coral song, a kind gone extinct, a bottle, ink painted into a shape, night, day, the multiplier
+    going up, a new quest, a quest done. and the cheer when the bar fills (THE CUE in fish_headers_cardbubble) is one
+    too, "Upgrade Time!", but it does not wait: comboLabelSayNow puts it up at once, and it holds while the cue
+    plays. round_cue_end clears the label, with comboLabelClear.
+remend
+
+#constant CL_SAY_RAINBOW 1
+#constant CL_SAY_BUBBLED 2
+#constant CL_SAY_SCHOOL 3
+#constant CL_SAY_UPGRADE 4
+#constant CL_SAY_BELLY 5
+#constant CL_SAY_WILD 6
+#constant CL_SAY_CORAL 7
+#constant CL_SAY_BURST 8
+#constant CL_SAY_EXTINCT 9
+#constant CL_SAY_QUEST_NEW 10
+#constant CL_SAY_QUEST_DONE 11
+#constant CL_SAY_NIGHT 12
+#constant CL_SAY_DAY 13
+#constant CL_SAY_BOTTLE 14
+#constant CL_SAY_INK 15
+#constant CL_SAY_MULT 16
+` 17 is CL_SAY_HOT, in fish_headers_hot
+` a swap that went with the tide, and was paid for it. see THE TIDE PAYS in fish_headers_tide.
+#constant CL_SAY_TIDE_PULL 18
+#constant CL_SAY_TIDE_PUSH 19
+
+global CL_ON = 1 `0 and there is no combo label
+global CL_MAX = 24
+global dim CL_LETTER(24)
+global dim CL_LX#(24) `where each letter is, from the left of the label
+global dim CL_LW#(24) `and how wide
+global dim CL_LAT(24) `when each letter starts to bounce in, or 0 for one that stays put
+global dim CL_LSHOW(24) `1 for a letter that is drawn, 0 for a space
+global CL_COUNT = 0 `how many letters it has
+global CL_WIDTH# = 0
+global CL_WORD$ = "" `what it says, to tell which letters are new when it changes
+global CL_LEVEL = 0 `how many times it has changed in this run of scoring: each one bounces higher and punches harder
+global CL_STEP_MS = 38 `how long after the last one each new letter starts to bounce
+global CL_RISE_MS = 280 `how long a letter takes to bounce in, and to fade in
+global CL_DOWN = 4 `how far under the middle of the score's row it sits
+global CL_X# = 0 `where its left edge is, chasing where it should be. see WHERE IT SITS.
+global CL_X_GOAL# = 0 `where it is going: picked only as a new word comes in, so that it holds still while it is read
+global CL_X_REAIM = 0 `1 when a new word has come in, and where it goes is picked again
+global CL_X_SET = 0 `0 until it has been put somewhere, so that it starts where it should be
+global CL_PIP_GAP = 10 `how far left of the number of the charge its right edge stays
+global dim CL_LDX#(24) `where each letter was last drawn, its left edge, so that it can pop from there
+global dim CL_LDY#(24)
+global dim CL_LDS#(24) `and how big
+global dim CL_LDA(24) `and how clear, 0 for one that was not drawn
+global dim CL_LDC(24) `and its color
+global CL_LAST_FRAME_MS = 0
+global CL_MADE = 0
+global CL_LAST_SHOWN = 0 `SCORE_SHOWN on the last frame, to tell when points land
+global CL_STREAK = 0 `how many landings this streak has had
+global CL_LAST_LAND_MS = 0
+global CL_PUNCH_AT = 0 `when it last punched in
+global CL_SHOWN_AT = 0 `when what it says last changed, or 0 while it is not showing. it holds, and then fades, from here.
+global CL_MODE = 0 `0 nothing, 1 the count, 2 a saying
+global CL_FRESH = 0 `1 once a new run of scoring has started, until its first count shows
+global CL_COUNT_WAITS = 0 `1 when points landed while a saying had the label, so that the count comes back after it
+global CL_STREAK_GAP_MS = 1100 `landings closer together than this are one streak
+global CL_SHOW_FROM = 2 `the count shows from this many landings on
+global CL_HOLD_MS = 700 `how long it stays after the last landing, once nothing is still flying to the bar
+global CL_FADE_MS = 300 `and how long it takes to fade
+global CL_WARM_AT = 4 `from here the count warms toward white
+global CL_RAINBOW_AT = 8 `and from here it is in the rainbow
+global CL_PUNCH_MS = 200
+global CL_RAINBOW = 0 `1 while its letters are the colors of the rainbow
+global CL_FADE_FROM = 0 `when it started to fade, or 0
+global CL_BASE_H# = 15 `its height, the same as the score's
+
+` the queue of sayings
+` A SAYING THAT RIDES ITS POINTS (2026-11-17, Chris: the label should go in the order that the points get to the bar).
+` comboLabelSayOnLanding ties a saying to points that were just queued: it shows the moment those points land, ahead
+` of the count, and the count of what lands after it comes back once it has had its time. the tide's bonus uses it, so
+` a swap that the tide paid for says "Tide Push" first and then "3x Combo", the order that their points fly in.
+global CL_LAND_KIND = 0 `the saying that is riding its points, or 0
+global CL_LAND_MS = 0 `when its points land, on the clock of the game
+global CL_LAND_LATE_MS = 1500 `if no points have landed this long after, it gives up and waits its turn in the queue
+global CL_SAY_ROOM = 6
+global dim CL_SAY_QUEUE(6)
+global CL_SAY_COUNT = 0
+global CL_SAY_WAIT_MS = 350 `a saying waits this long after the last landing, so that the count is seen first
+global CL_SAY_MS = 1000 `and has the label for this long
+global CL_SAY_KIND = 0 `the saying that is showing
+global CL_SAY_URGENT = 0 `a saying that goes up at once, without waiting its turn, or 0. see comboLabelSayNow.
+global CL_GOLD = 0 `1 while it is in gold, for the cheer and the quests
+
+` THE ONES WAITING (2026-11-17, Chris: "I think this could help for big big combo chains"). up to two sayings that
+` are waiting their turn show under the label, a row apart, each fainter and smaller than the one over it, rising
+` into place as they are queued. when the label is done, its letters pop going up a row, and the first of them
+` slides up into its place, growing to full size and strength, and punches. with more than one waiting, each has
+` CL_SAY_BUSY_MS, not CL_SAY_MS.
+global CL_PREV_ROOM = 2
+global dim CL_PREV(2) `a text each, the whole saying
+global dim CL_PREV_KIND(2) `which saying each shows, or 0
+global dim CL_PREV_Y#(2) `how many rows under the label it is, chasing its place
+global dim CL_PREV_A#(2) `and how clear, chasing its faintness
+global dim CL_PREV_RAIN(2)
+global dim CL_PREV_GOLD(2)
+global dim CL_PREV_BORN(2) `when each comes in
+global CL_PREV_DELAY_MS = 110 `each comes in at least this long after the one over it
+global CL_PREV_FAINT1# = .5 `how clear the first under the label is
+global CL_PREV_FAINT2# = .25 `and the second
+global CL_ROW_H = 13 `how far apart the rows are
+global CL_ROW_SHRINK# = .12 `how much smaller each row down is
+global CL_SLIDE_MS = 240 `how long the slide up takes
+global CL_SAY_BUSY_MS = 650
+global CL_PROMO_ID = 0 `the text of the one sliding up
+global CL_PROMO_ON = 0
+global CL_PROMO_AT = 0
+global CL_PROMO_FROM# = 0
+global CL_PROMO_A0# = 0
+global CL_PROMO_RAIN = 0
+global CL_PROMO_GOLD = 0
+global CL_FLAT = 0 `1 while the label's letters came in with a slide, and do not bounce
+
+` THE LETTERS GO
+global CL_OUT_MAX = 24
+global dim CL_OUT(24) `the letters that are popping, a text each
+global dim CL_OUT_AT(24) `when each starts to pop, or 0 for one that is not
+global dim CL_OUT_X#(24) `the middle of it
+global dim CL_OUT_Y#(24)
+global dim CL_OUT_S#(24) `how big it was
+global dim CL_OUT_A(24) `how clear it was
+global CL_OUT_NEXT = 0
+global dim CL_OUT_RISE#(24) `how far each goes up as it pops: a row, when the next slides up
+global CL_OUT_MS = 170 `how long a letter takes to pop
+global CL_OUT_STEP_MS = 8 `how long after the last one each letter starts to
+global CL_OUT_GROW# = .55 `how much bigger it gets as it goes
+global CL_OUT_LEAD_MS = 70 `the new letters start this long after the old ones start to go
+
+` THE LABEL IS QUIET (Chris, 2026-11-17). it had a chord on every punch, a progression getting louder through a run
+` of scoring; it was taken out as too distracting. the label makes no sound of its own.

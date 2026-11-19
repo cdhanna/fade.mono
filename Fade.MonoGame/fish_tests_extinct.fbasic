@@ -385,28 +385,33 @@ endtest
 test extinct_halving_leaves_room_on_top from fishBoard
     EXTINCT_ON = 1
     EXTINCT_RUNG(0) = 6
-    EXTINCT_RUNG(1) = 7
-    EXTINCT_RUNG(2) = 1
+    EXTINCT_RUNG(1) = 1
+    EXTINCT_RUNG(2) = 2
     extinctRecount()
     extinctLeftSwap(2)
     assert EXTINCT_RUNG(2) = 0, "the top rung is empty"
-    testPut(0, 4, TEX_JELLY)
-    testPut(1, 4, TEX_JELLY)
-    testPut(2, 4, TEX_JELLY)
+    testPut(0, 4, 7)
+    testPut(1, 4, 7)
+    testPut(2, 4, 7)
     REQUEST_COMBO_CHECK = 1
     runto _loop
-    assert EXTINCT_RUNG(2) = TEX_JELLY, "and the next kind to go goes up onto it"
+    assert EXTINCT_RUNG(2) = 7, "and the next kind to go goes up onto it"
     end
 endtest
 
-test extinct_jellyfish_can_go from fishBoard
+test extinct_jellyfish_and_rays_never_go from fishBoard
     EXTINCT_ON = 1
     testPut(0, 0, TEX_JELLY)
     testPut(1, 0, TEX_JELLY)
     testPut(2, 0, TEX_JELLY)
+    testPut(0, 2, TEX_RAY)
+    testPut(1, 2, TEX_RAY)
+    testPut(2, 2, TEX_RAY)
     REQUEST_COMBO_CHECK = 1
     runto _loop
-    assert EXTINCT_RUNG(0) = TEX_JELLY, "the last jellyfish popped, so they are on the ladder"
+    assert EXTINCT_OUT(TEX_JELLY) = 0, "the last jellyfish popped, and they are not extinct"
+    assert EXTINCT_OUT(TEX_RAY) = 0, "nor are the stingrays"
+    assert EXTINCT_RUNG(0) = 0, "nothing is on the ladder"
     end
 endtest
 
@@ -439,5 +444,116 @@ test extinct_a_swap_that_pops_keeps_them from fishBoard
     runto _combos_judged
     assert testPopCount() > 0, "the swap made a group"
     assert EXTINCT_RUNG(0) = 6, "so the ladder keeps its kind"
+    end
+endtest
+
+test extinct_a_rung_tilts_the_board_away_for_its_slot from fishBoard
+    EXTINCT_ON = 1
+    EXTINCT_RUNG(0) = 6
+    extinctRecount()
+    testCursor(0, 8)
+    testQueueMove(-1, 0, 0, -1)
+    tTaTicks = 0
+    while tTaTicks < 120 and QS_TILT# < 1
+        runto _loop
+        tTaTicks = tTaTicks + 1
+    endwhile
+    assert EXTINCT_CURSOR_OUT = 1, "the cursor is out on the bottom rung"
+    assert QS_TILT_SIDE = -1, "and the board tilts away from the ladder"
+    assert QS_TILT# >= 1, "all the way"
+    tTaLeft# = sprite x(CELLS(testIndex(0, 8)).spriteId)
+    tTaWant# = getCellX(0) + CELL_SIZE * .7
+    assert tTaLeft# > tTaWant#, "its left column draws back, so that there is a cell between it and the rung"
+    tTaRight# = sprite x(CELLS(testIndex(8, 8)).spriteId)
+    assert abs(tTaRight# - getCellX(8)) < 1, "and its right side stays where it is"
+    assert EXTINCT_FLIP_RUNG = 0, "the slot says what the bottom rung pops"
+
+    ` stepping back in, the board comes back
+    testQueueMove(1, 0, 0, -1)
+    tTaTicks = 0
+    while tTaTicks < 120 and QS_TILT# > 0
+        runto _loop
+        tTaTicks = tTaTicks + 1
+    endwhile
+    runto _loop
+    assert QS_TILT# = 0, "the board comes back when the cursor does"
+    assert sprite x(CELLS(testIndex(0, 8)).spriteId) = getCellX(0), "and every fish is back in its place"
+    end
+endtest
+
+test extinct_a_flip_waits_for_the_board_to_swing_back from fishBoard
+    EXTINCT_ON = 1
+    EXTINCT_RUNG(0) = 6
+    extinctRecount()
+    testCursor(0, 8)
+    testQueueMove(-1, 0, 0, -1)
+    tTwTicks = 0
+    while tTwTicks < 120 and QS_TILT# < 1
+        runto _loop
+        tTwTicks = tTwTicks + 1
+    endwhile
+    testQueueMove(1, 0, 1, -1)
+    tTwEarly = 0
+    tTwTicks = 0
+    while tTwTicks < 400 and EXTINCT_SPIN_MS < 0
+        runto _loop
+        tTwTicks = tTwTicks + 1
+        if EXTINCT_SPIN_MS >= 0 and QS_TILT# > 0 then tTwEarly = 1
+    endwhile
+    assert EXTINCT_SPIN_MS >= 0, "the swap to the right flips the row"
+    assert tTwEarly = 0, "but only once the board has swung back from its tilt to meet the fish"
+    end
+endtest
+
+` THE SIDES FALL AWAY AT NIGHT (fish_headers_tide): the ladder fades and sinks, the cursor comes in off of it and
+` cannot go back out, and at dawn it rises back and can be used again
+test extinct_the_ladder_falls_away_at_night from fishBoard
+    EXTINCT_ON = 1
+    EXTINCT_RUNG(0) = 6
+    extinctRecount()
+    TIDE_AWAY_FALL_MS = 120
+    TIDE_DAWN_MS = 120
+    testCursor(0, 8)
+    testQueueMove(-1, 0, 0, -1)
+    for tNfF = 1 to 20
+        runto update_frame
+    next
+    assert EXTINCT_CURSOR_OUT = 1, "the cursor is out on the bottom rung"
+
+    TIDE_NIGHT = 1
+    tNfTicks = 0
+    while tNfTicks < 3000 and TIDE_AWAY# < 1
+        runto update_frame
+        tNfTicks = tNfTicks + 1
+    endwhile
+    assert EXTINCT_CURSOR_OUT = 0, "night falls, and the cursor comes back in off of the ladder"
+    tNfGone = 0
+    if TIDE_AWAY# >= 1 and TIDE_AWAY_KEEP# <= 0 then tNfGone = 1
+    assert tNfGone = 1, "the ladder falls all the way away, and is not drawn"
+    tNfAway = tideAwayBlocks()
+    assert tNfAway = 1, "it cannot be stepped out onto"
+    testCursor(0, 8)
+    testQueueMove(-1, 0, 0, -1)
+    for tNfF = 1 to 20
+        runto update_frame
+    next
+    assert EXTINCT_CURSOR_OUT = 0, "a step left at night does not go out onto it"
+
+    TIDE_NIGHT = 0
+    tNfTicks = 0
+    while tNfTicks < 3000 and TIDE_AWAY# > 0
+        runto update_frame
+        tNfTicks = tNfTicks + 1
+    endwhile
+    tNfBack = 0
+    if TIDE_AWAY# <= 0 and TIDE_AWAY_KEEP# >= 1 then tNfBack = 1
+    assert tNfBack = 1, "at dawn it rises back into place"
+    testCursor(0, 8)
+    testQueueMove(-1, 0, 0, -1)
+    for tNfF = 1 to 20
+        runto update_frame
+    next
+    assert EXTINCT_CURSOR_OUT = 1, "and the cursor can go out onto it again"
+    TIDE_DAWN_MS = 1400
     end
 endtest

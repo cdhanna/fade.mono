@@ -1,0 +1,543 @@
+goto routines_hot_exit
+
+remstart
+    HOT SWAPS. see fish_headers_hot for the rules.
+    - setup_hot makes the flames and the sounds.
+    - hotSwapMade() hears of every swap that counts as a move, from stepLiveMove.
+    - hotCursorStep() hears of every step of the cursor on its own.
+    - hotLookPops() is called by handle_combos as a look finds its first group, before any of it is scored.
+    - hotJudgeLook() is called by handle_combos once the look is over, before judgeMultiplierSwaps.
+    - hotScoreTwin() is called for the points of every fish that pops. see THE SPLIT.
+    - hotReset() starts it over, for a round and for a game.
+    - hotGroupStarts() is called by handle_combos for every group, before it is scored. see ONLY ITS OWN.
+    - stepHot() runs on every frame of the game, from update_frame.
+remend
+
+setup_hot:
+    ` the flame is a font icon, so that it gets the black shadow of its text. a font icon keeps its own colors, so
+    ` the picture is drawn in the blue of the word "multiplier" already. Tools/hot_art_gen.py draws it.
+    texture reserve texture id(TEX_HOT_FLAME), "Fish/Textures/HotFlame"
+    font icon SCORE_FONT, HOT_FLAME_ICON, "flame", TEX_HOT_FLAME
+    set font icon scale SCORE_FONT, HOT_FLAME_ICON, HOT_FLAME_SCALE#, HOT_FLAME_SCALE#
+
+    for hotSetI = 0 to HOT_FLAMES_MOST - 1
+        hotSetId = 0
+        reserve text id(hotSetId)
+        text hotSetId, 0, 0, SCORE_FONT, "{flame}"
+        enable rich text hotSetId
+        order text hotSetId, ORDER_HUD_TEXT
+        size text y hotSetId, HOT_FLAME_H#
+        set text offset hotSetId, .5, 0
+        color text hotSetId, rgb(64, 128, 255) `the blue of the word "multiplier", for its shadow and its fade
+        enable text drop shadow hotSetId, 2, -2, rgb(0, 0, 0) `and its shadow
+        set text alpha hotSetId, 0
+        HOT_FLAME_TEXT(hotSetI) = hotSetId
+        HOT_FLAME_A#(hotSetI) = 0
+    next
+
+    ` what a hot swap pays, small, beside the flames: "1.5". in the same blue and shadow.
+    reserve text id(HOT_MULT_TEXT)
+    text loc HOT_MULT_TEXT, 0, 0, SCORE_FONT, "hud.hotmult2", "whole", 1, "tenth", 5
+    order text HOT_MULT_TEXT, ORDER_HUD_TEXT
+    size text y HOT_MULT_TEXT, 11
+    set text offset HOT_MULT_TEXT, 0, 0
+    color text HOT_MULT_TEXT, rgb(64, 128, 255)
+    enable text drop shadow HOT_MULT_TEXT, 2, -2, rgb(0, 0, 0)
+    set text alpha HOT_MULT_TEXT, 0
+    HOT_MULT_QUARTERS = 6
+    for hotSetI = 0 to HOT_PUNCH_ROOM - 1
+        HOT_PUNCH_DUE(hotSetI) = 0
+    next
+
+    ` the big pop of a hot swap: six takes, one picked at random each time. Tools/hot_whomp_gen.py makes them, out
+    ` of CC0 bubbles, pops and water blasts. see THE CHEER.
+    for hotSetI = 0 to HOT_POPS - 1
+        HOT_POP_SFX(hotSetI) = tideLoadSound("Fish/Audio/hot-pop-" + str$(hotSetI + 1), SFX_GROUP_SFX, 0)
+    next
+    ` and the little bubble of each point that spills out of the flame, a voice each, so that none is cut off
+    for hotSetI = 0 to HOT_BUBBLE_VOICES - 1
+        if hotSetI mod 2 = 0
+            HOT_BUBBLE_SFX(hotSetI) = tideLoadSound("Fish/Audio/bubble-pop-2", SFX_GROUP_SFX, 0)
+        else
+            HOT_BUBBLE_SFX(hotSetI) = tideLoadSound("Fish/Audio/bubble-pop-4", SFX_GROUP_SFX, 0)
+        endif
+    next
+
+    ` the notes of a run of hot swaps, up D minor from x2: D E F G A Bb C D
+    HOT_POP_NOTE(0) = 0
+    HOT_POP_NOTE(1) = 2
+    HOT_POP_NOTE(2) = 3
+    HOT_POP_NOTE(3) = 5
+    HOT_POP_NOTE(4) = 7
+    HOT_POP_NOTE(5) = 8
+    HOT_POP_NOTE(6) = 10
+    HOT_POP_NOTE(7) = 12
+
+    HOT_X# = MULT_POS.x + 48
+    HOT_Y# = MULT_POS.y + 24
+    HOT_MADE = 1
+return
+
+routines_hot_exit:
+
+
+` 1 where there are no hot swaps: where the multiplier is off, and on the boards that are not the game itself
+function hotOff()
+    hotIsOff = 0
+    if tutorialMovesOff() then hotIsOff = 1
+    if TUTORIAL_BOARD then hotIsOff = 1
+    if TUTORIAL_STAGE > 0 then hotIsOff = 1
+    if PUZZLE_ON then hotIsOff = 1
+    if QB_ON then hotIsOff = 1
+    if DEMO_MODE then hotIsOff = 1
+endfunction hotIsOff
+
+
+` a new round, or a new game: no run, and nothing waiting
+function hotReset()
+    HOT_STREAK = 0
+    HOT_FIRES = 0
+    HOT_FIRST_LOOK = 0
+    HOT_PENDING = 0
+    HOT_STEPS_AFTER = 0
+    HOT_CHAIN_QUARTERS = 4
+    HOT_COOLED = 0
+    HOT_COOL_LEFT = 0
+endfunction
+
+
+` THE SAVED GAME. the run, plus 1 (0 is a game saved before there were hot swaps), and the fire: whether it is lit,
+` whether it has cooled, and how many more times it can, packed as lit + cooled * 2 + coolsLeft * 4
+function hotSave()
+    set pref SAVE_PREF + SAVE_PREF_HOT, HOT_STREAK + 1
+    set pref SAVE_PREF + SAVE_PREF_HOT + 1, hotFirePacked()
+endfunction
+
+function hotLoad()
+    hotLoadRun = get pref(SAVE_PREF + SAVE_PREF_HOT, 0)
+    hotLoadFire = get pref(SAVE_PREF + SAVE_PREF_HOT + 1, 0)
+    hotLoadFrom(hotLoadRun, hotLoadFire)
+endfunction
+
+` the fire, as one number for the saved game
+function hotFirePacked()
+    hotPackLit = 0
+    if HOT_FIRES > 0 then hotPackLit = 1
+    hotPacked = hotPackLit + HOT_COOLED * 2 + HOT_COOL_LEFT * 4
+endfunction hotPacked
+
+` the run and the fire, as hotSave kept them
+function hotLoadFrom(hotFromRun, hotFromFire)
+    hotReset()
+    if hotFromRun > 1
+        if hotFromFire mod 2 = 1
+            HOT_STREAK = hotFromRun - 1
+            HOT_FIRES = 1
+            hotFromFire = hotFromFire / 2
+            HOT_COOLED = hotFromFire mod 2
+            HOT_COOL_LEFT = hotFromFire / 2
+            if HOT_COOL_LEFT > 1 then HOT_COOL_LEFT = 1
+        endif
+    endif
+endfunction
+
+
+` how many times the fire can cool, in place of going out: once with the "extra hot" card. see EXTRA HOT.
+function hotCoolsMost()
+    hotCools = 0
+    if CARDS(ABILITY_INDEX_EXTRA_HOT).obtained then hotCools = CARDS(ABILITY_INDEX_EXTRA_HOT).uses
+    if hotCools > 1 then hotCools = 1
+endfunction hotCools
+
+
+` what the next hot swap would pay, in quarters (6 is 1.5 times): half more for every pop swap of the run so far,
+` and only half of that bonus once the fire has cooled
+function hotNextQuarters()
+    hotNextBonus = 2 * HOT_STREAK
+    if HOT_COOLED then hotNextBonus = hotNextBonus / 2
+    hotNextQ = 4 + hotNextBonus
+endfunction hotNextQ
+
+
+` a swap that counts as a move has been made. whether it popped is known when handle_combos looks.
+function hotSwapMade()
+    if hotOff() then exitfunction
+    HOT_PENDING = HOT_PENDING + 1
+endfunction
+
+
+` the cursor stepped on its own. it puts a fire out, once the swap before it has been judged. see IN ORDER.
+function hotCursorStep()
+    if hotOff() then exitfunction
+    if HOT_PENDING > 0
+        HOT_STEPS_AFTER = HOT_STEPS_AFTER + 1
+    else
+        hotPutOut(1)
+    endif
+endfunction
+
+
+` this many moves that are not pop swaps: each one puts the fire out, and the run is over.
+` with "extra hot", the first of them only cools it: the bonus of the next hot swap is halved. see EXTRA HOT.
+function hotPutOut(hotOutCount)
+    while hotOutCount > 0
+        hotOutCount = hotOutCount - 1
+        if HOT_FIRES > 0
+            if HOT_COOL_LEFT > 0
+                HOT_COOL_LEFT = HOT_COOL_LEFT - 1
+                HOT_COOLED = 1
+            else
+                HOT_FIRES = 0
+                HOT_COOLED = 0
+                if HOT_STREAK > 0 then HOT_GONE_AT = game ms()
+                HOT_STREAK = 0
+            endif
+        endif
+    endwhile
+endfunction
+
+
+` a look at the board has found its first group, and nothing of it is scored yet. a swap that was waiting popped.
+` a look that only goes on with a chain keeps what the chain is worth, and one with no chain is worth no bonus.
+function hotLookPops()
+    if HOT_PENDING > 0
+        hotSwapPopped()
+    else
+        if MULT_CHAIN_LIVE = 0 then HOT_CHAIN_QUARTERS = 4
+    endif
+endfunction
+
+
+` a swap popped. made while the flame was lit, it is hot, and the run goes on. made while none was, it starts a
+` new run. either way, the fire is lit at once, so the next pop swap is hot even if it comes while this one is
+` still scoring. see ONLY ITS OWN.
+function hotSwapPopped()
+    hotWasLit = 0
+    if HOT_FIRES > 0 then hotWasLit = 1
+    HOT_PENDING = 0
+    HOT_CHAIN_QUARTERS = 4
+    if hotWasLit
+        HOT_CHAIN_QUARTERS = hotNextQuarters() `what it pays, cooled or not
+        HOT_STREAK = HOT_STREAK + 1
+        hotCheer()
+    else
+        HOT_STREAK = 1
+    endif
+    ` the fire is lit afresh, uncooled. "extra hot" lets one move off for the whole run, not one for every
+    ` swap of it, so only a new run gets it back (Chris, 2026-11-18: with it given back on every hot swap, a
+    ` swap one step from the last one kept a run going for ever, and a run has no top).
+    HOT_FIRES = 1
+    HOT_FIRST_LOOK = 1
+    HOT_COOLED = 0
+    if hotWasLit = 0 then HOT_COOL_LEFT = hotCoolsMost()
+    ` the steps that came after it put their fires out now
+    hotPutOut(HOT_STEPS_AFTER)
+    HOT_STEPS_AFTER = 0
+endfunction
+
+
+` the look is over. a swap that was waiting and found nothing popped nothing, and puts a fire out, unless it was
+` let off. handle_combos calls this before judgeMultiplierSwaps, which forgets what let it off.
+function hotJudgeLook(hotLookGroups)
+    HOT_FIRST_LOOK = 0 `the looks after this one are the swap's own chain. see ONLY ITS OWN.
+    if hotLookGroups > 0 then exitfunction `hotLookPops has seen to it
+    HOT_CHAIN_QUARTERS = 4 `the chain is over
+    if HOT_PENDING > 0
+        hotLetOff = CORAL_HELD_GROUPS + DIAGONAL_LINES + TIDE_NIGHT + THINK_BIGGER_HELD_GROUPS
+        if hotLetOff = 0
+            hotPutOut(HOT_PENDING)
+        endif
+        HOT_PENDING = 0
+        hotPutOut(HOT_STEPS_AFTER)
+        HOT_STEPS_AFTER = 0
+    endif
+endfunction
+
+
+` THE CHEER. one big pop, as the swap is made. the label says so, and rings go out through the fish from the swap,
+` more for a longer run.
+function hotCheer()
+    HOT_LIT_AT = game ms()
+    ` the label says so once the bonus of it lands in the round bar (hotBonusLanded). its points are tagged with
+    ` which hot swap they are, and how long the run is: a new number for every hot swap, times 100, and the run.
+    HOT_SWAP_COUNT = HOT_SWAP_COUNT + 1
+    HOT_TAG = HOT_SWAP_COUNT * 100 + HOT_STREAK
+
+    ` it comes from the middle of the group that the swap popped: the group of the fish that the cursor carried, or
+    ` of the fish that it swapped with, whichever pops, and the bigger if both do (Chris: not always the cursor)
+    hotCenterFrom()
+    hotCellX# = HOT_FROM_X#
+    hotCellY# = HOT_FROM_Y#
+    ` one ring, like the pulse of a group made at night, and one more for each swap past the first hot one
+    hotRings = HOT_STREAK - 1
+    if hotRings > HOT_RINGS_MOST then hotRings = HOT_RINGS_MOST
+    ` the rings are the pulse of a group made at night (tideHoldGroup): the fish ride them, and the picture of the
+    ` screen bends with them. they are as strong as that one, so the fish do not tilt too much (Chris, 2026-11-17:
+    ` five rings at full strength did)
+    ` and it starts small, at x2, and grows with every hot swap of the run (Chris): the rings get stronger, and so do
+    ` the bubbles, up to HOT_GROW_STEPS swaps past the first
+    hotGrow# = HOT_STREAK - 2
+    if hotGrow# > HOT_GROW_STEPS then hotGrow# = HOT_GROW_STEPS
+    hotGrow# = hotGrow# / HOT_GROW_STEPS
+    hotRingPower# = HOT_RING_STRENGTH# + (HOT_RING_STRENGTH_TOP# - HOT_RING_STRENGTH#) * hotGrow#
+    for hotRingI = 0 to hotRings - 1
+        spawnShockwaveToward(hotCellX#, hotCellY#, 0, 0, hotRingPower#, hotRingI * HOT_RING_GAP_LONG_MS, HOT_RING_LIFE)
+    next
+
+    ` and some bubbles are thrown out by the pop: a few at a time, scattered around the middle of it, flying outward
+    ` with the ring, slowing quickly, and then floating up like any other. not a burst (Chris did not like those),
+    ` just bubbles in the wave. more of them, and faster, for a longer run.
+    hotMidX# = getCellX(0) + hotCellX# * CELL_SIZE
+    hotMidY# = getCellY(0) + hotCellY# * CELL_SIZE
+    hotPerWave = HOT_RING_BUBBLES + (HOT_RING_BUBBLES_TOP - HOT_RING_BUBBLES) * hotGrow#
+    hotSpeedLow# = HOT_RING_BUBBLE_SPEED + (HOT_RING_BUBBLE_SPEED_TOP - HOT_RING_BUBBLE_SPEED) * hotGrow#
+    for hotWaveI = 0 to HOT_RING_BUBBLE_WAVES - 1
+        hotWaveMs = hotWaveI * HOT_RING_BUBBLE_GAP_MS
+        for hotDotI = 1 to hotPerWave
+            ` a way out, and how far from the middle it starts, both at random
+            hotDotA# = rnd(628) * .01
+            hotDotFrom# = CELL_SIZE * (HOT_RING_BUBBLE_NEAR# + rnd(100) * .01 * (HOT_RING_BUBBLE_FAR# - HOT_RING_BUBBLE_NEAR#))
+            hotDotX = hotMidX# + cos(hotDotA#) * hotDotFrom#
+            hotDotY = hotMidY# + sin(hotDotA#) * hotDotFrom#
+            spawnBubblesOnLayer(hotDotX, hotDotY, 2, 1, hotWaveMs + rnd(50), rgb(170, 215, 255), ORDER_FLOAT_BUBBLES, 0, 230, getBoardBubbleScale())
+            ` the push of the pop: straight out from the middle, a little faster or slower each, and it dies away
+            ` quickly. see updateBubbles.
+            hotDotSlot = FLOAT_BUBBLE_NEXT - 1
+            if hotDotSlot < 0 then hotDotSlot = FLOAT_BUBBLE_COUNT - 1
+            hotDotSpeed# = hotSpeedLow# * (1 + rnd(100) * .01)
+            FLOAT_BUBBLES(hotDotSlot).vx# = cos(hotDotA#) * hotDotSpeed#
+            FLOAT_BUBBLES(hotDotSlot).vy# = sin(hotDotA#) * hotDotSpeed#
+            FLOAT_BUBBLES(hotDotSlot).quick = 1
+        next
+    next
+
+    ` and the screen knocks
+    create basic tween SHAKE_TWEEN_ID, 0, SHAKE_POP_AMOUNT# * 3, 500, 0
+    set tween type SHAKE_TWEEN_ID, 1
+    set screen shake bounce .5
+
+    ` the big pop: one of the six, never the same one twice in a row. each hot swap of a run is a note higher, up D
+    ` minor (Chris: it was too repetitive), and only a hair off at random. rnd, not a stream: it is only how it sounds.
+    hotTake = rnd(HOT_POPS)
+    if hotTake = HOT_POP_LAST then hotTake = (hotTake + 1) mod HOT_POPS
+    HOT_POP_LAST = hotTake
+    hotUp = HOT_STREAK - 2
+    if hotUp > HOT_POP_NOTES - 1 then hotUp = HOT_POP_NOTES - 1
+    if hotUp < 0 then hotUp = 0
+    hotSemis# = HOT_POP_NOTE(hotUp)
+    hotWobble# = rnd(51) - 25
+    hotSemis# = hotSemis# + hotWobble# / 100
+    ` it hits at its very start (Tools/hot_whomp_gen.py), with the ring. HOT_POP_DELAY_MS can nudge it later.
+    hotPopSfx = HOT_POP_SFX(hotTake)
+    set sfx volume hotPopSfx, HOT_POP_LOUD#
+    set sfx pitch hotPopSfx, hotSemis# / 12
+    set sfx pan hotPopSfx, 0
+    delay play sfx hotPopSfx, HOT_POP_DELAY_MS
+endfunction
+
+
+` THE CHEER, on the label. the first bonus point of a hot swap to land in the round bar puts "Hot Swap x2" up on the
+` label under it, at once. the rest of the points of the same swap say nothing. stepScoreTicks calls this.
+function hotBonusLanded(hotLandedTag)
+    hotLandedSwap = hotLandedTag / 100
+    if hotLandedSwap <> HOT_SAID_SWAP
+        HOT_SAID_SWAP = hotLandedSwap
+        HOT_SAY_N = hotLandedTag mod 100
+        comboLabelSayNow(CL_SAY_HOT) `see fish_headers_combolabel
+    endif
+endfunction
+
+
+` ONLY ITS OWN. handle_combos tells this about every group that pops, before it is scored. in the first look of a
+` hot swap, only a group that the swap itself made pays the bonus: one with a fish of the swap in it. a group that
+` was falling from the swap before is that one's, and pays none. the looks after are the swap's own chain.
+function hotGroupStarts(hotGroupSwapped)
+    HOT_GROUP_PAYS = 1
+    if HOT_FIRST_LOOK
+        if hotGroupSwapped = 0 then HOT_GROUP_PAYS = 0
+    endif
+endfunction
+
+
+` where the boom of a hot swap comes from, into HOT_FROM_X# and HOT_FROM_Y#, in cells: the middle of the bigger of the
+` groups of the two fish of the swap that is big enough to pop. handle_combos has found the groups by then.
+function hotCenterFrom()
+    hotFromNeed = getRequiredComboCount()
+    hotFromBest = -1
+    hotFromBestSize = 0
+    for hotFromK = 0 to 1
+        hotFromCell = CORAL_SWAP_B
+        if hotFromK = 1 then hotFromCell = CORAL_SWAP_A
+        if hotFromCell >= 0
+            hotFromGroup = CELLS(hotFromCell).comboFillId
+            hotFromSize = 0
+            for hotFromI = 0 to CELL_COUNT - 1
+                if CELLS(hotFromI).comboFillId = hotFromGroup then hotFromSize = hotFromSize + 1
+            next
+            if hotFromSize >= hotFromNeed and hotFromSize > hotFromBestSize
+                hotFromBest = hotFromCell
+                hotFromBestSize = hotFromSize
+            endif
+        endif
+    next
+
+    ` no group of the swap pops (a chain that it took over): it comes from the fish that the cursor carried
+    if hotFromBest < 0
+        hotFromCell = CORAL_SWAP_B
+        if hotFromCell < 0 then hotFromCell = getCellIndex(SELECTION_POS)
+        HOT_FROM_X# = CELLS(hotFromCell).coord.x
+        HOT_FROM_Y# = CELLS(hotFromCell).coord.y
+        exitfunction
+    endif
+
+    hotFromGroup = CELLS(hotFromBest).comboFillId
+    hotFromSumX# = 0
+    hotFromSumY# = 0
+    for hotFromI = 0 to CELL_COUNT - 1
+        if CELLS(hotFromI).comboFillId = hotFromGroup
+            hotFromSumX# = hotFromSumX# + CELLS(hotFromI).coord.x
+            hotFromSumY# = hotFromSumY# + CELLS(hotFromI).coord.y
+        endif
+    next
+    HOT_FROM_X# = hotFromSumX# / hotFromBestSize
+    HOT_FROM_Y# = hotFromSumY# / hotFromBestSize
+endfunction
+
+
+` THE SPLIT. a fish of a hot swap scored `hotTwinPoints`, which fly into the bar `hotTwinDelay` milliseconds from now
+` and land a while after. the bonus on top of them spills out of the flame as they land, and flies up after them.
+function hotScoreTwin(hotTwinPoints, hotTwinDelay)
+    if HOT_CHAIN_QUARTERS <= 4 then exitfunction
+    if HOT_GROUP_PAYS = 0 then exitfunction `a group of the chain before it, in the swap's first look. see ONLY ITS OWN.
+    hotBonus = (hotTwinPoints * (HOT_CHAIN_QUARTERS - 4) + 2) / 4
+    if hotBonus <= 0 then exitfunction
+    ` each comes out a little after the point that it is the bonus of has landed, some later than others, thrown
+    ` out of the flame at a speed and a way of its own, so that a run of them spills out and can be read. each is a
+    ` shade of its own of the blue. rnd, not a stream: it is only how it looks.
+    hotTwinAt = hotTwinDelay + SCORE_FLY_LAND_MS + HOT_SPILL_WAIT_MS + rnd(HOT_SPILL_MS)
+    hotTwinX = HOT_X#
+    hotTwinY = HOT_Y#
+    hotTwinPos as vec = {
+        x = hotTwinX,
+        y = hotTwinY
+    }
+    hotTwinText = spawnFlatPointsText(hotTwinPos, hotBonus, hotTwinAt, 800, 1)
+    hotTwinSlot = SCORE_TEXT_NUM - 1
+    if hotTwinSlot < 0 then hotTwinSlot = SCORE_TEXT_COUNT - 1
+    SCORE_TEXTS(hotTwinSlot).falls = 1 `it drops out of the flame, and then flies up
+    SCORE_TEXTS(hotTwinSlot).spillX# = rnd(HOT_SPILL_X * 2 + 1) - HOT_SPILL_X
+    SCORE_TEXTS(hotTwinSlot).spillY# = rnd(HOT_SPILL_UP + HOT_SPILL_DOWN + 1) - HOT_SPILL_UP
+    hotTwinShade = rnd(5)
+    hotTwinR = 60 + hotTwinShade * 20 + rnd(15)
+    hotTwinG = 140 + hotTwinShade * 18 + rnd(10)
+    color text hotTwinText, rgb(hotTwinR, hotTwinG, 255)
+
+    ` the flame punches as it leaves
+    HOT_PUNCH_DUE(HOT_PUNCH_NEXT) = game ms() + hotTwinAt
+    HOT_PUNCH_NEXT = HOT_PUNCH_NEXT + 1
+    if HOT_PUNCH_NEXT >= HOT_PUNCH_ROOM then HOT_PUNCH_NEXT = 0
+
+    ` and a little bubble, as it comes out
+    hotBubble = HOT_BUBBLE_SFX(HOT_BUBBLE_NEXT)
+    HOT_BUBBLE_NEXT = HOT_BUBBLE_NEXT + 1
+    if HOT_BUBBLE_NEXT >= HOT_BUBBLE_VOICES then HOT_BUBBLE_NEXT = 0
+    set sfx volume hotBubble, .22
+    hotBubblePitch# = rnd(30)
+    hotBubblePitch# = hotBubblePitch# * .01
+    set sfx pitch hotBubble, hotBubblePitch#
+    set sfx pan hotBubble, 0
+    delay play sfx hotBubble, hotTwinAt
+
+    QUEUE_SCORE_HOT = HOT_TAG `the combo count leaves it out: it is the same fish, landing again. and it says which swap.
+    queueScore(hotBonus, hotTwinAt)
+    QUEUE_SCORE_HOT = 0
+endfunction
+
+
+` WHAT SHOWS, on this frame: the flame, while the fire is lit, under the right end of the word "multiplier"
+function stepHot()
+    if HOT_MADE = 0 then exitfunction
+    if hotOff()
+        if HOT_STREAK > 0 or HOT_FIRES > 0 or HOT_PENDING > 0
+            hotReset()
+        endif
+    endif
+
+    hotNow = game ms()
+    hotKeep# = HUD_KEEP# * HUD_KEEP_MULT#
+
+    ` the first flame sits under the second L of "multiplier", three quarters of the way along the word, and the
+    ` others go on to its right
+    hotLabelW# = get text size x(MULT_LABEL_TEXT_ID)
+    hotLabelH# = get text size y(MULT_LABEL_TEXT_ID)
+    hotFlameX# = text x(MULT_LABEL_TEXT_ID) + hotLabelW# * .75
+    hotTop# = text y(MULT_LABEL_TEXT_ID) + hotLabelH# - 1
+
+    ` it swells once, when a hot swap is made, and settles. it does not flicker.
+    hotFlare# = 0
+    hotSince = hotNow - HOT_LIT_AT
+    if hotSince < 400
+        hotFlare# = hotSince
+        hotFlare# = 1 - hotFlare# / 400
+    endif
+
+    ` a point that leaves the flame punches it
+    for hotPi = 0 to HOT_PUNCH_ROOM - 1
+        if HOT_PUNCH_DUE(hotPi) > 0
+            if HOT_PUNCH_DUE(hotPi) <= hotNow
+                HOT_PUNCH_DUE(hotPi) = 0
+                HOT_PUNCH_AT = hotNow
+            endif
+        endif
+    next
+    hotPunch# = 0
+    hotPunchAge = hotNow - HOT_PUNCH_AT
+    if hotPunchAge < HOT_PUNCH_MS
+        hotPunch# = hotPunchAge
+        hotPunch# = 1 - hotPunch# / HOT_PUNCH_MS
+    endif
+
+    hotShown = HOT_FIRES
+    for hotI = 0 to HOT_FLAMES_MOST - 1
+        hotLit# = 0
+        if hotI < hotShown then hotLit# = 1
+        HOT_FLAME_A#(hotI) = HOT_FLAME_A#(hotI) + (hotLit# - HOT_FLAME_A#(hotI)) * .2
+        hotFa# = HOT_FLAME_A#(hotI)
+        hotTextId = HOT_FLAME_TEXT(hotI)
+        if hotFa# < .02
+            set text alpha hotTextId, 0
+        else
+            ` a flame that is going out, or coming in, is smaller
+            hotGrow# = 1 + .5 * hotFlare#
+            if hotI = 0 then hotGrow# = hotGrow# + .5 * hotPunch#
+            size text y hotTextId, HOT_FLAME_H# * (.4 + .6 * hotFa#) * hotGrow#
+            set text position hotTextId, hotFlameX#, hotTop#
+            hotFlameA = 200 * hotFa# * hotKeep#
+            set text alpha hotTextId, hotFlameA
+        endif
+        if hotI = 0
+            HOT_X# = hotFlameX#
+            HOT_Y# = hotTop# + HOT_FLAME_H# / 2
+        endif
+        hotFlameX# = hotFlameX# + HOT_FLAME_STEP#
+    next
+
+    ` what a hot swap pays, beside the last flame that shows: what this one is paying while it scores, or what the
+    ` next one would
+    hotPays = HOT_CHAIN_QUARTERS
+    if hotPays <= 4 then hotPays = hotNextQuarters()
+    if hotPays <> HOT_MULT_QUARTERS
+        HOT_MULT_QUARTERS = hotPays
+        ` 1.25, 1.5, 1.75, 2.0: the digits after the point are 25, 5, 75 or 0
+        hotFrac = (hotPays mod 4) * 25
+        if hotFrac = 50 then hotFrac = 5
+        set text loc HOT_MULT_TEXT, "hud.hotmult2", "whole", hotPays / 4, "tenth", hotFrac
+    endif
+    hotMultA# = HOT_FLAME_A#(0)
+    hotLast = hotShown - 1
+    if hotLast < 0 then hotLast = 0
+    hotMultX# = HOT_X# + hotLast * HOT_FLAME_STEP# + 8
+    set text position HOT_MULT_TEXT, hotMultX#, hotTop# + 3
+    hotMultAlpha = 200 * hotMultA# * hotKeep#
+    set text alpha HOT_MULT_TEXT, hotMultAlpha
+endfunction

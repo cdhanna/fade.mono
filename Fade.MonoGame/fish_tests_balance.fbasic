@@ -53,8 +53,11 @@ function tbSwapWorth(tbA, tbB)
                 CELLS(tbB).value = tbKindA
                 tbSizeA = tbGroupSize(tbA)
                 tbSizeB = tbGroupSize(tbB)
-                if tbSizeA >= 3 then tbWorth = tbWorth + tbSizeA
-                if tbSizeB >= 3 then tbWorth = tbWorth + tbSizeB
+                ` with "think bigger", a group needs 4 to pop (THINK BIGGER in fish_headers)
+                tbLeast = 3
+                if CARDS(ABILITY_INDEX_THINK_BIGGER).obtained > 0 then tbLeast = 4
+                if tbSizeA >= tbLeast then tbWorth = tbWorth + tbSizeA
+                if tbSizeB >= tbLeast then tbWorth = tbWorth + tbSizeB
                 CELLS(tbA).value = tbKindA
                 CELLS(tbB).value = tbKindB
             endif
@@ -65,11 +68,24 @@ endfunction tbWorth
 test long_balance_bot_plays_a_game from fishBoard
     if val(env$("FISH_TESTS_LONG")) = 0 then end
 
+    ` it presses confirm and nothing else. with every key down at once, the upgrade screen's own input
+    ` moved onto the line under the cards between the bot's pick and the press, and with "open book" that
+    ` opened the book and took its first card, which is how it was given "think bigger" without picking it.
     global tbPress = 0
-    mock new action down
-    endmock tbPress
+    function tbPressed(tbAct)
+        tbIs = 0
+        if tbAct = ACT_CONFIRM then tbIs = tbPress
+    endfunction tbIs
+    mock new action down(tbAct)
+    endmock tbPressed(tbAct)
 
     if val(env$("FISH_BALANCE_NO_CHAIN")) then MULT_CHAIN_ON = 0
+    ` to try the numbers of HOW LONG A ROUND IS (fish_headers) without a build for each
+    if val(env$("FISH_BALANCE_BASE")) > 0 then SCORE_ROUND_BASE = val(env$("FISH_BALANCE_BASE"))
+    if val(env$("FISH_BALANCE_POWER")) > 0 then SCORE_ROUND_POWER# = val(env$("FISH_BALANCE_POWER"))
+    if env$("FISH_BALANCE_RAMP") <> "" then SCORE_ROUND_RAMP_PERCENT = val(env$("FISH_BALANCE_RAMP"))
+    ` and to stop after so many rounds
+    tbLastWanted = val(env$("FISH_BALANCE_ROUNDS"))
     tbSeed = val(env$("FISH_BALANCE_SEED"))
     if tbSeed < 1 then tbSeed = 4321
     OPTION_GAME_SEED = tbSeed
@@ -84,11 +100,19 @@ test long_balance_bot_plays_a_game from fishBoard
     tbSwaps = 0
     tbStuck = 0
     ` a swap that the game would not make, or that pops nothing, is not tried again until the score moves
-    global dim tbBanCell(64)
-    global dim tbBanDown(64)
+    ` room for every swap of the biggest board: a full list used to make it try the same swap for ever
+    global dim tbBanCell(512)
+    global dim tbBanDown(512)
     tbBans = 0
     tbRefused = 0
     tbDone = 0
+    tbJumps = 0 `how many swaps the cursor had to go to, which puts out a hot fire
+    tbHonest = 1 `FISH_BALANCE_TELEPORT=1 plays the old bot, whose jumps never put the fire out
+    if val(env$("FISH_BALANCE_TELEPORT")) then tbHonest = 0
+    tbHotBest = 0 `the longest run of hot swaps in this round
+    tbBlindSwaps = 0 `swaps made with nothing seen to pop
+    tbRoundRefused = 0
+    tbPickedCard = -1
     print "balance: seed " + str$(tbSeed)
     while tbDone = 0
         ` the swap that pops the most
@@ -125,11 +149,91 @@ test long_balance_bot_plays_a_game from fishBoard
                 endif
             endif
         next
-        testCursor(tbBestCell mod CELL_COLUMN_COUNT, tbBestCell / CELL_COLUMN_COUNT)
-        if tbBestDown
-            testQueueMove(0, 1, 1, -1)
+        ` nothing that it can see pops, or all of it has been refused: a person would make some other swap,
+        ` to shake the board up, so it takes the first one that has not been refused, from a place that moves on
+        if tbBest = 0
+            tbFound = 0
+            for tbK = 0 to CELL_COUNT - 1
+                if tbFound = 0
+                    tbCell = (tbK + tbSwaps * 7) mod CELL_COUNT
+                    tbBanRight = 0
+                    tbBanBelow = 0
+                    for tbB = 0 to tbBans - 1
+                        if tbBanCell(tbB) = tbCell
+                            if tbBanDown(tbB) then tbBanBelow = 1
+                            if tbBanDown(tbB) = 0 then tbBanRight = 1
+                        endif
+                    next
+                    if tbCell mod CELL_COLUMN_COUNT < CELL_COLUMN_COUNT - 1
+                        if tbBanRight = 0
+                            tbFound = 1
+                            tbBestCell = tbCell
+                            tbBestDown = 0
+                        endif
+                    endif
+                    if tbFound = 0
+                        if tbCell / CELL_COLUMN_COUNT < CELL_ROW_COUNT - 1
+                            if tbBanBelow = 0
+                                tbFound = 1
+                                tbBestCell = tbCell
+                                tbBestDown = 1
+                            endif
+                        endif
+                    endif
+                endif
+            next
+            ` every swap has been refused: start the list over
+            if tbFound = 0 then tbBans = 0
+            tbBlindSwaps = tbBlindSwaps + 1
+            ` what the board is, the first few times, to see why
+            if val(env$("FISH_BALANCE_TRACE")) = 2
+                if tbBlindSwaps <= 3
+                    print "balance: blind board " + str$(CELL_COLUMN_COUNT) + "x" + str$(CELL_ROW_COUNT) + " night " + str$(TIDE_NIGHT) + " quest " + str$(QB_ON) + " think-bigger " + str$(CARDS(ABILITY_INDEX_THINK_BIGGER).obtained) + " worth-0-1 " + str$(tbSwapWorth(0, 1)) + " worth-3-4 " + str$(tbSwapWorth(3, 4)) + " group-1 " + str$(tbGroupSize(1)) + " bans " + str$(tbBans)
+                    for tbRowShow = 0 to CELL_ROW_COUNT - 1
+                        tbLine$ = "balance: blind row "
+                        for tbColShow = 0 to CELL_COLUMN_COUNT - 1
+                            tbLine$ = tbLine$ + " " + str$(CELLS(tbColShow + tbRowShow * CELL_COLUMN_COUNT).value)
+                        next
+                        print tbLine$
+                    next
+                endif
+            endif
+        endif
+        ` a person walks the cursor there, and a step of the cursor on its own puts out the fire of the hot
+        ` swaps (fish_headers_hot). the cursor jumps here, so a jump to a swap that it is not already on counts
+        ` as a step. it is on the swap if it is on either of the two fish: a person swaps from where they are.
+        tbAtCell = SELECTION_POS.x + SELECTION_POS.y * CELL_COLUMN_COUNT
+        tbOther = tbBestCell + 1
+        if tbBestDown then tbOther = tbBestCell + CELL_COLUMN_COUNT
+        tbFrom = tbBestCell
+        tbWay = 1
+        if tbAtCell = tbOther
+            ` it is on the second fish, so it swaps back the other way
+            tbFrom = tbOther
+            tbWay = -1
         else
-            testQueueMove(1, 0, 1, -1)
+            if tbAtCell <> tbBestCell
+                ` one step for every cell that a person would walk, so that "extra hot", which lets one
+                ` step off, only keeps the fire for a swap that is a step away
+                if tbHonest
+                    tbWalkX = (tbBestCell mod CELL_COLUMN_COUNT) - SELECTION_POS.x
+                    if tbWalkX < 0 then tbWalkX = 0 - tbWalkX
+                    tbWalkY = (tbBestCell / CELL_COLUMN_COUNT) - SELECTION_POS.y
+                    if tbWalkY < 0 then tbWalkY = 0 - tbWalkY
+                    tbWalk = tbWalkX + tbWalkY
+                    if tbWalk > 3 then tbWalk = 3
+                    for tbStep = 1 to tbWalk
+                        hotCursorStep()
+                    next
+                endif
+                tbJumps = tbJumps + 1
+            endif
+        endif
+        testCursor(tbFrom mod CELL_COLUMN_COUNT, tbFrom / CELL_COLUMN_COUNT)
+        if tbBestDown
+            testQueueMove(0, tbWay, 1, -1)
+        else
+            testQueueMove(tbWay, 0, 1, -1)
         endif
         tbSwaps = tbSwaps + 1
         tbMovesBefore = CURRENT_MOVE_COUNT
@@ -149,19 +253,28 @@ test long_balance_bot_plays_a_game from fishBoard
                     tbFade# = tweenVal(INFO_FADE_TWEEN_ID)
                     if tbFade# < 1
                         tbShut = 1
+                        if tbPickedCard >= 0 then print "balance: card " + str$(tbPickedCard) + " " + CARDS(tbPickedCard).name$ + " at round " + str$(CURRENT_ROUND)
+                        tbPickedCard = -1
                     else
                         tbPick = -1
                         for tbCard = 0 to choiceCount
                             tbOffer = ABILITY_CHOICES(tbCard).abilityIndex
                             if tbPick < 0
                                 ` the angler's card waits for a key, and does nothing for the score
-                                if tbOffer <> ABILITY_INDEX_ANGLER
+                                ` and with "think bigger" a group needs 4, which takes a plan: the bot only
+                                ` looks one swap ahead, so it would make hundreds of swaps a round for nothing,
+                                ` which says nothing about how long a round is for a person
+                                tbSkip = 0
+                                if tbOffer = ABILITY_INDEX_ANGLER then tbSkip = 1
+                                if tbOffer = ABILITY_INDEX_THINK_BIGGER then tbSkip = 1
+                                if tbSkip = 0
                                     if CARDS(tbOffer).abilityType <> ABILITY_TYPE_MOVE then tbPick = tbCard
                                 endif
                             endif
                         next
                         if tbPick >= 0
                             ABILITY_SELECTION_INDEX = tbPick
+                            tbPickedCard = ABILITY_CHOICES(tbPick).abilityIndex
                             UPGRADE_SKIP_SELECTED = 0
                         else
                             UPGRADE_SKIP_SELECTED = 1
@@ -192,29 +305,41 @@ test long_balance_bot_plays_a_game from fishBoard
         if CURRENT_MOVE_COUNT = tbMovesBefore then tbNoGood = 1
         if CURRENT_SCORE = tbScoreBefore then tbNoGood = 1
         if tbNoGood
-            if tbBans < 64
+            if tbBans < 512
                 tbBanCell(tbBans) = tbBestCell
                 tbBanDown(tbBans) = tbBestDown
                 tbBans = tbBans + 1
             endif
             tbRefused = tbRefused + 1
+            if val(env$("FISH_BALANCE_TRACE")) = 2
+                tbOtherCell = tbBestCell + 1
+                if tbBestDown then tbOtherCell = tbBestCell + CELL_COLUMN_COUNT
+                print "balance: refused at " + str$(tbBestCell) + " down " + str$(tbBestDown) + " worth " + str$(tbBest) + " kinds " + str$(CELLS(tbBestCell).value) + "," + str$(CELLS(tbOtherCell).value) + " moved " + str$(CURRENT_MOVE_COUNT - tbMovesBefore) + " scored " + str$(CURRENT_SCORE - tbScoreBefore) + " night " + str$(TIDE_NIGHT) + " quest " + str$(QB_ON) + " round " + str$(CURRENT_ROUND)
+            endif
+            tbRoundRefused = tbRoundRefused + 1
         else
             tbBans = 0
         endif
         if val(env$("FISH_BALANCE_TRACE")) = 1
             print "balance: swap " + str$(tbSwaps) + " worth " + str$(tbBest) + " frames " + str$(tbFrames) + " ms " + str$(game ms()) + " score " + str$(CURRENT_SCORE) + " round " + str$(CURRENT_ROUND) + " night " + str$(TIDE_NIGHT) + " info " + str$(INFO_MODE) + " at " + str$(tbBestCell) + " down " + str$(tbBestDown) + " cursor " + str$(SELECTION_POS.x) + "," + str$(SELECTION_POS.y) + " kinds " + str$(CELLS(tbBestCell).value) + " quest " + str$(QUEST_STATE) + " bar " + str$(SCORE_BAR.endVal) + " hold " + str$(SCORE_BAR_HOLD)
         endif
+        if HOT_STREAK > tbHotBest then tbHotBest = HOT_STREAK
         if CURRENT_ROUND <> tbLastRound
             tbMoves = CURRENT_MOVE_COUNT - tbRoundMoves
             tbPoints = CURRENT_SCORE - tbRoundScore
             tbPer = 0
             if tbMoves > 0 then tbPer = tbPoints / tbMoves
-            print "balance: round " + str$(tbLastRound + 1) + " moves " + str$(tbMoves) + " points " + str$(tbPoints) + " per-move " + str$(tbPer) + " mult " + str$(SCORE_MULTIPLIER) + " best-mult " + str$(BEST_MULTIPLIER) + " span " + str$(getRoundSpan(tbLastRound)) + " cells " + str$(CELL_COUNT)
+            print "balance: round " + str$(tbLastRound + 1) + " moves " + str$(tbMoves) + " points " + str$(tbPoints) + " per-move " + str$(tbPer) + " mult " + str$(SCORE_MULTIPLIER) + " best-mult " + str$(BEST_MULTIPLIER) + " span " + str$(getRoundSpan(tbLastRound)) + " cells " + str$(CELL_COUNT) + " hot-best " + str$(tbHotBest) + " swaps " + str$(tbSwaps) + " jumps " + str$(tbJumps) + " refused " + str$(tbRoundRefused) + " blind " + str$(tbBlindSwaps)
+            tbHotBest = 0
+            tbRoundRefused = 0
             tbRoundMoves = CURRENT_MOVE_COUNT
             tbRoundScore = CURRENT_SCORE
             tbLastRound = CURRENT_ROUND
         endif
         if CURRENT_ROUND >= GAME_ROUND_CAP then tbDone = 1
+        if tbLastWanted > 0
+            if CURRENT_ROUND >= tbLastWanted then tbDone = 1
+        endif
         if tbSwaps > 2500 then tbDone = 1
     endwhile
     print "balance: done after " + str$(tbSwaps) + " swaps, " + str$(CURRENT_MOVE_COUNT) + " moves, stuck " + str$(tbStuck) + ", refused " + str$(tbRefused)

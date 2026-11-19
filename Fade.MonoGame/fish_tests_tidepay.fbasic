@@ -17,6 +17,8 @@ test tidepay_a_pull_while_the_tide_wants_a_pull_pays from fishBoard
     tPayWant = 4 * 10 * SCORE_MULTIPLIER
     assert TIDE_PAID = tPayWant, "it pays a fourth fish of the row"
     assert SCORE_TEXTS(TIDE_PAY_SLOT).falls = 1, "and its points fall"
+    assert tidepaySaid(CL_SAY_TIDE_PULL) = 1, "and the label is to say Tide Pull"
+    assert tidepaySaid(CL_SAY_TIDE_PUSH) = 0, "and not Tide Push"
     end
 endtest
 
@@ -34,6 +36,7 @@ test tidepay_a_push_while_the_tide_wants_a_push_pays from fishBoard
     tPayWant = 4 * 10 * SCORE_MULTIPLIER
     assert TIDE_PAID = tPayWant, "it pays a fourth fish of the row"
     assert SCORE_TEXTS(TIDE_PAY_SLOT).falls = 0, "and its points rise"
+    assert tidepaySaid(CL_SAY_TIDE_PUSH) = 1, "and the label is to say Tide Push"
     end
 endtest
 
@@ -49,6 +52,8 @@ test tidepay_a_push_while_the_tide_wants_a_pull_pays_nothing from fishBoard
 
     assert TIDE_LAST_SWAP = TIDE_SWAP_PUSH, "it is a push"
     assert TIDE_PAID = 0, "against the tide, so it pays nothing"
+    assert tidepaySaid(CL_SAY_TIDE_PUSH) = 0, "and the label says nothing of the tide"
+    assert tidepaySaid(CL_SAY_TIDE_PULL) = 0, "at all"
     end
 endtest
 
@@ -68,3 +73,79 @@ test tidepay_a_swap_that_is_both_pays_nothing from fishBoard
     assert TIDE_PAID = 0, "so it pays nothing"
     end
 endtest
+
+
+test tidepay_the_label_says_tide_before_the_count from fishBoard
+    ` the tide's points are queued first, and the pops' after them, the way that tidePaysAhead does it
+    CL_LAST_LAND_MS = game ms() - CL_STREAK_GAP_MS - 10
+    queueScore(40, 0)
+    comboLabelSayOnLanding(CL_SAY_TIDE_PUSH, 0)
+    queueScore(30, 450)
+    queueScore(30, 500)
+    tTpFirst = 0
+    tTpCountAfter = 0
+    for tTpF = 0 to 300
+        runto update_frame
+        if tTpFirst = 0 and CL_MODE > 0
+            tTpFirst = CL_MODE * 100
+            if CL_MODE = 2 then tTpFirst = tTpFirst + CL_SAY_KIND
+        endif
+        if tTpFirst > 0 and CL_MODE = 1 then tTpCountAfter = 1
+        if tTpCountAfter = 1 then tTpF = 300
+    next
+    tTpWant = 200 + CL_SAY_TIDE_PUSH
+    assert tTpFirst = tTpWant, "the label says Tide Push first, as its points land first"
+    assert tTpCountAfter = 1, "and the count of the pops comes after it"
+
+    ` the count that came back holds as long as a count does, before it fades
+    tTpBackAt = CL_SHOWN_AT
+    tTpFadeAt = 0
+    for tTpF = 0 to 300
+        runto update_frame
+        if tTpFadeAt = 0 and CL_FADE_FROM > 0 then tTpFadeAt = CL_FADE_FROM
+        if tTpFadeAt > 0 then tTpF = 300
+    next
+    tTpHeld = 0
+    if tTpFadeAt - tTpBackAt >= CL_HOLD_MS then tTpHeld = 1
+    assert tTpFadeAt > 0, "it does fade, in the end"
+    assert tTpHeld = 1, "but not before it has been up for CL_HOLD_MS"
+    end
+endtest
+
+test tidepay_a_swap_the_tide_pays_says_so_before_the_count from fishBoard
+    testPut(3, 2, 6)
+    testPut(4, 2, 6)
+    testPut(2, 3, 6)
+    TIDE_LEVEL = 1
+    TIDE_FLOW = 1
+    CL_LAST_LAND_MS = game ms() - CL_STREAK_GAP_MS - 10
+    testCursor(2, 3)
+    testQueueMove(0, -1, 1, -1)
+    runto _combos_judged
+    assert TIDE_PAID > 0, "the tide pays for the push"
+
+    tTpFirst = 0
+    for tTpF = 0 to 400
+        runto update_frame
+        if tTpFirst = 0 and CL_MODE > 0
+            tTpFirst = CL_MODE * 100
+            if CL_MODE = 2 then tTpFirst = tTpFirst + CL_SAY_KIND
+            tTpF = 400
+        endif
+    next
+    tTpWant = 200 + CL_SAY_TIDE_PUSH
+    assert tTpFirst = tTpWant, "the first thing that the label says is Tide Push"
+    end
+endtest
+
+` 1 when the combo label has kind waiting to be said, or is saying it
+function tidepaySaid(tpsKind)
+    tpsThere = 0
+    if CL_SAY_KIND = tpsKind and CL_MODE = 2 then tpsThere = 1
+    if CL_LAND_KIND = tpsKind then tpsThere = 1
+    if CL_SAY_COUNT > 0
+        for tpsI = 0 to CL_SAY_COUNT - 1
+            if CL_SAY_QUEUE(tpsI) = tpsKind then tpsThere = 1
+        next
+    endif
+endfunction tpsThere

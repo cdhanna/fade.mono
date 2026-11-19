@@ -500,8 +500,10 @@ test codec_texts_fit_in_their_slot from fishBoard
     tFitRoom = CODEC_TOP + CODEC_HEIGHT - CODEC_DETAIL_TOP - 43
     tFitRoom# = tFitRoom
     tFitOver = 0
-    tFitLast = CODEC_COUNT - 1
-    for tFitEntry = 0 to tFitLast
+    ` every entry that the codec lists. the entries of the quests that are gone are in none of its categories.
+    tFitLast = CODEC_ORDER_COUNT - 1
+    for tFitN = 0 to tFitLast
+        tFitEntry = CODEC_ORDER(tFitN)
         CODEC_SELECTED = tFitEntry
         CODEC_SEEN(tFitEntry) = 1
         refreshCodec()
@@ -526,13 +528,22 @@ test codec_files_every_entry_in_one_category from fishBoard
         tCatEntry = CODEC_ORDER(tCatN)
         tCatTimes(tCatEntry) = tCatTimes(tCatEntry) + 1
     next
+    ` but the quests that are gone: their entries keep their places, and are in no category
     tCatWrong = 0
     tCatLast = CODEC_COUNT - 1
     for tCatN = 0 to tCatLast
-        if tCatTimes(tCatN) <> 1 then tCatWrong = tCatWrong + 1
+        tCatWant = 1
+        tCatQuest = getCodecQuest(tCatN)
+        if tCatQuest > 0
+            tCatWant = 0
+            for tCatR = 1 to QS_READY_N
+                if qsReady(tCatR) = tCatQuest then tCatWant = 1
+            next
+        endif
+        if tCatTimes(tCatN) <> tCatWant then tCatWrong = tCatWrong + 1
     next
-    assert CODEC_ORDER_COUNT = CODEC_COUNT, "the categories have as many entries as there are"
-    assert tCatWrong = 0, "and every entry is in one of them, once"
+    assert CODEC_ORDER_COUNT = CODEC_COUNT - QUEST_COUNT + QS_READY_N, "the categories have every entry, and the quests that come"
+    assert tCatWrong = 0, "and every one of those is in one of them, once"
     assert CODEC_CAT_COUNT = 6, "upgrades, fish, secrets, signals, endings and quests"
 
     ` the highlighted entry says which category the grid has, and where in it the outline is
@@ -540,11 +551,11 @@ test codec_files_every_entry_in_one_category from fishBoard
     codecFindSelected()
     assert CODEC_CAT = 4, "the ending of the diver is with the endings"
     assert CODEC_CAT_AT = 3, "after the other three"
-    CODEC_SELECTED = CODEC_ENTRY_QUEST + 20
+    CODEC_SELECTED = CODEC_ENTRY_QUEST + QUEST_GLASS_FISH - 1
     codecFindSelected()
     assert CODEC_CAT = 5, "a quest is with the quests"
-    assert CODEC_CAT_AT = 20, "in the order of the quests"
-    assert getCodecPageCount(5) = 2, "which fill two pages"
+    assert CODEC_CAT_AT = 3, "in the order that they come in: Crystal's is the fourth"
+    assert getCodecPageCount(5) = 1, "which fill a page"
     assert getCodecPageCount(4) = 1, "and the endings do not fill one"
     end
 endtest
@@ -564,7 +575,9 @@ endtest
 test codec_has_an_entry_for_the_usual_ending from fishBoard
     assert CODEC_ENTRY_QUEST = CODEC_ENTRY_GOODBYE + 1, "the usual ending is the last entry before the quests"
     assert getCodecPref(CODEC_ENTRY_GOODBYE) = PREF_ENDING_HOME, "and it is remembered in a place of its own"
-    assert getCodecEntryTex(CODEC_ENTRY_GOODBYE) = TEX_ENDING_GOODBYE, "its picture is a house"
+    tUeTex = TEX_ENDING_GOODBYE
+    if CODEC_SKETCH then tUeTex = CODEC_SKETCH_TEX(CODEC_ENTRY_GOODBYE)
+    assert getCodecEntryTex(CODEC_ENTRY_GOODBYE) = tUeTex, "its picture is the fish going home (a house, with the sketches off)"
     assert CODEC_SEEN(CODEC_ENTRY_GOODBYE) = 0, "it is locked to begin with"
     CODEC_SELECTED = CODEC_ENTRY_GOODBYE
     codecFindSelected()
@@ -574,23 +587,19 @@ test codec_has_an_entry_for_the_usual_ending from fishBoard
 endtest
 
 test codec_pages_go_up_and_down from fishBoard
-    ` the quests fill two pages, which are one under the other
+    ` the categories are one under the other, and go around. the quests, the last of them, are on one page.
     CODEC_ON_LIST = 0
-    CODEC_SELECTED = CODEC_ENTRY_QUEST + 9
+    tPgLast = CODEC_ORDER(CODEC_ORDER_COUNT - 1)
+    CODEC_SELECTED = tPgLast
     codecGo(0, 1)
-    assert CODEC_SELECTED = CODEC_ENTRY_QUEST + 17, "down from the bottom of a page is the top of the next one"
+    codecFindSelected()
+    assert CODEC_CAT = 0, "down from the last row of the last category is the top of the first one"
     codecGo(0, -1)
-    assert CODEC_SELECTED = CODEC_ENTRY_QUEST + 9, "and up from there is back again"
-
-    ` and the categories are one under the other, too, and go around
-    CODEC_SELECTED = CODEC_ENTRY_QUEST + 25
-    codecGo(0, 1)
-    assert CODEC_SELECTED = 1, "down from the last page of the last category is the top of the first one"
-    codecGo(0, -1)
-    assert CODEC_SELECTED = CODEC_ENTRY_QUEST + 25, "and up from there is the bottom of the last one"
+    tPgBack = getCodecQuest(CODEC_SELECTED)
+    assert tPgBack > 0, "and up from there is the bottom of the last one"
     CODEC_SELECTED = CODEC_ENTRY_ALBUM
     codecGo(0, 1)
-    assert CODEC_SELECTED = CODEC_ENTRY_QUEST + 3, "a category that has one row is left by going down from it"
+    assert CODEC_SELECTED = CODEC_ENTRY_QUEST + qsReady(4) - 1, "a category that has one row is left by going down from it"
 
     ` left and right stay on the row. the god's favor is the last of the endings.
     CODEC_SELECTED = CODEC_ENTRY_FAVOR
@@ -606,10 +615,11 @@ test codec_pages_go_up_and_down from fishBoard
     assert CODEC_ON_LIST = 1, "left from the first tile of a row goes onto the list"
     assert CODEC_SELECTED = CODEC_ENTRY_GOODBYE, "which leaves the grid as it is"
     codecGo(0, 1)
-    assert CODEC_SELECTED = CODEC_ENTRY_QUEST, "down on the list is the next category, from its start"
+    tPgFirst = CODEC_ENTRY_QUEST + qsReady(1) - 1
+    assert CODEC_SELECTED = tPgFirst, "down on the list is the next category, from its start"
     assert CODEC_ON_LIST = 1, "still on the list"
     codecGo(1, 0)
     assert CODEC_ON_LIST = 0, "and right goes back into the grid"
-    assert CODEC_SELECTED = CODEC_ENTRY_QUEST, "at the same tile"
+    assert CODEC_SELECTED = tPgFirst, "at the same tile"
     end
 endtest

@@ -76,7 +76,7 @@ load_fonts:
     font icon SCORE_FONT, 10, "instant", TEX_TYPE_INSTANT
 
 
-    global SCORE_TEXT_COUNT = 100
+    global SCORE_TEXT_COUNT = 160 `room for the points of a hot swap, which come twice. see THE SPLIT in fish_headers_hot.
     global SCORE_TEXT_NUM = 0
     global dim SCORE_TEXTS(SCORE_TEXT_COUNT) as floatingText
 
@@ -302,6 +302,14 @@ load_textures:
     texture reserve texture id(CARDS(ABILITY_INDEX_TOLERANCE).artTexId), "Fish/Textures/Cards/tolerance"
     ` "moonlight" has the picture of the night for now, the same as the codec's entry for the night
     texture reserve texture id(CARDS(ABILITY_INDEX_MOONLIGHT).artTexId), "Fish/Textures/Cards/night_dive"
+    ` "extra hot" has a flame, and a small one with a plus. Tools/sketch-icons draws it. see fish_headers_hot.
+    texture reserve texture id(CARDS(ABILITY_INDEX_EXTRA_HOT).artTexId), "Fish/Textures/Cards/extra_hot"
+    ` the five more cards (fish_headers_morecards). Tools/sketch-icons draws them, like every card.
+    texture reserve texture id(CARDS(ABILITY_INDEX_RARE_CATCH).artTexId), "Fish/Textures/Cards/rare_catch"
+    texture reserve texture id(CARDS(ABILITY_INDEX_HARD_WORK).artTexId), "Fish/Textures/Cards/hard_work"
+    texture reserve texture id(CARDS(ABILITY_INDEX_MOVE_SHUFFLE).artTexId), "Fish/Textures/Cards/shuffle"
+    texture reserve texture id(CARDS(ABILITY_INDEX_MOVE_BIG_SWAP).artTexId), "Fish/Textures/Cards/big_swap"
+    texture reserve texture id(CARDS(ABILITY_INDEX_MOVE_HOPPER).artTexId), "Fish/Textures/Cards/hopper"
 
 return
 
@@ -599,11 +607,21 @@ update_frame:
     gosub frame_passive_render
     perf lap 14
     gosub frame_move_ability_render
+    gosub frame_card_arrival `a passive or move just taken rides in. see THE ARRIVAL in fish_headers_cardbubble.
+    CUE_TITLE_TEXT = SCORE_BAR.textTitleId `the cue cannot read SCORE_BAR, which is declared after it
+    CUE_NUM_TEXT = SCORE_BAR.textNumId
+    TITLE_BAR_HOLD = SCORE_BAR_HOLD
+    TITLE_TIER_NOW = OVERFLOW_TIER
+    TITLE_BAR_W = SCORE_SIZE.x
+    gosub frame_round_title `the title of the round bar says how far the round has got. see THE TITLE in fish_headers_cardbubble.
+    gosub frame_round_cue `the round bar says that the round is done. see THE CUE in fish_headers_cardbubble.
+    gosub frame_combo_label `the count of what is landing, under the bar. see fish_headers_combolabel.
     perf lap 15
     gosub frame_free_moves
     perf lap 16
     stepCursorShake()
     stepMultiplier()
+    stepHot() `after the multiplier, which it sits beside. see fish_headers_hot.
     perf lap 17
     stepCoral()
     stepTideSleep()
@@ -628,6 +646,7 @@ update_frame:
     perf lap 23
     updateMusic()
     perf lap 24
+    tideAwayStep() `the ladder and the stack of quests fall away at night. see THE SIDES FALL AWAY AT NIGHT in fish_headers_tide.
     stepQuest()
     stepExtinct() `the ladder of the kinds that are extinct. after the quest, so that it has the last say on where the cursor is drawn. see fish_headers_extinct.
     stepQboard() `the board turning over to a quest and back. see fish_headers_qboard.
@@ -1320,6 +1339,11 @@ frame_score:
             barColor = rgb(190, 225, 255, 255)
         endif
         SCORE_BAR_LAST_FILL# = barFill#
+        ` what rides on the round bar shakes with it. see THE FLAG RIDES THE BAR in fish_headers_qboard.
+        if i = 0
+            SCORE_BAR_SHAKE_X = barShakeX
+            SCORE_BAR_SHAKE_Y = barShakeY
+        endif
 
         ` when a charge fills it, it stretches and squashes. see THE FINISH in fish_headers_charge.
         barStretch# = chargeBarStretch()
@@ -1706,6 +1730,7 @@ handle_combos:
     rainbowWildAhead(groupId, forceBase)
     if RAINBOW_WILD_LIVE
         teachClaim(TEACH_RAINBOW_WILD, ghostWait)
+        comboLabelSay(CL_SAY_WILD) `the label under the round bar says so. see fish_headers_combolabel.
         ghostWait = ghostWait + TEACH_CLAIM_MS
         teachShowCursor(TEACH_RAINBOW_WILD)
     endif
@@ -1742,6 +1767,10 @@ handle_combos:
 
     ` the rainbow fish that stay through this look share in every pop of it. see THE RAINBOW SHARES in fish_headers_rainbow.
     rainbowShareAhead(groupId, groupsCounted)
+
+    ` the kinds that there are few of on the board pay more with the "rare catch" card, and they are counted
+    ` before anything of this look pops. see RARE CATCH in fish_headers_morecards.
+    rareCatchCount()
 
     for g = 0 to groupId
 
@@ -1830,13 +1859,6 @@ handle_combos:
         endif
         if nightHeld then skip
 
-        ` a quest may be holding the group back, to pop later. see SLEEPERS in fish_quests.
-        questHeld = 0
-        if comboForced = 0
-            questHeld = questHoldsGroup(g)
-        endif
-        if questHeld then skip
-
         ` every fish of the group is on coral, and has sung already. nothing has joined them, so they sit.
         ` when it was the last swap that put them together, out of fish that had all sung, they are
         ` happy about it: a heart comes up from each of them, and the multiplier does not hold the swap
@@ -1860,6 +1882,7 @@ handle_combos:
         ` a belly up fish that the cursor came to, which is forced pop 1. see THE BIG MOMENTS in fish_headers_teach.
         if groupForce = 1
             teachClaim(TEACH_BELLY_UP, ghostWait)
+            comboLabelSay(CL_SAY_BELLY) `the label under the round bar says so. see fish_headers_combolabel.
             ghostWait = ghostWait + TEACH_CLAIM_MS
             teachShowGroup(TEACH_BELLY_UP, g)
         endif
@@ -1867,9 +1890,6 @@ handle_combos:
         ` the belly up fish of the waste bucket score more
         groupBonus = 1
         if groupForce = FORCE_BUCKET then groupBonus = WASTE_BUCKET_BONUS
-
-        ` a quest can make a group worth nothing. see questGroupScore in fish_routines_quests.
-        groupBonus = groupBonus * questGroupScore(g)
 
         ` a rainbow fish beside a group sends a pulse into one of its cells once its fish are gone, and the
         ` fish that ends up there is a rainbow fish. see AND THEY BREED in fish_headers_rainbow.
@@ -1945,6 +1965,11 @@ handle_combos:
         endif
 
         totalComboCount += 1
+        ` the first group of a look tells a run of hot swaps that the swap popped, before any of it is scored. see fish_headers_hot.
+        if totalComboCount = 1
+            hotLookPops()
+        endif
+        hotGroupStarts(comboSwapped) `and whether this group pays a hot swap's bonus. see ONLY ITS OWN in fish_headers_hot.
         if groupForce = FORCE_BUNCH then QUEST_BUNCH_GROUPS = QUEST_BUNCH_GROUPS + 1
         scoreAdd = 0
 
@@ -2064,6 +2089,10 @@ handle_combos:
             ` a fish that pops on coral scores more, and so does every fish of its stack. see CORAL in fish_headers.
             coralScore = 1
             if CORAL_CELLS(i-1) then coralScore = CORAL_SCORE_BONUS
+            ` and a fish of a kind that is nearly gone scores more with the "rare catch" card. it rides along with the
+            ` coral's, so that everything below that is worth more on coral is worth more for it too.
+            rareCatchTimes(cell.value)
+            coralScore = coralScore * RARE_CATCH_NOW
 
             stackLeft = cell.stack
             if stackLeft > BUNCH_STACK_MAX then stackLeft = BUNCH_STACK_MAX
@@ -2092,6 +2121,7 @@ handle_combos:
                 stackTxtId = spawnBoardPointsText(stackTxtPos, scorePoints, delay, FISH_STACK_POP_GAP - 20)
                 color text stackTxtId, FISH_COLORS(getFishColorIndex(cell.value))
                 queueScore(scorePoints, delay) `the bar gets these when this fish of the stack pops
+                hotScoreTwin(scorePoints, delay) `and a hot swap pays more on top. see THE SPLIT in fish_headers_hot.
 
                 delay = delay + FISH_STACK_POP_GAP
             endwhile
@@ -2160,6 +2190,7 @@ handle_combos:
             ` create basic tween SCORE_BAR.progressTweenId, getScoreRatio(0), getScoreRatio(scoreAdd), 100, 50
             ` the bar gets these when the fish pops, and not before. see THE SCORE THAT SHOWS in fish_headers.
             queueScore(scorePoints, delay)
+            hotScoreTwin(scorePoints, delay) `and a hot swap pays more on top. see THE SPLIT in fish_headers_hot.
 
             ` and every rainbow fish that stays on the board adds to it, with a number of its own. see THE RAINBOW SHARES in fish_headers_rainbow.
             if RAINBOW_SHARE_COUNT > 0
@@ -2244,7 +2275,14 @@ handle_combos:
 
     ` the swap that led to this look at the board was a push, or a pull, and the water moves for it.
     ` this comes first, because the multiplier forgets the swap. see fish_headers_tide.
+    ` the flag on the round bar is slid by a swap up or down that pops, and its cascade. it has to come before
+    ` judgeMultiplierSwaps, which forgets the swap. see THE FLAG in fish_headers_qboard.
+    qfJudge(totalComboCount)
     judgeTide()
+
+    ` a swap that found nothing puts out a fire of a run of hot swaps, unless it was let off. this comes before
+    ` judgeMultiplierSwaps, which forgets what let it off. see fish_headers_hot.
+    hotJudgeLook(totalComboCount)
 
     ` a swap that led to this look at the board either popped something, or it did not. the fish that are
     ` popping now were scored with the multiplier as it was, and a new one counts from the next pop.
@@ -2425,6 +2463,7 @@ handle_combos:
             CELLS(i).bottleDue = 0
             CELLS(i).comboBlownUp = 0
             CELLS(i).value = TEX_BOTTLE
+            comboLabelSay(CL_SAY_BOTTLE) `the label under the round bar says so. see fish_headers_combolabel.
             RAINBOW_FISH(i) = 0 `a bottle is never a rainbow fish, even where one popped. see A BOTTLE IS NEVER ONE.
             updateCell(CELLS(i))
             set sprite alpha CELLS(i).spriteId, 255
@@ -2432,9 +2471,6 @@ handle_combos:
             spawnBubbles(getCellX(CELLS(i).coord.x), getCellY(CELLS(i).coord.y), CELL_SIZE / 3, 8, 0, FISH_COLORS(getFishColorIndex(TEX_BOTTLE)))
         endif
     next
-
-    ` a quest may leave something behind the same way, or bring a fish back
-    questAfterPops()
 
     ` and nothing pops the diver
     diverAfterPops()
@@ -2596,9 +2632,6 @@ handle_combos:
 
             ` after a "known fill" swap, the new fish are all the kind that was moved. see KNOWN FILL in fish_headers.
             if KNOWN_FILL_VALUE > 0 then CELLS(i-1).value = KNOWN_FILL_VALUE
-
-            ` a quest may have its own idea of what drops in. see FORECAST in fish_quests.
-            CELLS(i-1).value = questNewFish(i - 1, CELLS(i-1).value)
 
             ` after a swap that went down, it may be a fish from the schools. see THE FISH COME HOME in fish_headers_school.
             cellFromSchool = schoolDrawTake(i - 1)

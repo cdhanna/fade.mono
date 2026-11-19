@@ -20,7 +20,6 @@ test qboard_round_trip_keeps_the_game from fishBoard
     endfunction qbtIs
     mock new action down(qbtAct)
     endmock qbtPressed(qbtAct)
-    QUEST2_ON = 1
 
     ` a game with something of everything on its board, and in its numbers
     testPut(2, 3, 6)
@@ -34,10 +33,12 @@ test qboard_round_trip_keeps_the_game from fishBoard
     SCORE_MULTIPLIER = 3
     CARDS(ABILITY_INDEX_MIND_EXPANSION).uses = 1
     testCursor(1, 2)
+    ` the first time that a quest is played, its level is set to 1. that is a change that the game keeps.
+    QB_LEVEL_OF(QUEST_HATCH) = 1
     qbtCellsBefore = qbtCells()
     qbtSigBefore = saveSignature()
 
-    qbEnter(QUEST_LOST_PAIR)
+    qbEnter(QUEST_HATCH)
     qbtFrames = 0
     while QB_PHASE <> 2 and qbtFrames < 600
         runto update_frame
@@ -72,7 +73,46 @@ test qboard_round_trip_keeps_the_game from fishBoard
     assert CURRENT_MOVE_COUNT = 17, "and the count of moves"
     assert SCORE_MULTIPLIER = 3, "and the multiplier"
     assert SELECTION_POS.x = 1 and SELECTION_POS.y = 2, "and the cursor is where it was"
-    QUEST2_ON = 0
+    end
+endtest
+
+
+` the moon and its marks belong to the game's board, so they are not there on the quest board
+test qboard_the_moon_waits_with_the_game from fishBoard
+    runto _loop
+    tqmShow# = tideMoonShow()
+    tqmSeen = 0
+    if tqmShow# > .5 then tqmSeen = 1
+    assert tqmSeen = 1, "the moon is there on the game's board"
+    assert INFOS(INFO_INDEX_TIDE).enabled = 1, "and info mode has a spot for it"
+
+    QB_LEVEL_OF(QUEST_HATCH) = 1
+    qbEnter(QUEST_HATCH)
+    tqmFrames = 0
+    while QB_PHASE <> 2 and tqmFrames < 600
+        runto update_frame
+        tqmFrames = tqmFrames + 1
+    endwhile
+    runto _loop
+    assert QB_ON = 1, "the board turns over to the quest"
+    tqmShow# = tideMoonShow()
+    tqmSeen = 0
+    if tqmShow# > 0 then tqmSeen = 1
+    assert tqmSeen = 0, "the moon is not there on the quest board"
+    assert INFOS(INFO_INDEX_TIDE).enabled = 0, "and info mode has no spot for it"
+
+    qbLeave()
+    tqmFrames = 0
+    while QB_PHASE <> 0 and tqmFrames < 600
+        runto update_frame
+        tqmFrames = tqmFrames + 1
+    endwhile
+    runto _loop
+    tqmShow# = tideMoonShow()
+    tqmSeen = 0
+    if tqmShow# > .5 then tqmSeen = 1
+    assert tqmSeen = 1, "it is back when the board turns back"
+    assert INFOS(INFO_INDEX_TIDE).enabled = 1, "and so is its spot"
     end
 endtest
 
@@ -152,7 +192,6 @@ endtest
 ` the answer that the puzzle was made with, played with real swaps in the game: every egg hatches on its swap,
 ` the quest is finished, and the game's board comes back
 test qboard_hatch_answer_plays_in_the_game from fishBoard
-    QUEST2_ON = 1
     QTALK_ENABLED = 0
     QB_REWARD_FORCE = QB_REWARD_MULT `a reward of the round would end it, and the upgrade screen would wait for a key
     qbtSeedsWon = 0
@@ -216,7 +255,6 @@ test qboard_hatch_answer_plays_in_the_game from fishBoard
         endwhile
     next
     assert qbtSeedsWon = 3, "every puzzle can be done in the game, the way that it was made"
-    QUEST2_ON = 0
     GAME_SEED = 0
     end
 endtest
@@ -234,7 +272,6 @@ test qboard_stack_talk_take_and_finish from fishBoard
     mock new action down(tqdAct)
     endmock tqdPressed(tqdAct)
 
-    QUEST2_ON = 1
     QTALK_ENABLED = 1
     GAME_SEED = 77
     qsReset()
@@ -273,8 +310,18 @@ test qboard_stack_talk_take_and_finish from fishBoard
     next
     assert QS_FOCUS = 0, "and down comes back"
 
-    ` the swap onto the check mark opens the talk, the long one the first time
+    ` the swap onto the check mark, which is to its left, where the board has tilted back, opens the talk, the long one
+    ` the first time. a swap down does nothing out there now.
+    tqdTilted = 0
+    if QS_TILT# > .5 and QS_OUT# > .5 then tqdTilted = 1
+    assert tqdTilted = 1, "the board tilts back from the quest that the cursor is out on, and it slides out"
+    assert QUEST_ACCEPT_MS < 0, "nothing is being swapped yet"
     testQueueMove(0, 1, 1, -1)
+    for tqdF = 1 to 20
+        runto update_frame
+    next
+    assert QD_ON = 0 and QUEST_ACCEPT_MS < 0, "a swap down is not the way onto the check mark any more"
+    testQueueMove(-1, 0, 1, -1)
     tqdF = 0
     while QD_ON = 0 and tqdF < 200
         runto update_frame
@@ -423,7 +470,7 @@ test qboard_stack_talk_take_and_finish from fishBoard
     for tqdF = 1 to 20
         runto update_frame
     next
-    testQueueMove(0, 1, 1, -1)
+    testQueueMove(-1, 0, 1, -1)
     tqdF = 0
     while QD_ON = 0 and tqdF < 200
         runto update_frame
@@ -459,7 +506,7 @@ test qboard_stack_talk_take_and_finish from fishBoard
     for tqdF = 1 to 20
         runto update_frame
     next
-    testQueueMove(0, 1, 1, -1)
+    testQueueMove(-1, 0, 1, -1)
     tqdF = 0
     while QD_ON = 0 and tqdF < 200
         runto update_frame
@@ -559,7 +606,6 @@ test qboard_stack_talk_take_and_finish from fishBoard
         assert CURRENT_SCORE > tqdScore, "it paid the round"
     endif
     print "qboard: stack test reward kind " + str$(tqdReward)
-    QUEST2_ON = 0
     GAME_SEED = 0
     end
 endtest
@@ -568,7 +614,6 @@ endtest
 ` the answers that every kind but Hatch's was made with, played with real swaps in the game: Finn never
 ` eats, the glow joins the edges, Crystal comes down whole, the board is cleared, the ghost pops, and the quest is finished
 test qboard_answers_play_in_the_game from fishBoard
-    QUEST2_ON = 1
     RAINBOW_FISH_ON = 1 `the hard puzzles have rainbow fish, and fishBoard turns them off
     QTALK_ENABLED = 0
     QB_REWARD_FORCE = QB_REWARD_MULT
@@ -680,7 +725,6 @@ test qboard_answers_play_in_the_game from fishBoard
         endwhile
     next
     assert qbtWon = 24, "every puzzle can be done in the game, the way that it was made"
-    QUEST2_ON = 0
     GAME_SEED = 0
     end
 endtest
@@ -690,12 +734,12 @@ endtest
 function qbtPrefAt(qbtpIndex)
     qbtpValue = 0
     qbtpSlot = qbtpIndex - QS_PREF
-    if qbtpSlot >= 0 and qbtpSlot < 100 then qbtpValue = QS_TEST_PREFS(qbtpSlot)
+    if qbtpSlot >= 0 and qbtpSlot < 140 then qbtpValue = QS_TEST_PREFS(qbtpSlot)
 endfunction qbtpValue
 
 function qbtPrefSet(qbtsIndex, qbtsValue)
     qbtsSlot = qbtsIndex - QS_PREF
-    if qbtsSlot >= 0 and qbtsSlot < 100 then QS_TEST_PREFS(qbtsSlot) = qbtsValue
+    if qbtsSlot >= 0 and qbtsSlot < 140 then QS_TEST_PREFS(qbtsSlot) = qbtsValue
 endfunction
 
 
@@ -705,10 +749,9 @@ test qboard_stack_is_kept_in_the_saved_game from fishBoard
     mock set pref(qbtgSetIndex, qbtgSetValue)
         qbtPrefSet(qbtgSetIndex, qbtgSetValue)
     endmock
-    for qbtgI = 0 to 99
+    for qbtgI = 0 to 139
         QS_TEST_PREFS(qbtgI) = 0
     next
-    QUEST2_ON = 1
 
     ` nothing saved yet: the stack is empty
     qsLoad()
@@ -741,13 +784,11 @@ test qboard_stack_is_kept_in_the_saved_game from fishBoard
     assert QD_MET(QUEST_WAKE) = 0, "ripple has not"
     qbtgSigBack = qsSignature()
     assert qbtgSigBack = qbtgSig, "the same stack again"
-    QUEST2_ON = 0
     end
 endtest
 
 
 test qboard_rewards_are_tiered_by_how_hard_the_quest_is from fishBoard
-    QUEST2_ON = 1
     qbtrSmallBad = 0
     qbtrBigBad = 0
     qbtrLights = 0
@@ -798,175 +839,232 @@ test qboard_rewards_are_tiered_by_how_hard_the_quest_is from fishBoard
     CURRENT_MOVE_COUNT = 2
     PENDING_FREE_MOVES = 0
     qsGiveReward(QB_REWARD_LESS, 0, 100, 100)
-    assert PENDING_FREE_MOVES = 2, "but never more than were made"
+    assert PENDING_FREE_MOVES = 3, "all of them, under nothing, the way that the negative moves card gives them"
     SCORE_MULTIPLIER = 2
     qbtrFlyBefore = MULT_FLY_COUNT
     qsGiveReward(QB_REWARD_ADD2, 0, 100, 100)
     assert SCORE_MULTIPLIER = 4, "two more on the multiplier"
     assert MULT_FLY_COUNT = qbtrFlyBefore + 2, "each one a +1 that rises into its bar"
+    assert MULT_FLY_SHOW_DING(MULT_FLY_COUNT - 1) = 1 and MULT_FLY_SHOW_DING(MULT_FLY_COUNT - 2) = 1, "and rings as it lands"
+    assert MULT_FLY_NEXT_DING = 0, "the next +1 of the game does not"
     ANGLER_BANKED = 1
     qsGiveReward(QB_REWARD_LIGHT, 0, 100, 100)
     assert ANGLER_BANKED = 2, "and one more light"
     ANGLER_BANKED = 0
     PENDING_FREE_MOVES = 0
     GAME_SEED = 0
-    QUEST2_ON = 0
     end
 endtest
 
 
-` a turn that pops as many groups as there are dots brings a quest: it swims up to the stack, and gets there as the
-` last dot bounces. a full stack lets go of the one that has waited longest.
-test qboard_quests_swim_in_when_the_dots_are_filled from fishBoard
-    QUEST2_ON = 1
-    QUEST_SLOT_ON = 1
-    QUEST_DOT_COUNT = 2
-    GAME_SEED = 99
-    qsReset()
-
-    ` one group is not enough
-    QUEST_TURN_GROUPS = 0
-    QUEST_TURN_USED = 0
-    questJudge(1)
-    assert QS_SWIM_ID = 0, "one group brings nothing"
-    ` the second one, in the same turn, does it
-    questJudge(1)
-    assert QS_SWIM_ID > 0, "the second group of the turn brings a quest"
-    assert QS_N = 0, "which is on its way, not in the stack yet"
-    tqwFirst = QS_SWIM_ID
-    ` the last dot bounces as it gets there
-    tqwPeak = QUEST_DOTS_MS + QUEST_DOT_GAP * (QUEST_DOT_COUNT - 1) + QUEST_DOT_TIME / 2
-    tqwArrive = QS_SWIM_MS + QS_SWIM_TIME
-    assert tqwPeak = tqwArrive, "the last dot is at the top of its bounce as it arrives"
-    questJudge(3)
-    assert QS_SWIM_ID = tqwFirst, "a turn brings only one"
-    tqwT = game ms()
-    while QS_SWIM_ID > 0 and game ms() - tqwT < 5000
-        runto _loop
-    endwhile
-    assert QS_N = 1, "it pops into the stack when it gets there"
-    assert QS_ID(0) = tqwFirst, "the one that swam in"
-
-    ` the stack fills up with the other two
-    tqwOk = qsAdd(qsPickNext())
-    tqwOk = qsAdd(qsPickNext())
-    assert QS_N = 3, "the stack is full"
-    tqwOldest = QS_ID(0)
-    tqwNext = QS_ID(1)
-    QUEST_TURN_GROUPS = 0
-    QUEST_TURN_USED = 0
-    questJudge(QUEST_DOT_COUNT) `the one that came raised the bar. see qboard_each_quest_raises_the_bar.
-    assert QS_N = 2, "the one that waited longest is let go of right away"
-    assert QS_ID(0) = tqwNext, "and the others slide down"
-    tqwT = game ms()
-    while QS_SWIM_ID > 0 and game ms() - tqwT < 5000
-        runto _loop
-    endwhile
-    assert QS_N = 3, "the new one is on the top"
-    assert QS_ID(2) <> QS_ID(0) and QS_ID(2) <> QS_ID(1), "and it is not one that is waiting already"
-
-    ` the quest board's pops do not count
-    qsReset()
-    QB_PHASE = 2
-    QUEST_TURN_GROUPS = 0
-    QUEST_TURN_USED = 0
-    questJudge(4)
-    assert QS_SWIM_ID = 0, "nothing comes while the quest board is up"
-    QB_PHASE = 0
-    QUEST2_ON = 0
-    QUEST_SLOT_ON = 0
-    GAME_SEED = 0
-    end
-endtest
-
-
-` EACH QUEST RAISES THE BAR: one that gets to the stack is one more dot, one that is done is one fewer, and so is a new
-` round. never past QS_BUMP_MOST, unless the round alone has more, and it is kept in the saved game.
-test qboard_each_quest_raises_the_bar from fishBoard
-    mock get pref(tqbIndex, tqbElse)
-    endmock qbtPrefAt(tqbIndex)
-    mock set pref(tqbSetIndex, tqbSetValue)
-        qbtPrefSet(tqbSetIndex, tqbSetValue)
+` THE FLAG: every round's starts halfway along the bar. a swap up that pops slides it right, and one down left, a
+` fixed share for every group, its cascade's too, whichever fish popped. sideways, the night and the quest board do
+` nothing. the fill catches it, and it rides along from then on, and may be pushed behind the fill. off the right end
+` it comes with one more on the multiplier, off the left with the multiplier doubled, and carried off by the fill it
+` falls as the next round starts. there is always a flag, and it is kept in the saved game.
+test qboard_the_flag_brings_quests from fishBoard
+    mock get pref(tqfIndex, tqfElse)
+    endmock qbtPrefAt(tqfIndex)
+    mock set pref(tqfSetIndex, tqfSetValue)
+        qbtPrefSet(tqfSetIndex, tqfSetValue)
     endmock
-    for tqbI = 0 to 99
-        QS_TEST_PREFS(tqbI) = 0
+    for tqfI = 0 to 139
+        QS_TEST_PREFS(tqfI) = 0
     next
-    QUEST2_ON = 1
     QUEST_SLOT_ON = 1
     GAME_SEED = 99
-    CURRENT_ROUND = QUEST_FIRST_ROUND
+    SCORE_BAR.startVal = 0
+    SCORE_BAR.endVal = 1000
+    CURRENT_SCORE = 0
+    SCORE_SHOWN = 0
     qsReset()
-    QUEST_DOT_COUNT = questDotCount()
-    assert QUEST_DOT_COUNT = 2, "the first one takes two groups"
+    qfRoundStarted()
+    assert QF_ON = 1 and tqfNear(QF_POS#, .5) and QF_RIDING = 0, "the flag starts halfway along"
+    tqfWho = QF_NEXT
+    assert tqfWho > 0, "with the one who comes on it"
 
-    ` one swims in, and the next one takes three
-    QUEST_TURN_GROUPS = 0
-    QUEST_TURN_USED = 0
-    questJudge(2)
-    assert QS_SWIM_ID > 0, "two groups bring the first"
-    tqbT = game ms()
-    while QS_SWIM_ID > 0 and game ms() - tqbT < 5000
+    tqfSwap(-1, 1)
+    assert tqfNear(QF_POS#, .55), "a swap up that pops one group slides it right"
+    assert QF_FACE = 1 and QF_TWITCH_WAY = 1, "facing right, and hopping over the line"
+    tqfSwap(1, 2)
+    assert tqfNear(QF_POS#, .45), "one down that pops two slides it twice as far left"
+    assert QF_FACE = -1 and QF_TWITCH_WAY = -1, "facing left, and ducking under the line"
+    qfStep() `the turn is over, as it is in a game a frame later, and the hold with it
+    tqfSwap(-1, 1)
+    MULT_CHAIN_LIVE = 1
+    qfJudge(2)
+    assert tqfNear(QF_POS#, .6), "its cascade slides it on, the same way"
+    qfJudge(0)
+    qfJudge(1)
+    assert tqfNear(QF_POS#, .6), "and once the cascade is over, nothing more"
+    MULT_CHAIN_LIVE = 0
+    tqfSwap(0, 1)
+    assert tqfNear(QF_POS#, .6), "a swap sideways is nothing to it"
+    tqfSwap(-1, 0)
+    assert tqfNear(QF_POS#, .6), "nor one that pops nothing"
+    TIDE_NIGHT = 1
+    tqfSwap(-1, 1)
+    assert tqfNear(QF_POS#, .6), "nor anything at night"
+    TIDE_NIGHT = 0
+
+    ` the fill catches it, and it rides; pushed behind the fill, it rides on from there
+    SCORE_SHOWN = 700
+    qfStep()
+    assert QF_RIDING = 1 and tqfNear(QF_POS#, .7), "the fill catches it"
+    SCORE_SHOWN = 750
+    qfStep()
+    assert tqfNear(QF_POS#, .75), "and it rides along"
+    tqfSwap(1, 2)
+    assert tqfNear(QF_POS#, .65), "a swap down puts it behind the fill"
+    qfStep()
+    SCORE_SHOWN = 800
+    qfStep()
+    assert tqfNear(QF_POS#, .7), "and it rides on from there"
+
+    ` pushed off the right end: one more on the multiplier, and the next flag comes in
+    tqfSwap(-1, 7)
+    assert QC_LEVEL = 1 and QS_SWIM_ID = tqfWho and QS_SWIM_FROM_BAR = 1, "pushed off the right, it comes"
+    assert QF_ON = 1 and tqfNear(QF_POS#, .5) and QF_RIDING = 1, "and the next comes in halfway, behind the fill, riding it"
+    tqfWho = QF_NEXT
+    tqfT = game ms()
+    while QS_SWIM_ID > 0 and game ms() - tqfT < 5000
         runto _loop
     endwhile
-    assert QS_N = 1, "it got to the stack"
-    assert QUEST_DOT_COUNT = 3, "and now it takes three"
-    QUEST_TURN_GROUPS = 0
-    QUEST_TURN_USED = 0
-    questJudge(2)
-    assert QS_SWIM_ID = 0, "two are not enough now"
-    questJudge(1)
-    assert QS_SWIM_ID > 0, "three in the turn are"
-    tqbT = game ms()
-    while QS_SWIM_ID > 0 and game ms() - tqbT < 5000
+
+    ` dropped off the left end: it brings no quest, and its fish waits to join one (THE LEFT FISH, tested in
+    ` qboard_the_left_fish_joins_a_quest). it is sent off here, so that it is no part of what comes after.
+    tqfSwap(1, 17)
+    assert QC_LEVEL = 2 and QC_DUE = 0 and QF_LEFT_ID = tqfWho, "dropped off the left, its fish waits to join a quest"
+    assert QF_FELL_X# < SCORE_BAR.pos.x + 5, "falling from the left end"
+    QF_LEFT_ID = 0
+    tqfT = game ms()
+    while QS_SWIM_ID > 0 and game ms() - tqfT < 5000
         runto _loop
     endwhile
-    assert QUEST_DOT_COUNT = 4, "four after the second"
 
-    ` a quest that is done takes one off
-    QB_PHASE = 0
-    QS_PAY_FROM = 0
-    QS_PAY_KIND = QB_REWARD_ADD
-    QS_PAY_MS = game ms() - 1
-    qsPay()
-    assert QUEST_DOT_COUNT = 3, "a quest done takes a dot off"
+    ` carried off by the fill: it falls as the next round starts, and that round has its own. the one that came in after
+    ` the left drop is halfway, behind the fill, so it is put at the front of the fill, where the fill carries it
+    tqfWho = QF_NEXT
+    qfFillNow()
+    QF_POS# = QF_FILL#
+    QF_RIDING = 1
+    QF_LAST_FILL# = QF_FILL#
+    SCORE_SHOWN = 1000
+    qfStep()
+    SCORE_BAR.startVal = 1000
+    SCORE_BAR.endVal = 2000
+    qfRoundStarted()
+    assert QC_LEVEL = 3 and QS_SWIM_ID = tqfWho, "carried off, it falls as the next round starts"
+    assert QF_ON = 1 and tqfNear(QF_POS#, .5) and QF_RIDING = 0, "and the new round has a new one, halfway"
+    tqfT = game ms()
+    while QS_SWIM_ID > 0 and game ms() - tqfT < 5000
+        runto _loop
+    endwhile
 
-    ` never more than QS_BUMP_MOST
-    for tqbI = 1 to 10
-        qsBump(1)
-    next
-    assert QUEST_DOT_COUNT = QS_BUMP_MOST, "it stops at the most"
-    qsBump(-1)
-    assert QUEST_DOT_COUNT = QS_BUMP_MOST - 1, "and the next one done takes one off right away"
+    ` A SWAP DOWN IS NOT CARRIED: its points go by under the flag until the turn is over
+    COMBO_PHASE = 2
+    tqfSwap(1, 1)
+    assert tqfNear(QF_POS#, .45) and QF_HOLD = 1, "a swap down holds it"
+    SCORE_SHOWN = 1600
+    qfStep()
+    assert tqfNear(QF_POS#, .45) and QF_RIDING = 0, "the points of the swap go by under it"
+    COMBO_PHASE = 0
+    qfStep()
+    assert tqfNear(QF_POS#, .45) and QF_RIDING = 1 and QF_HOLD = 0, "once the turn is over, the fill has it where it is"
+    SCORE_SHOWN = 1700
+    qfStep()
+    assert tqfNear(QF_POS#, .55), "and it rides from there"
+
+    ` THE ROUND ENDS: a flag that is not at the end stays, ahead of the new round's fill
+    tqfSwap(1, 2)
+    qfStep()
+    SCORE_SHOWN = 2000
+    qfStep()
+    assert tqfNear(QF_POS#, .75), "behind the fill, as the round fills up"
+    SCORE_BAR.startVal = 2000
+    SCORE_BAR.endVal = 3000
+    qfRoundStarted()
+    assert QC_LEVEL = 3 and QS_SWIM_ID = 0, "it does not fall off as the round ends"
+    assert QF_ON = 1 and tqfNear(QF_POS#, .75) and QF_RIDING = 0, "it stays where it was, ahead of the fill"
+
+    ` THE NEXT FLAG WAITS: one that falls off in a cascade has no next one until the scoring is done
+    COMBO_PHASE = 2
+    tqfSwap(-1, 6)
+    assert QC_LEVEL = 4 and QF_ON = 0 and QF_PLACE_DUE = 1, "pushed off in a cascade, the next one waits"
+    MULT_CHAIN_LIVE = 1
+    qfJudge(3)
+    MULT_CHAIN_LIVE = 0
+    qfStep()
+    assert QF_ON = 0, "and the rest of the cascade cannot touch it"
+    COMBO_PHASE = 0
+    ` and the points that pushing it off gave have got to where they go
+    tqfT = game ms()
+    while QF_ON = 0 and game ms() - tqfT < 5000
+        runto _loop
+    endwhile
+    assert QF_ON = 1 and tqfNear(QF_POS#, .5) and QF_PLACE_DUE = 0, "it comes once the board is still, and the points are in"
+    tqfT = game ms()
+    while QS_SWIM_ID > 0 and game ms() - tqfT < 5000
+        runto _loop
+    endwhile
+
+    ` a round won by the swap that pushes a flag off: the next one waits for the next round, and does not fall off as
+    ` it starts (Chris, 2026-11-17: a second quest came after the upgrade)
+    COMBO_PHASE = 2
+    tqfSwap(-1, 11)
+    assert QC_LEVEL = 5 and QF_ON = 0, "pushed off by the swap that wins the round"
+    SCORE_SHOWN = 3000
+    COMBO_PHASE = 0
+    qfStep()
+    assert QF_ON = 0 and QF_PLACE_DUE = 1, "the next one does not come onto the full bar"
+    SCORE_BAR.startVal = 3000
+    SCORE_BAR.endVal = 4000
+    qfRoundStarted()
+    assert QC_LEVEL = 5 and QF_ON = 1 and tqfNear(QF_POS#, .5) and QF_RIDING = 0, "it comes on the new round's bar, and nothing more falls"
+    tqfT = game ms()
+    while QS_SWIM_ID > 0 and game ms() - tqfT < 5000
+        runto _loop
+    endwhile
 
     ` kept in the saved game
-    tqbBump = QS_BUMP
+    tqfSwap(-1, 1)
+    tqfSig = qsSignature()
     qsSave()
     qsReset()
-    assert QS_BUMP = 0, "a new game has none"
+    assert QF_ON = 0 and QC_LEVEL = 0, "a new game has no flag"
     qsLoad()
-    assert QS_BUMP = tqbBump, "a saved game has them back"
-    assert QUEST_DOT_COUNT = QS_BUMP_MOST - 1, "and the dots that go with them"
-
-    ` a new round eases it by one
-    CURRENT_ROUND = QUEST_FIRST_ROUND + 1
-    questRoundStarted()
-    assert QS_BUMP = tqbBump - 1, "a new round takes one off"
-    assert QUEST_DOT_COUNT = QS_BUMP_MOST - 2, "so there is a dot fewer"
-
-    ` late in a game the round alone may have more than QS_BUMP_MOST, and quests add none on top
-    CURRENT_ROUND = QUEST_FIRST_ROUND + 30
-    qsBump(1)
-    assert QS_BUMP = 0, "nothing on top of a round that is past the most"
-    assert QUEST_DOT_COUNT = 8, "the round's own eight"
+    assert QF_ON = 1 and tqfNear(QF_POS#, .55) and QC_LEVEL = 5, "a saved game has it back"
+    tqfSigBack = qsSignature()
+    assert tqfSigBack = tqfSig, "the signature sees it"
 
     qsReset()
-    CURRENT_ROUND = 0
-    QUEST_DOT_COUNT = 2
-    QUEST2_ON = 0
+    SCORE_BAR.startVal = 0
+    SCORE_BAR.endVal = 1000
+    CURRENT_SCORE = 0
+    SCORE_SHOWN = 0
     QUEST_SLOT_ON = 0
     GAME_SEED = 0
     end
 endtest
+
+` a swap of the multiplier's, up (-1), down (1) or sideways (0), in the middle of the board, that pops this many groups
+function tqfSwap(tqfsWay, tqfsGroups)
+    MULT_PENDING_SWAPS = 1
+    CORAL_SWAP_A = 4 * CELL_COLUMN_COUNT + 4
+    CORAL_SWAP_B = CORAL_SWAP_A + tqfsWay * CELL_COLUMN_COUNT
+    if tqfsWay = 0 then CORAL_SWAP_B = CORAL_SWAP_A + 1
+    qfJudge(tqfsGroups)
+    MULT_PENDING_SWAPS = 0
+    CORAL_SWAP_A = -1
+    CORAL_SWAP_B = -1
+endfunction
+
+function tqfNear(tqfnA#, tqfnB#)
+    tqfnD# = tqfnA# - tqfnB#
+    if tqfnD# < 0 then tqfnD# = 0 - tqfnD#
+    if tqfnD# < .001 then exitfunction 1
+endfunction 0
+
 
 
 ` THE BAG: every quest comes once before any comes twice, never the one that came last, and the bag is kept in the
@@ -977,10 +1075,9 @@ test qboard_quests_come_out_of_a_bag from fishBoard
     mock set pref(tqgSetIndex, tqgSetValue)
         qbtPrefSet(tqgSetIndex, tqgSetValue)
     endmock
-    for tqgI = 0 to 99
+    for tqgI = 0 to 139
         QS_TEST_PREFS(tqgI) = 0
     next
-    QUEST2_ON = 1
     tqgBad = 0
     tqgRepeat = 0
     for tqgSeed = 1 to 30
@@ -1009,7 +1106,7 @@ test qboard_quests_come_out_of_a_bag from fishBoard
     assert tqgRepeat = 0, "and never the same one twice in a row"
 
     ` kept in the saved game
-    for tqgI = 0 to 99
+    for tqgI = 0 to 139
         QS_TEST_PREFS(tqgI) = 0
     next
     qsReset()
@@ -1023,7 +1120,6 @@ test qboard_quests_come_out_of_a_bag from fishBoard
     assert QS_BAG(QUEST_HATCH) = 0, "with the ones that have not come still in it"
     assert QS_BAG_LAST = QUEST_WAKE, "and the one that came last"
     qsReset()
-    QUEST2_ON = 0
     GAME_SEED = 0
     end
 endtest
@@ -1041,7 +1137,6 @@ test qboard_ava_says_what_a_quest_is_once from fishBoard
     for tqaI = 0 to 99
         QS_TEST_PREFS(tqaI) = 0
     next
-    QUEST2_ON = 1
     QUEST_SLOT_ON = 1
     AVA_QUEST_INTRO_ON = 1
     qsReset()
@@ -1054,13 +1149,13 @@ test qboard_ava_says_what_a_quest_is_once from fishBoard
     tqaDone = qsCursorBumped(1, 0, 0)
     assert QS_FOCUS = 0, "the cursor is out on the quest"
     assert QD_ON = 1 and QD_MODE = QD_MODE_AVA and QD_AVA = 1, "and she is in the talk"
-    assert QD_LINE_N = 3, "with three things to say"
+    assert QD_LINE_N = 4, "with four things to say, the last about the flag"
     assert QB_PHASE = 0, "the board does not turn over for her"
     assert QS_TEST_PREFS(99) = 1, "and it is remembered"
     tqaDone = qsCursorBumped(0, -1, 0)
     assert tqaDone = 1 and QS_FOCUS = 0, "the cursor waits while she talks"
 
-    for tqaN = 1 to 3
+    for tqaN = 1 to 4
         set text reveal QTALK_TEXT_ID, -1
         qdNextLine()
     next
@@ -1080,7 +1175,6 @@ test qboard_ava_says_what_a_quest_is_once from fishBoard
     QUEST_CURSOR_OUT = 0
     qsReset()
     AVA_QUEST_INTRO_ON = 0
-    QUEST2_ON = 0
     QUEST_SLOT_ON = 0
     end
 endtest
@@ -1097,7 +1191,6 @@ endfunction
 
 ` Crystal shatters: her cell is empty, her pieces fly for a moment, and starting over puts her back
 test qboard_glass_shatters from fishBoard
-    QUEST2_ON = 1
     QTALK_ENABLED = 0
     QB_LEVEL_OF(QUEST_GLASS_FISH) = 1
     questForce(QUEST_GLASS_FISH)
@@ -1130,14 +1223,12 @@ test qboard_glass_shatters from fishBoard
         runto update_frame
         qgsF = qgsF + 1
     endwhile
-    QUEST2_ON = 0
 endtest
 
 
 ` undo and start over do not wait for a combo to finish (Chris, 2026-11-13: "we should be able to use Undo/Reset as a
 ` combo is still resolving"): the combo stops where it is, and the board is the one from before the swap
 test qboard_undo_and_restart_cut_through_a_combo from fishBoard
-    QUEST2_ON = 1
     QTALK_ENABLED = 0
     GAME_SEED = 311
     QB_LEVEL_OF(QUEST_HATCH) = 1
@@ -1190,7 +1281,6 @@ endtest
 
 ` NEW REWARDS (fish_headers_qboard): points fixed when the quest turns up, calm water and a school
 test qboard_new_rewards_points_calm_and_school from fishBoard
-    QUEST2_ON = 1
     SCHOOL_ON = 1
 
     ` POINTS: a round number, more for a harder quest, and exactly that many are paid
@@ -1244,14 +1334,12 @@ test qboard_new_rewards_points_calm_and_school from fishBoard
         runto update_frame
     next
     assert SCHOOL_COUNT = qbnrSchools + 1, "and it swims off as a school"
-    QUEST2_ON = 0
     end
 endtest
 
 
 ` starting over puts the cursor back where it came in, and Wick's light; undo puts rainbow fish back as rainbow fish
 test qboard_start_over_and_undo_keep_the_cursor_and_rainbows from fishBoard
-    QUEST2_ON = 1
     QTALK_ENABLED = 0
     RAINBOW_FISH_ON = 1
     QB_REWARD_FORCE = QB_REWARD_MULT
@@ -1309,8 +1397,447 @@ test qboard_start_over_and_undo_keep_the_cursor_and_rainbows from fishBoard
     next
     assert qbsoBad = 0, "undo puts every fish back, rainbow fish and all"
     QB_REWARD_FORCE = -1
-    QUEST2_ON = 0
     end
 endtest
 
 
+
+
+` THE DANCE: the arrow is the way that the cursor goes, and either fish of the swap may make the pop (Chris, 2026-11-17:
+` an up swap was refused because the fish that popped was the one that came down, not the one that the cursor carried)
+test qboard_dance_swap_may_pop_either_fish from fishBoard
+    tdA = 5 * CELL_COLUMN_COUNT + 4
+    tdB = tdA - CELL_COLUMN_COUNT
+    ` the cursor carries a 7 up from A to B. the 6 that comes down to A lands on two more 6s under it.
+    CELLS(tdA).value = 7
+    CELLS(tdB).value = 6
+    CELLS(tdA + CELL_COLUMN_COUNT).value = 6
+    CELLS(tdA + CELL_COLUMN_COUNT * 2).value = 6
+    QB_STEPS = 1
+    QB_TURN_AT = 0
+    QB_TURN_KIND(1) = QB_DANCE_UP
+    assert qbDanceAllows(tdA, tdB) = 1, "an up swap whose other fish pops is the up arrow"
+    QB_TURN_KIND(1) = QB_DANCE_DOWN
+    assert qbDanceAllows(tdA, tdB) = 0, "and it is not the down arrow: the cursor went up"
+    assert qbDanceAllows(tdB, tdA) = 1, "made from the top, the same pair is the down arrow"
+    CELLS(tdA + CELL_COLUMN_COUNT * 2).value = 1
+    QB_TURN_KIND(1) = QB_DANCE_UP
+    assert qbDanceAllows(tdA, tdB) = 0, "a swap that pops nothing is no step of the dance"
+    QB_STEPS = 0
+    QB_TURN_KIND(1) = 0
+    end
+endtest
+
+
+` TWO AT ONCE: every pair whose kinds could be is made at every level, from a few seeds, and the puzzle that is
+` made plays out with its answer, with the rules of both. the pairs that cannot be made at every level are the ones in
+` qbPairNot. a long test: it prints, for every pair, what it found.
+test long_qboard_pairs_are_made from fishBoard
+    if val(env$("FISH_TESTS_LONG")) = 0 then end
+    tpmBad = 0
+    tpmWall = wall ms()
+    for tpmA = 1 to QS_READY_N
+        for tpmB = tpmA + 1 to QS_READY_N
+            tpmQa = qsReady(tpmA)
+            tpmQb = qsReady(tpmB)
+            tpmCan = qbPairKinds(qbPuzzleKind(tpmQa), qbPuzzleKind(tpmQb))
+            if tpmCan
+                tpmFell = 0
+                tpmFails = 0
+                tpmWorst = 0
+                tpmKindWall = wall ms()
+                for tpmLevel = 1 to 6
+                    for tpmSeed = 1 to 6
+                        GAME_SEED = tpmSeed * 31 + tpmLevel
+                        QB_PAIR = tpmQb
+                        qbMakePuzzle(tpmQa, tpmLevel)
+                        QB_PAIR = 0
+                        if QB_MADE_TRIES > tpmWorst then tpmWorst = QB_MADE_TRIES
+                        if QB_MADE_LEVEL <> tpmLevel then tpmFell = tpmFell + 1
+                        tpmOk = qgCheck()
+                        qgBack()
+                        if tpmOk = 0 or QB_MODE2 = 0 then tpmFails = tpmFails + 1
+                    next
+                next
+                tpmNot = qbPairNot(qbPuzzleKind(tpmQa), qbPuzzleKind(tpmQb))
+                print "qpair: " + str$(tpmQa) + " & " + str$(tpmQb) + " kinds " + str$(qbPuzzleKind(tpmQa)) + "+" + str$(qbPuzzleKind(tpmQb)) + ": fell back " + str$(tpmFell) + "/36, failed " + str$(tpmFails) + ", most tries " + str$(tpmWorst) + ", " + str$(wall ms() - tpmKindWall) + " ms, listed not " + str$(tpmNot)
+                ` a pair may now and then be made a level under, as a quest alone may not: a few in 36
+                if tpmNot = 0 and tpmFails > 0 then tpmBad = tpmBad + 1
+                if tpmNot = 0 and tpmFell > 3 then tpmBad = tpmBad + 1
+            endif
+        next
+    next
+    print "qpair: all pairs in " + str$(wall ms() - tpmWall) + " ms"
+    GAME_SEED = 0
+    assert tpmBad = 0, "every pair that is allowed is made at every level"
+    end
+endtest
+
+
+` THE LEFT FISH: a flag off of the left end brings no quest of its own. its fish joins the quest that has waited longest
+` that it can be played with, or waits behind the board until one comes; a second one sends the first away; a pair
+` that is knocked out of the stack is lost; and the pairs and the waiting fish are kept in the saved game.
+test qboard_the_left_fish_joins_a_quest from fishBoard
+    mock get pref(tlfIndex, tlfElse)
+    endmock qbtPrefAt(tlfIndex)
+    mock set pref(tlfSetIndex, tlfSetValue)
+        qbtPrefSet(tlfSetIndex, tlfSetValue)
+    endmock
+    for tlfI = 0 to 139
+        QS_TEST_PREFS(tlfI) = 0
+    next
+    QUEST_SLOT_ON = 1
+    GAME_SEED = 41
+    AVA_QUEST_INTRO_ON = 0
+    SCORE_BAR.startVal = 0
+    SCORE_BAR.endVal = 100000
+    CURRENT_SCORE = 0
+    SCORE_SHOWN = 0
+    qsReset()
+
+    assert qbPairOk(QUEST_HATCH, QUEST_SHARK) = 1 and qbPairOk(QUEST_SHARK, QUEST_HATCH) = 1, "a pair is a pair either way round"
+    assert qbPairOk(QUEST_SHARK, QUEST_SHARK) = 0, "nobody is paired with themselves"
+    assert qbPairOk(QUEST_PROTECTED, QUEST_CONTINUOUS) = 0, "rings that stay and a board that empties are no pair"
+    assert qbPairOk(QUEST_GLASS_FISH, QUEST_ECHO) = 0, "nor Crystal and the Dance, which the sweep could not make"
+
+    ` the oldest that it can be played with gets it: not Protected, under it, which Clear cannot be with
+    tlfOk = qsAdd(QUEST_PROTECTED)
+    tlfOk = qsAdd(QUEST_HATCH)
+    qfLeftFell(QUEST_CONTINUOUS, 100, 20)
+    tlfT = game ms()
+    while QF_LEFT_ID > 0 and game ms() - tlfT < 6000
+        runto _loop
+    endwhile
+    assert QS_PAIR(0) = 0 and QS_PAIR(1) = QUEST_CONTINUOUS, "it joins the oldest quest that it can be played with"
+    assert QS_REWARD2(1) >= 0, "with something of its own to give"
+    qfLeftFell(QUEST_SHARK, 100, 20)
+    tlfT = game ms()
+    while QF_LEFT_ID > 0 and game ms() - tlfT < 6000
+        runto _loop
+    endwhile
+    assert QS_PAIR(0) = QUEST_SHARK, "and the next one joins the oldest, which it can be played with"
+
+    ` with nobody to join, it waits, and a second one sends it away
+    qsReset()
+    qfLeftFell(QUEST_SHARK, 100, 20)
+    tlfT = game ms()
+    while game ms() - tlfT < 1500
+        runto _loop
+    endwhile
+    assert QF_LEFT_ID = QUEST_SHARK, "with nobody to join, it waits"
+    qfLeftFell(QUEST_WAKE, 100, 20)
+    assert QF_LEFT_ID = QUEST_WAKE and QF_AWAY_ID = QUEST_SHARK, "a second one sends the first away"
+    tlfOk = qsAdd(QUEST_HATCH)
+    tlfT = game ms()
+    while QF_LEFT_ID > 0 and game ms() - tlfT < 6000
+        runto _loop
+    endwhile
+    assert QS_PAIR(0) = QUEST_WAKE, "and it joins the first quest that comes"
+
+    ` kept in the saved game
+    qfLeftFell(QUEST_SHARK, 100, 20)
+    tlfSig = qsSignature()
+    tlfReward2 = QS_REWARD2(0)
+    qsSave()
+    qsReset()
+    assert QS_N = 0 and QF_LEFT_ID = 0, "a new game has neither"
+    qsLoad()
+    assert QS_N = 1 and QS_PAIR(0) = QUEST_WAKE and QS_REWARD2(0) = tlfReward2, "a saved game has the pair back"
+    assert QF_LEFT_ID = QUEST_SHARK, "and the fish that was waiting"
+    tlfSigBack = qsSignature()
+    assert tlfSigBack = tlfSig, "the signature sees them"
+
+    ` a pair that is knocked out is lost
+    qsKnockOut(0)
+    assert QS_N = 0, "a pair that is knocked out of the stack is lost"
+
+    ` a flag off of the left end: no quest comes, and its fish waits
+    qsReset()
+    qfRoundStarted()
+    tlfWho = QF_NEXT
+    tqfSwap(1, 12)
+    assert QC_DUE = 0 and QS_SWIM_ID = 0, "a flag off of the left end brings no quest of its own"
+    assert QF_LEFT_ID = tlfWho, "its fish waits to join one"
+
+    qsReset()
+    QUEST_SLOT_ON = 0
+    GAME_SEED = 0
+    end
+endtest
+
+
+` TWO AT ONCE: every pair that can be made, played with its answer, with real swaps, in the game, wins, and pays both
+test long_qboard_pairs_play_in_the_game from fishBoard
+    if val(env$("FISH_TESTS_LONG")) = 0 then end
+    RAINBOW_FISH_ON = 1
+    QTALK_ENABLED = 0
+    QB_REWARD_FORCE = QB_REWARD_MULT
+    tppWon = 0
+    tppRuns = 0
+    for tppA = 1 to QS_READY_N
+        for tppB = tppA + 1 to QS_READY_N
+            tppQa = qsReady(tppA)
+            tppQb = qsReady(tppB)
+            tppOk = qbPairOk(tppQa, tppQb)
+            if tppOk
+                tppRuns = tppRuns + 1
+                GAME_SEED = 900 + tppRuns * 17
+                QB_LEVEL_OF(tppQa) = 1 + (tppRuns mod 3) * 2
+                QB_LEVEL_OF(tppQb) = 2
+                tppLevelA = QB_LEVEL_OF(tppQa)
+                tppLevelB = QB_LEVEL_OF(tppQb)
+                tppDoneBefore = QUESTS_DONE
+                QB_FORCE_PAIR = tppQb
+                questForce(tppQa)
+                tppF = 0
+                while QB_PHASE <> 2 and tppF < 900
+                    runto _loop
+                    tppF = tppF + 1
+                endwhile
+                assert QB_PHASE = 2 and QB_PAIR_PLAY = tppQb and QB_MODE2 > 0, "the pair's board is up, with both of them"
+                qgBack()
+                QB_GSHARK = QB_SHARK_START
+                QB_GJOINED = 0
+                QB_GGLASS_OUT = 0
+                for tppI = 0 to QB_W * QB_H - 1
+                    QB_GGLOW(tppI) = 0
+                next
+                for tppStep = 1 to QB_STEPS
+                    if QB_WON then skip
+                    tppSa = QB_PLAN_A(tppStep)
+                    tppSb = QB_PLAN_B(tppStep)
+                    testCursor(tppSa mod CELL_COLUMN_COUNT, tppSa / CELL_COLUMN_COUNT)
+                    tppDx = (tppSb mod CELL_COLUMN_COUNT) - (tppSa mod CELL_COLUMN_COUNT)
+                    tppDy = (tppSb / CELL_COLUMN_COUNT) - (tppSa / CELL_COLUMN_COUNT)
+                    testQueueMove(tppDx, tppDy, 1, -1)
+                    tppF = 0
+                    tppBusy = 1
+                    tppCalm = 0
+                    while tppBusy and tppF < 1500
+                        runto _loop
+                        tppF = tppF + 1
+                        tppBusy = REQUEST_COMBO_CHECK + LIVE_MOVE_ACTIVE + QUEUED_MOVE_NUM + COMBO_PHASE
+                        if tppBusy = 0
+                            tppCalm = tppCalm + 1
+                            if tppCalm < 3 then tppBusy = 1
+                        else
+                            tppCalm = 0
+                        endif
+                    endwhile
+                    tppR = qgPlayStep(tppStep)
+                    assert tppR = 1, "the swap of the pair's answer can be made, and loses nothing"
+                    tppDiff$ = ""
+                    for tppI = 0 to QB_W * QB_H - 1
+                        if QB_G(tppI) mod QB_RAINBOW_MARK <> CELLS(tppI).value then tppDiff$ = tppDiff$ + " " + str$(tppI) + ":" + str$(QB_G(tppI)) + "/" + str$(CELLS(tppI).value)
+                    next
+                    if tppDiff$ <> ""
+                        print "qpair: the game's board is not the one that the pair was made with, " + qsPairName(tppQa, tppQb) + " swap " + str$(tppStep) + " at" + tppDiff$
+                    endif
+                    assert tppDiff$ = "", "every swap leaves the board the way that the pair was made to"
+                next
+                print "qpair: " + qsPairName(tppQa, tppQb) + " kinds " + str$(QB_MODE) + "+" + str$(QB_MODE2) + " lost " + str$(QB_LOST) + " won " + str$(QB_WON)
+                assert QB_LOST = 0, "the pair's answer loses nothing"
+                tppF = 0
+                while QB_PHASE <> 0 and tppF < 900
+                    runto _loop
+                    tppF = tppF + 1
+                    if QD_ON and QD_MODE = QD_MODE_WON
+                        qdMenu()
+                        qdChoose()
+                    endif
+                endwhile
+                assert QB_PHASE = 0, "a pair that is done turns the board back"
+                if QUESTS_DONE = tppDoneBefore + 2 then tppWon = tppWon + 1
+                assert QB_LEVEL_OF(tppQa) = tppLevelA + 1 and QB_LEVEL_OF(tppQb) = tppLevelB + 1, "and both of their levels go up"
+                tppF = 0
+                while tppF < 120
+                    runto _loop
+                    tppF = tppF + 1
+                endwhile
+            endif
+        next
+    next
+    print "qpair: " + str$(tppWon) + " of " + str$(tppRuns) + " pairs played and won"
+    assert tppWon = tppRuns, "every pair can be done in the game, the way that it was made"
+    GAME_SEED = 0
+    QB_REWARD_FORCE = -1
+    end
+endtest
+
+
+` TALKING FROM INFO MODE: a quest in the stack, and the flag, have spots in info mode; the confirm key on a quest's
+` talks to it without the board turning over; and three quests of 2.0 have names of their own
+test qboard_info_mode_talks_to_a_waiting_quest from fishBoard
+    QUEST_SLOT_ON = 1
+    QTALK_ENABLED = 1
+    GAME_SEED = 23
+    AVA_QUEST_INTRO_ON = 0
+    SCORE_BAR.startVal = 0
+    SCORE_BAR.endVal = 100000
+    qsReset()
+    tiqOk = qsAdd(QUEST_HATCH)
+    tiqOk = qsAdd(QUEST_SHARK)
+    qsPairJoin(1, QUEST_WAKE)
+    qfRoundStarted()
+    tiqT = game ms()
+    while game ms() - tiqT < 2000
+        runto _loop
+    endwhile
+    assert INFOS(QS_INFO(0)).enabled = 1 and INFOS(QS_INFO(1)).enabled = 1, "every quest in the stack has a spot in info mode"
+    assert INFOS(QS_INFO(2)).enabled = 0, "and an empty place has none"
+    tiqName$ = qsPairName(QUEST_SHARK, QUEST_WAKE)
+    assert INFOS(QS_INFO(1)).title$ = tiqName$, "a pair's spot has both of their names"
+    assert INFOS(QF_INFO).enabled = 1, "and so does the flag"
+    assert qsInfoSlot(QS_INFO(1)) = 1 and qsInfoSlot(INFO_INDEX_CODEC) = -1, "the spot of a place is known for its place"
+
+    qdOpenLook(1)
+    assert QD_ON = 1 and QD_MODE = QD_MODE_LOOK and QB_PHASE = 0, "its talk opens, and the board does not turn over"
+    assert QD_LINE_WHO(0) = qdSpeaker(QUEST_SHARK), "the first of the pair talks first"
+    tiqBoth = 0
+    for tiqL = 0 to QD_LINE_N - 1
+        if QD_LINE_WHO(tiqL) = qdSpeaker(QUEST_WAKE) then tiqBoth = 1
+    next
+    assert tiqBoth = 1, "and the other one has lines of its own"
+    qdMenu()
+    assert QD_CHOICE_DO(QD_CHOICE_N - 1) = QD_DO_BACK, "the list ends with back"
+    tiqTake = 0
+    for tiqC = 0 to QD_CHOICE_N - 1
+        if QD_CHOICE_DO(tiqC) = QD_DO_TAKE then tiqTake = 1
+    next
+    assert tiqTake = 0, "and it cannot be taken from here"
+    QD_PICK = QD_CHOICE_N - 1
+    qdChoose()
+    tiqT = game ms()
+    while QD_ON and game ms() - tiqT < 2000
+        runto _loop
+    endwhile
+    assert QD_ON = 0 and QB_PHASE = 0, "back closes it, on the game's board"
+
+    tiqClear$ = qsQuestName(QUEST_CONTINUOUS)
+    tiqClearKey$ = loc$("quest.q2.name.continuous")
+    assert tiqClear$ = tiqClearKey$, "Dash's quest has a name of its own on quests 2.0"
+    tiqDance$ = qsQuestName(QUEST_ECHO)
+    tiqDanceKey$ = loc$("quest.q2.name.echo")
+    assert tiqDance$ = tiqDanceKey$, "and so does Echo's"
+
+    qsReset()
+    QUEST_SLOT_ON = 0
+    GAME_SEED = 0
+    end
+endtest
+
+
+` THE LEFT FISH is kept through the game's own save and load (questSave, resetQuests, questLoad), and is drawn after
+test qboard_the_left_fish_is_kept_by_the_game from fishBoard
+    mock get pref(tlkIndex, tlkElse)
+    endmock qbtPrefAt(tlkIndex)
+    mock set pref(tlkSetIndex, tlkSetValue)
+        qbtPrefSet(tlkSetIndex, tlkSetValue)
+    endmock
+    for tlkI = 0 to 139
+        QS_TEST_PREFS(tlkI) = 0
+    next
+    QUEST_SLOT_ON = 1
+    GAME_SEED = 23
+    AVA_QUEST_INTRO_ON = 0
+    qsReset()
+    tlkOk = qsAdd(QUEST_CONTINUOUS)
+    qfLeftFell(QUEST_ECHO, 100, 20)
+    questSave()
+    resetQuests()
+    assert QF_LEFT_ID = 0, "a new game has no fish waiting"
+    questLoad()
+    assert QF_LEFT_ID = QUEST_ECHO, "the saved game has it back"
+    tlkT = game ms()
+    while game ms() - tlkT < 1000
+        runto _loop
+    endwhile
+    assert QF_LEFT_ID = QUEST_ECHO and QS_PAIR(0) = 0, "still waiting: Echo and Dash are no pair"
+    tlkInBand = 0
+    if QF_LEFT_AT_Y# > QF_LEFT_BAND_Y - QF_LEFT_BAND_H - 1 and QF_LEFT_AT_Y# < QF_LEFT_BAND_Y + QF_LEFT_BAND_H + 1 then tlkInBand = 1
+    assert tlkInBand = 1, "and it is drawn, swimming along the top"
+    qsReset()
+    end
+endtest
+
+
+` THE FLAG RIDES THE BAR: the bend of the bar at a point, worked out the way that BarStringEffect bends it
+test qboard_the_flag_rides_the_bars_waves from fishBoard
+    for tbwI = 0 to CHARGE_WAVE_COUNT - 1
+        CHARGE_WAVE_AMP#(tbwI) = 0
+    next
+    tbwMid# = (CHARGE_BAR_LEFT + CHARGE_BAR_RIGHT) / 2
+    chargeBendAt(tbwMid#)
+    tbwFlat = 0
+    if abs(CHARGE_BEND#) < .01 then tbwFlat = 1
+    assert tbwFlat = 1, "a bar with no waves is flat"
+    CHARGE_WAVE_X#(0) = tbwMid#
+    CHARGE_WAVE_AT(0) = game ms()
+    CHARGE_WAVE_AMP#(0) = 4
+    chargeBendAt(tbwMid#)
+    tbwUp = 0
+    if CHARGE_BEND# > 3.9 and CHARGE_BEND# < 4.1 then tbwUp = 1
+    assert tbwUp = 1, "a wave that starts under a point lifts it by all of its height"
+    chargeBendAt(tbwMid# + 40)
+    tbwOff = 0
+    if CHARGE_BEND# < .5 then tbwOff = 1
+    assert tbwOff = 1, "and the bar a little way off hardly at all, yet"
+    CHARGE_WAVE_AMP#(0) = 0
+    end
+endtest
+
+
+` THE SIDES FALL AWAY AT NIGHT (fish_headers_tide): the stack fades and sinks, the cursor comes in off of it and cannot
+` go back out, and at dawn it rises back and can be used again
+test qboard_the_stack_falls_away_at_night from fishBoard
+    GAME_SEED = 77
+    qsReset()
+    tsnOk = qsAdd(QUEST_HATCH)
+    TIDE_AWAY_FALL_MS = 120
+    TIDE_DAWN_MS = 120
+    testCursor(CELL_COLUMN_COUNT - 1, qsRow(0))
+    testQueueMove(1, 0, 0, -1)
+    for tsnF = 1 to 20
+        runto update_frame
+    next
+    assert QUEST_CURSOR_OUT = 1 and QS_FOCUS = 0, "the cursor is out on the quest"
+
+    TIDE_NIGHT = 1
+    tsnTicks = 0
+    while tsnTicks < 3000 and TIDE_AWAY# < 1
+        runto update_frame
+        tsnTicks = tsnTicks + 1
+    endwhile
+    for tsnF = 1 to 5
+        runto update_frame
+    next
+    assert QUEST_CURSOR_OUT = 0 and QS_FOCUS < 0, "night falls, and the cursor comes back in off of the stack"
+    tsnGone = 0
+    if TIDE_AWAY# >= 1 then tsnGone = 1
+    assert tsnGone = 1, "the stack falls all the way away"
+    testCursor(CELL_COLUMN_COUNT - 1, qsRow(0))
+    testQueueMove(1, 0, 0, -1)
+    for tsnF = 1 to 20
+        runto update_frame
+    next
+    assert QUEST_CURSOR_OUT = 0 and QS_FOCUS < 0, "a step right at night does not go out onto it"
+
+    TIDE_NIGHT = 0
+    tsnTicks = 0
+    while tsnTicks < 3000 and TIDE_AWAY# > 0
+        runto update_frame
+        tsnTicks = tsnTicks + 1
+    endwhile
+    tsnBack = 0
+    if TIDE_AWAY# <= 0 then tsnBack = 1
+    assert tsnBack = 1, "at dawn it rises back into place"
+    testCursor(CELL_COLUMN_COUNT - 1, qsRow(0))
+    testQueueMove(1, 0, 0, -1)
+    for tsnF = 1 to 20
+        runto update_frame
+    next
+    assert QUEST_CURSOR_OUT = 1 and QS_FOCUS = 0, "and the cursor can go out onto it again"
+    TIDE_DAWN_MS = 1400
+    qsReset()
+    end
+endtest

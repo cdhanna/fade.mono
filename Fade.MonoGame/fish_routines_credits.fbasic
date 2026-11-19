@@ -148,7 +148,11 @@ menu_startup:
         return
     endif
 
-    if is env set("FISH_SKIP_SPLASH") = 0
+    ` showcase mode restarts the program for a new game, which starts straight away. see SHOWCASE MODE in fish_headers_showcase.
+    menuWantSplash = 1
+    if is env set("FISH_SKIP_SPLASH") then menuWantSplash = 0
+    if SHOWCASE_FRESH then menuWantSplash = 0
+    if menuWantSplash
         gosub menu_run_splash
         return
     endif
@@ -224,15 +228,22 @@ menu_run_splash:
         if splashClicked then exit
     loop
 
-    ` the camera comes down. it is slow to start and slow to stop. the logos stay where they are in
-    ` the sky, so they go off of the top of the screen.
+    ` the camera comes down. it is slow to start, and it is still coming down at LOGO_TAIL_SPEED# when it is
+    ` LOGO_TAIL_PAN from the bottom, where the words start to come up. the logos stay where they are in the sky,
+    ` so they go off of the top of the screen. see AT THE START OF THE GAME in fish_headers_logo.
+    ` (a curve that starts still and ends at that speed: the cubic that goes from one place and speed to another)
+    splashTailGo# = SPLASH_PAN_DURATION * LOGO_TAIL_SPEED#
     create basic tween SPLASH_TWEEN_ID, 0, 1, SPLASH_PAN_DURATION, 0
     set tween easing SPLASH_TWEEN_ID, EASING_LINEAR
     while is tween done(SPLASH_TWEEN_ID) < 1
         splashT# = tweenVal(SPLASH_TWEEN_ID)
-        splashEase# = splashT# * splashT# * splashT# * (splashT# * (splashT# * 6 - 15) + 10)
-        splashRise# = SPLASH_PAN * splashEase#
-        SURFACE_PAN# = SPLASH_PAN - splashRise#
+        splashSq# = splashT# * splashT#
+        splashCu# = splashSq# * splashT#
+        splashFrom# = 1 + 2 * splashCu# - 3 * splashSq#
+        splashTo# = 3 * splashSq# - 2 * splashCu#
+        splashPan# = SPLASH_PAN * splashFrom# + LOGO_TAIL_PAN * splashTo# + splashTailGo# * (splashSq# - splashCu#)
+        splashRise# = SPLASH_PAN - splashPan#
+        SURFACE_PAN# = splashPan#
 
         position sprite SPLASH_FADE_SPRITE, WORLD_WIDTH / 2 - 60, 130 - splashRise#
         position sprite SPLASH_MONOGAME_SPRITE, WORLD_WIDTH / 2 + 60, 130 - splashRise#
@@ -246,9 +257,10 @@ menu_run_splash:
         sync
     endwhile
 
-    ` the camera is down, so the splash screen can be put away, back where it started
+    ` the camera is nearly down, so the splash screen can be put away, back where it started
     hide sprite SPLASH_BLACK_SPRITE
-    SURFACE_PAN# = 0
+    SURFACE_PAN# = LOGO_TAIL_PAN
+    LOGO_PAN# = LOGO_TAIL_PAN
     hide sprite SPLASH_FADE_SPRITE
     hide sprite SPLASH_MONOGAME_SPRITE
     hide text SPLASH_TEXT_ID
@@ -257,15 +269,44 @@ menu_run_splash:
     position sprite SPLASH_MONOGAME_SPRITE, WORLD_WIDTH / 2 + 60, 130
     set text position SPLASH_TEXT_ID, WORLD_WIDTH / 2, 190
 
-    ` the camera is down, with the menu still hidden. the words of the logo come up out of the sea, and then
-    ` the menu fades in under them, rising a little into its place. none of it has to be sat through either.
-    ` see THE LOGO in fish_headers_logo.
+    ` the camera is nearly down, with the menu still hidden. the words of the logo come up out of the sea while it
+    ` comes the rest of the way down, slower and slower, and then the menu fades in under them, rising a little into
+    ` its place. none of it has to be sat through either. see THE LOGO and AT THE START OF THE GAME in fish_headers_logo.
     LOGO_INTRO = 1
     LOGO_START_MS = game ms()
+    ` (two curves of the same kind as on the way down: from LOGO_TAIL_PAN, slowing to a crawl at LOGO_CRAWL_PAN,
+    ` and from there, settling to the bottom and stopping)
+    splashSettleLong = LOGO_CRAWL_MS + LOGO_SETTLE_MS
     splashLogoLong = LOGO_POP_MS + LOGO_MENU_WAIT_MS
+    if splashSettleLong < splashLogoLong then splashSettleLong = splashLogoLong
     do
         splashAge = game ms() - LOGO_START_MS
-        if splashAge >= splashLogoLong then exit
+        if splashAge >= splashSettleLong then exit
+        if splashAge < LOGO_CRAWL_MS
+            splashLong# = LOGO_CRAWL_MS
+            splashT# = splashAge
+            splashP0# = LOGO_TAIL_PAN
+            splashP1# = LOGO_CRAWL_PAN
+            splashV0# = LOGO_TAIL_SPEED#
+            splashV1# = LOGO_CRAWL_SPEED#
+        else
+            splashLong# = LOGO_SETTLE_MS
+            splashT# = splashAge - LOGO_CRAWL_MS
+            splashP0# = LOGO_CRAWL_PAN
+            splashP1# = 0
+            splashV0# = LOGO_CRAWL_SPEED#
+            splashV1# = 0
+        endif
+        splashT# = splashT# / splashLong#
+        if splashT# > 1 then splashT# = 1
+        splashSq# = splashT# * splashT#
+        splashCu# = splashSq# * splashT#
+        splashFrom# = 1 + 2 * splashCu# - 3 * splashSq#
+        splashTo# = 3 * splashSq# - 2 * splashCu#
+        splashOn# = splashCu# + splashT# - 2 * splashSq#
+        splashPan# = splashP0# * splashFrom# + splashP1# * splashTo# + splashLong# * splashV1# * (splashSq# - splashCu#)
+        LOGO_PAN# = splashPan# - splashLong# * splashV0# * splashOn#
+        SURFACE_PAN# = LOGO_PAN#
         ` the menu's frame only moves the logo on once the menu is open, which it is not yet
         logoFrame(game ms())
         gosub frame_menu_render
@@ -274,12 +315,14 @@ menu_run_splash:
         splashClicked = mouseClickAnywhere()
         if splashClicked then splashSkip = 1
         if splashSkip
-            ` skipped: the words are all there, with no more sounds
+            ` skipped: the words are all there, with no more sounds, and the camera is all the way down
             LOGO_PLAYED = 3
-            LOGO_START_MS = game ms() - splashLogoLong - LOGO_SPLASH_MS
+            LOGO_START_MS = game ms() - splashSettleLong - LOGO_SPLASH_MS
             exit
         endif
     loop
+    LOGO_PAN# = 0
+    SURFACE_PAN# = 0
     splashFadeStart = game ms()
     do
         splashT# = game ms() - splashFadeStart

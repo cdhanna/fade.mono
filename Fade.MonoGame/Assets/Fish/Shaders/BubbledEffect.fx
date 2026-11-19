@@ -34,6 +34,8 @@ struct VertexShaderOutput
 
 	// x is how hard the rim wobbles, 1 when it has settled, and more while it grows in.
 	// y is how far it has burst, from 0, whole, to 1, gone.
+	// z turns the shine around the bubble, in radians, and w makes the curve of it longer (more than 0) or
+	// shorter, so that bubbles side by side do not all shine the same. the bubbled fish leave them at 0.
 	float4 Custom2 : TEXCOORD2;
 };
 
@@ -83,9 +85,14 @@ float4 MainPS(VertexShaderOutput input) : COLOR
 	float near = saturate((d / bodyR - .75) / .25);
 	float fill = (.04 + near * near * .18) * inside;
 
-	// the shine, a curved stroke at the top left, and a dot under it
-	float shineArc = lineAt(d, bodyR * .74, max(pixel * 1.5, bodyR * .07)) * step(abs(a + 2.25), .45);
-	float shineDot = step(length(p - float2(-.5, -.12) * bodyR), max(pixel * .9, bodyR * .06));
+	// the shine, a curved stroke at the top left, and a dot under it. both turn with z, and w lengthens the stroke.
+	float shineTurn = input.Custom2.z;
+	float shineAt = a + 2.25 - shineTurn;
+	shineAt = abs(shineAt - 6.2832 * floor((shineAt + 3.14159) / 6.2832));
+	float shineArc = lineAt(d, bodyR * .74, max(pixel * 1.5, bodyR * .07)) * step(shineAt, .45 * (1 + input.Custom2.w));
+	float2 dotHome = float2(-.5, -.12);
+	float2 dotAt = float2(dotHome.x * cos(shineTurn) - dotHome.y * sin(shineTurn), dotHome.x * sin(shineTurn) + dotHome.y * cos(shineTurn));
+	float shineDot = step(length(p - dotAt * bodyR), max(pixel * .9, bodyR * .06));
 	float shine = max(shineArc, shineDot) * inside;
 
 	float3 color = lerp(float3(.8, .93, 1.0), rimColor, max(rim, near * .6));

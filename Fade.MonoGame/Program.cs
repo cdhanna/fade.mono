@@ -27,6 +27,7 @@ public class Program
     {
         SetVersionForGame();
         SetDemoForGame();
+        SetShowcaseForGame(args);
 
 #if FADE_CONTENT_HOTRELOAD
         // Debug desktop: compile the .fbasic from source at runtime and watch it, so the
@@ -241,6 +242,25 @@ public class Program
             if (attribute.Key == "SteamDemo" && attribute.Value == "1")
                 Environment.SetEnvironmentVariable("FISH_STEAM_DEMO", "1");
         }
+    }
+
+    // Showcase mode, for running the game on a stand at an event: FISH_SHOWCASE=1, or --showcase on
+    // the command line (which sets the variable). See SHOWCASE MODE in fish_headers_showcase.fbasic.
+    // The showcase forgets what every player found, so it keeps its preferences in a file of its
+    // own, prefs.showcase.json, beside prefs.json. The real save, which Steam Cloud carries
+    // between machines, is never read or written by it.
+    static void SetShowcaseForGame(string[] args)
+    {
+        foreach (var arg in args ?? Array.Empty<string>())
+        {
+            if (arg.TrimStart('-').Equals("showcase", StringComparison.OrdinalIgnoreCase))
+                Environment.SetEnvironmentVariable("FISH_SHOWCASE", "1");
+        }
+
+        var value = (Environment.GetEnvironmentVariable("FISH_SHOWCASE") ?? "").Trim().ToLowerInvariant();
+        if (value is "" or "0" or "false" or "no" or "off") return;
+        Environment.SetEnvironmentVariable("FADE_PREFS_FILE", "prefs.showcase.json");
+        Console.WriteLine("[showcase] showcase mode: saving to prefs.showcase.json");
     }
 
     // Steam, with the two things that the build decided for the leaderboards. Both are baked
@@ -546,6 +566,8 @@ public class Program
                         if (int.TryParse(value, out var catchUp) && catchUp >= 0) PerfKnobs.maxCatchUp = catchUp;
                         else options._unknown.Add(arg);
                         break;
+                    case "showcase":
+                        break; // read by SetShowcaseForGame, before this
                     case "slow-update":
                         if (double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var slowUpdate) && slowUpdate >= 0)
                             PerfKnobs.updateDelayMs = slowUpdate;

@@ -1,0 +1,353 @@
+goto routines_morecards_exit
+
+remstart
+    FIVE MORE CARDS. see fish_headers_morecards for the rules.
+    - rareCatchCount() is called by handle_combos before it judges the groups of a look, and rareCatchTimes()
+      for every fish that pops. see RARE CATCH.
+    - hardWorkTimes() is what qsGiveReward, qsRewardMoves, qsRewardMult and the words of a quest's reward
+      multiply by. see HARD WORK.
+    - doShuffle() and doBigSwap() are special moves, called by process_input. they stop the game while they play.
+    - "hopper" is a swap of startLiveMove's, which LIVE_MOVE_REACH makes go two cells. hopperSquidStops() and
+      hopperArc() are its parts.
+remend
+
+routines_morecards_exit:
+
+
+` ---------------------------------------------------------------------------------------------
+` RARE CATCH
+` ---------------------------------------------------------------------------------------------
+
+` how many there are of each of the seven kinds, as the look starts
+function rareCatchCount()
+    RARE_CATCH_PAID = 0
+    for rcK = 0 to 7
+        RARE_CATCH_COUNT(rcK) = 0
+    next
+    if CARDS(ABILITY_INDEX_RARE_CATCH).obtained = 0 then exitfunction
+    rcLast = CELL_COUNT - 1
+    for rcI = 0 to rcLast
+        rcV = CELLS(rcI).value
+        if rcV >= 1 and rcV <= 7 then RARE_CATCH_COUNT(rcV) = RARE_CATCH_COUNT(rcV) + 1
+    next
+endfunction
+
+` how many times as much a fish of this kind is worth, in RARE_CATCH_NOW. the card flashes the first time in a
+` look that it pays. the answer is left in a global: see the trap of a function's value in the middle of
+` handle_combos, in the notes on Fade Basic.
+function rareCatchTimes(rcKind)
+    RARE_CATCH_NOW = 1
+    if CARDS(ABILITY_INDEX_RARE_CATCH).obtained = 0 then exitfunction
+    if rcKind < 1 or rcKind > 7 then exitfunction
+    if RARE_CATCH_COUNT(rcKind) <= 0 then exitfunction
+    if RARE_CATCH_COUNT(rcKind) >= RARE_CATCH_UNDER then exitfunction
+    RARE_CATCH_NOW = RARE_CATCH_TIMES
+    if RARE_CATCH_PAID = 0
+        RARE_CATCH_PAID = 1
+        showPassiveUsed(ABILITY_INDEX_RARE_CATCH)
+    endif
+endfunction
+
+
+` ---------------------------------------------------------------------------------------------
+` HARD WORK
+` ---------------------------------------------------------------------------------------------
+
+` how many times over a quest pays
+function hardWorkTimes()
+    hwTimes = 1
+    if CARDS(ABILITY_INDEX_HARD_WORK).obtained then hwTimes = HARD_WORK_TIMES
+endfunction hwTimes
+
+` the moves of the game so far are cut to a quarter, in place of halved. like extinctHalveMoves, they come off
+` of the counter one at a time.
+function hardWorkQuarterMoves()
+    hwqHas = CURRENT_MOVE_COUNT - PENDING_FREE_MOVES
+    if hwqHas <= 0 then exitfunction
+    PENDING_FREE_MOVES = PENDING_FREE_MOVES + (hwqHas - hwqHas / 4)
+endfunction
+
+
+` ---------------------------------------------------------------------------------------------
+` SHUFFLE
+` ---------------------------------------------------------------------------------------------
+
+` can the fish in this cell be shuffled? not the diver, the cell under the squid, a gap, or a cell that a quest holds.
+function shuffleCanMove(scmI)
+    if CELLS(scmI).value <= 0 then exitfunction 0
+    if CELLS(scmI).value = TEX_DIVER then exitfunction 0
+    if scmI = SQUID_CELL then exitfunction 0
+    scmGap = tutorialIsGap(scmI)
+    if scmGap then exitfunction 0
+    scmLocked = questLocksCell(scmI)
+    if scmLocked then exitfunction 0
+endfunction 1
+
+` how many swaps of the board, of two cells side by side, would pop something. it stops counting at scpWant.
+function shuffleSwapsThatPop(scpWant)
+    scpFound = 0
+    scpNeed = getRequiredComboCount()
+    robotClearClaims()
+    scpLast = CELL_COUNT - 1
+    for scpI = 0 to scpLast
+        if scpFound < scpWant
+            scpOk = SHUFFLE_SPOT_OK(scpI)
+            if scpOk
+                if CELLS(scpI).coord.x < CELL_COLUMN_COUNT - 1
+                    scpJ = scpI + 1
+                    if SHUFFLE_SPOT_OK(scpJ)
+                        scpPops = robotSwapScore(scpI, scpJ, scpNeed)
+                        if scpPops > 0 then scpFound = scpFound + 1
+                    endif
+                endif
+                if CELLS(scpI).coord.y < CELL_ROW_COUNT - 1
+                    scpJ = scpI + CELL_COLUMN_COUNT
+                    if SHUFFLE_SPOT_OK(scpJ)
+                        scpPops = robotSwapScore(scpI, scpJ, scpNeed)
+                        if scpPops > 0 then scpFound = scpFound + 1
+                    endif
+                endif
+            endif
+        endif
+    next
+endfunction scpFound
+
+` every fish that can move goes to a new cell, picked from the board's stream. the kinds are tried first, on their
+` own, until the board has the swaps that it needs; then the same shuffle is made of the fish, with everything
+` that they carry. the fish fly to where they went. see SHUFFLE in fish_headers_morecards.
+function doShuffle(start as vec, dir as vec)
+    spawnCursorWake(start.x, start.y)
+
+    ` the cells that take part, and the kinds in them as they are now
+    shN = 0
+    shLast = CELL_COUNT - 1
+    for shI = 0 to shLast
+        SHUFFLE_FROM(shI) = shI
+        SHUFFLE_SPOT_OK(shI) = shuffleCanMove(shI)
+        if SHUFFLE_SPOT_OK(shI)
+            SHUFFLE_SPOTS(shN) = shI
+            SHUFFLE_KIND(shN) = CELLS(shI).value
+            shN = shN + 1
+        endif
+    next
+    if shN < 2 then exitfunction
+
+    ` the tries. each one is a shuffle of the kinds alone, from how they were, and its picks are kept.
+    shTry = 0
+    shDone = 0
+    while shDone = 0
+        shTry = shTry + 1
+        for shK = 0 to shN - 1
+            CELLS(SHUFFLE_SPOTS(shK)).value = SHUFFLE_KIND(shK)
+        next
+        shK = shN - 1
+        while shK > 0
+            shPick = random stream(RNG_BOARD, shK + 1)
+            SHUFFLE_PICK(shK) = shPick
+            shA = SHUFFLE_SPOTS(shK)
+            shB = SHUFFLE_SPOTS(shPick)
+            shV = CELLS(shA).value
+            CELLS(shA).value = CELLS(shB).value
+            CELLS(shB).value = shV
+            shK = shK - 1
+        endwhile
+        shPops = shuffleSwapsThatPop(SHUFFLE_SWAPS_LEAST)
+        if shPops >= SHUFFLE_SWAPS_LEAST then shDone = 1
+        if shTry >= SHUFFLE_TRIES then shDone = 1
+    endwhile
+
+    ` the kinds go back, and the picks of the last try are made again, with the whole of every fish
+    for shK = 0 to shN - 1
+        CELLS(SHUFFLE_SPOTS(shK)).value = SHUFFLE_KIND(shK)
+    next
+    shK = shN - 1
+    while shK > 0
+        shA = SHUFFLE_SPOTS(shK)
+        shB = SHUFFLE_SPOTS(SHUFFLE_PICK(shK))
+        if shA <> shB
+            shV = CELLS(shA).value
+            CELLS(shA).value = CELLS(shB).value
+            CELLS(shB).value = shV
+            swapCellStacks(shA, shB)
+            shF = SHUFFLE_FROM(shA)
+            SHUFFLE_FROM(shA) = SHUFFLE_FROM(shB)
+            SHUFFLE_FROM(shB) = shF
+        endif
+        shK = shK - 1
+    endwhile
+    for shK = 0 to shN - 1
+        updateCell(CELLS(SHUFFLE_SPOTS(shK)))
+    next
+
+    ` and they fly there, from the cells that they were in, rising up a little on the way
+    create basic tween TWEEN_SWAP_AX, 0, 1, SHUFFLE_TIME, 0
+    create basic tween SWAP_TWEEN_SFX, 0, 1, SHUFFLE_TIME, 0
+    set tween type SWAP_TWEEN_SFX, 1
+    shFirst = 1
+    while shFirst or (is tween done(TWEEN_SWAP_AX) < 1)
+        shFirst = 0
+        shT# = tweenVal(TWEEN_SWAP_AX)
+        shLift# = sin(shT# * 3.14159) * 0.35
+        for shK = 0 to shN - 1
+            shTo = SHUFFLE_SPOTS(shK)
+            shFrom = SHUFFLE_FROM(shTo)
+            shFromX# = getCellX(CELLS(shFrom).coord.x)
+            shFromY# = getCellY(CELLS(shFrom).coord.y)
+            shToX# = getCellX(CELLS(shTo).coord.x)
+            shToY# = getCellY(CELLS(shTo).coord.y)
+            position sprite CELLS(shTo).spriteId, shFromX# + (shToX# - shFromX#) * shT#, shFromY# + (shToY# - shFromY#) * shT#
+            size sprite CELLS(shTo).spriteId, CELL_ART_SIZE * (1 + shLift#), CELL_ART_SIZE * (1 + shLift#)
+        next
+        set sfx volume SFX_SWAP, tweenVal(SWAP_TWEEN_SFX)
+        collectInput()
+        updateBubbles()
+        sync
+    endwhile
+    for shK = 0 to shN - 1
+        size sprite CELLS(SHUFFLE_SPOTS(shK)).spriteId, CELL_ART_SIZE, CELL_ART_SIZE
+        updateCell(CELLS(SHUFFLE_SPOTS(shK)))
+    next
+
+    registerMove(1)
+endfunction
+
+
+` ---------------------------------------------------------------------------------------------
+` BIG SWAP
+` ---------------------------------------------------------------------------------------------
+
+` the line of the cursor trades places with the line next to it, the way that the move points. the two turn over
+` each other like a spit, the cursor's line coming to the front. see BIG SWAP in fish_headers_morecards.
+function doBigSwap(start as vec, dir as vec)
+    spawnCursorWake(start.x, start.y)
+    target as vec = addCoordinates(start, dir)
+    if target.x < 0 or target.x >= CELL_COLUMN_COUNT then exitfunction
+    if target.y < 0 or target.y >= CELL_ROW_COUNT then exitfunction
+
+    ` the cells of the two lines, in step: a column is as long as there are rows, and a row as there are columns
+    bsLen = CELL_COLUMN_COUNT
+    if dir.x <> 0 then bsLen = CELL_ROW_COUNT
+    for bsK = 0 to bsLen - 1
+        if dir.x <> 0
+            BIG_SWAP_A(bsK) = start.x + bsK * CELL_COLUMN_COUNT
+            BIG_SWAP_B(bsK) = target.x + bsK * CELL_COLUMN_COUNT
+        else
+            BIG_SWAP_A(bsK) = bsK + start.y * CELL_COLUMN_COUNT
+            BIG_SWAP_B(bsK) = bsK + target.y * CELL_COLUMN_COUNT
+        endif
+        order sprite CELLS(BIG_SWAP_A(bsK)).spriteId, ORDER_FISH + 1
+    next
+
+    bsCursorFromX# = getCellX(start.x)
+    bsCursorFromY# = getCellY(start.y)
+    bsCursorToX# = getCellX(target.x)
+    bsCursorToY# = getCellY(target.y)
+
+    create basic tween TWEEN_SWAP_AX, 0, 1, BIG_SWAP_TIME, 0
+    create basic tween SELECTION_TWEEN_PUNCH_ID, CELL_SIZE, CELL_SIZE * 1.5, BIG_SWAP_TIME, 50
+    set tween type SELECTION_TWEEN_PUNCH_ID, 1
+    create basic tween SWAP_TWEEN_SFX, 0, 1, BIG_SWAP_TIME, 0
+    set tween type SWAP_TWEEN_SFX, 1
+
+    bsFirst = 1
+    while bsFirst or (is tween done(TWEEN_SWAP_AX) < 1) or (is tween done(SELECTION_TWEEN_PUNCH_ID) < 1)
+        bsFirst = 0
+        bsT# = tweenVal(TWEEN_SWAP_AX)
+        ` around half of an ellipse: how far across it is, and how far out of the screen
+        bsAcross# = (1 - cos(bsT# * 3.14159)) / 2
+        bsOut# = sin(bsT# * 3.14159)
+        bsFront# = 1 + BIG_SWAP_FRONT# * bsOut#
+        bsBack# = 1 - BIG_SWAP_FRONT# * bsOut#
+        for bsK = 0 to bsLen - 1
+            bsA = BIG_SWAP_A(bsK)
+            bsB = BIG_SWAP_B(bsK)
+            bsAX# = getCellX(CELLS(bsA).coord.x)
+            bsAY# = getCellY(CELLS(bsA).coord.y)
+            bsBX# = getCellX(CELLS(bsB).coord.x)
+            bsBY# = getCellY(CELLS(bsB).coord.y)
+            position sprite CELLS(bsA).spriteId, bsAX# + (bsBX# - bsAX#) * bsAcross#, bsAY# + (bsBY# - bsAY#) * bsAcross#
+            position sprite CELLS(bsB).spriteId, bsBX# + (bsAX# - bsBX#) * bsAcross#, bsBY# + (bsAY# - bsBY#) * bsAcross#
+            size sprite CELLS(bsA).spriteId, CELL_ART_SIZE * bsFront#, CELL_ART_SIZE * bsFront#
+            size sprite CELLS(bsB).spriteId, CELL_ART_SIZE * bsBack#, CELL_ART_SIZE * bsBack#
+        next
+        position sprite SELECTION_SPRITE, bsCursorFromX# + (bsCursorToX# - bsCursorFromX#) * bsAcross#, bsCursorFromY# + (bsCursorToY# - bsCursorFromY#) * bsAcross#
+        scale sprite SELECTION_SPRITE, tweenVal(SELECTION_TWEEN_PUNCH_ID), tweenVal(SELECTION_TWEEN_PUNCH_ID)
+        set sfx volume SFX_SWAP, tweenVal(SWAP_TWEEN_SFX)
+        collectInput()
+        updateBubbles()
+        sync
+    endwhile
+
+    ` the fish really do trade places, with everything that they carry
+    for bsK = 0 to bsLen - 1
+        bsA = BIG_SWAP_A(bsK)
+        bsB = BIG_SWAP_B(bsK)
+        bsV = CELLS(bsA).value
+        CELLS(bsA).value = CELLS(bsB).value
+        CELLS(bsB).value = bsV
+        swapCellStacks(bsA, bsB)
+        order sprite CELLS(bsA).spriteId, ORDER_FISH
+        size sprite CELLS(bsA).spriteId, CELL_ART_SIZE, CELL_ART_SIZE
+        size sprite CELLS(bsB).spriteId, CELL_ART_SIZE, CELL_ART_SIZE
+        updateCell(CELLS(bsA))
+        updateCell(CELLS(bsB))
+    next
+    scale sprite SELECTION_SPRITE, CELL_SIZE, CELL_SIZE
+
+    registerMove(1)
+endfunction
+
+
+` ---------------------------------------------------------------------------------------------
+` HOPPER
+` ---------------------------------------------------------------------------------------------
+
+` the squid of the night, on the cell of the cursor or on the one two over, stops a hop
+function hopperSquidStops(hsDx, hsDy)
+    if TIDE_NIGHT = 0 then exitfunction 0
+    if SQUID_CELL < 0 then exitfunction 0
+    hsFrom = getCellIndex(SELECTION_POS)
+    if hsFrom = SQUID_CELL then exitfunction 1
+    hsWay as vec = {
+        x = hsDx * 2,
+        y = hsDy * 2
+    }
+    hsTo as vec = addCoordinates(SELECTION_POS, hsWay)
+    if hsTo.x < 0 or hsTo.x >= CELL_COLUMN_COUNT then exitfunction 0
+    if hsTo.y < 0 or hsTo.y >= CELL_ROW_COUNT then exitfunction 0
+    hsToI = getCellIndex(hsTo)
+    if hsToI = SQUID_CELL then exitfunction 1
+endfunction 0
+
+` how far along the hop is, from 0 to 1, and so how high: the fish that the cursor carries, and the cursor, go
+` over the fish between in an arc. stepLiveMove puts the sprites where the swap has them, and this lifts them.
+function hopperArc()
+    if LIVE_MOVE_HOPPED = 0 then exitfunction
+    haFromX# = getCellX(LIVE_MOVE_FROM_X)
+    haToX# = getCellX(LIVE_MOVE_TO_X)
+    haFromY# = getCellY(LIVE_MOVE_FROM_Y)
+    haToY# = getCellY(LIVE_MOVE_TO_Y)
+    haT# = 0
+    if LIVE_MOVE_DIR_X <> 0
+        haSpan# = haToX# - haFromX#
+        if haSpan# <> 0 then haT# = (tweenVal(TWEEN_SWAP_AX) - haFromX#) / haSpan#
+    else
+        haSpan# = haToY# - haFromY#
+        if haSpan# <> 0 then haT# = (tweenVal(TWEEN_SWAP_AY) - haFromY#) / haSpan#
+    endif
+    if haT# < 0 then haT# = 0
+    if haT# > 1 then haT# = 1
+    haUp# = sin(haT# * 3.14159)
+    haLift# = haUp# * HOPPER_LIFT# * CELL_SIZE
+    position sprite CELLS(LIVE_MOVE_A).spriteId, tweenVal(TWEEN_SWAP_AX), tweenVal(TWEEN_SWAP_AY) - haLift#
+    size sprite CELLS(LIVE_MOVE_A).spriteId, CELL_ART_SIZE * (1 + haUp# * 0.3), CELL_ART_SIZE * (1 + haUp# * 0.3)
+    position sprite SELECTION_SPRITE, tweenVal(TWEEN_SWAP_AX), tweenVal(TWEEN_SWAP_AY) - haLift#
+endfunction
+
+` the hop is over: the fish is its own size again
+function hopperLanded(hlA, hlB)
+    if LIVE_MOVE_HOPPED = 0 then exitfunction
+    LIVE_MOVE_HOPPED = 0
+    size sprite CELLS(hlA).spriteId, CELL_ART_SIZE, CELL_ART_SIZE
+    size sprite CELLS(hlB).spriteId, CELL_ART_SIZE, CELL_ART_SIZE
+endfunction

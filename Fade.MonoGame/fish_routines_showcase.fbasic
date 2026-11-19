@@ -1,0 +1,159 @@
+goto routines_showcase_exit
+
+remstart
+    SHOWCASE MODE. see fish_headers_showcase.
+remend
+
+` is this showcase mode? fish.fbasic does this before anything reads a pref, so that what the last player
+` found is forgotten before any of it is read.
+setup_showcase:
+    if is env set("FISH_SHOWCASE")
+        SHOWCASE = 1
+    endif
+    if SHOWCASE = 0 then return
+
+    ` the program was restarted for a new game. see showcase_new_game.
+    if is env set("FISH_SHOWCASE_NEW")
+        SHOWCASE_FRESH = 1
+        set env "FISH_SHOWCASE_NEW", ""
+    endif
+
+    showcaseForget()
+return
+
+
+` the main loop comes here on every frame. after a restart for a new game, the game starts straight away, the
+` way the very first game does: "New Game" on the main menu, with nothing seen yet. it waits a few frames of the
+` main menu first, the same as a player who picks it: started before the main loop has run, the game never came in.
+showcase_autostart:
+    if SHOWCASE_FRESH = 0 then return
+    if MENU_MODE <> MENU_MODE_MAIN then return
+    SHOWCASE_FRESH = SHOWCASE_FRESH + 1
+    if SHOWCASE_FRESH < SHOWCASE_START_FRAMES then return
+    SHOWCASE_FRESH = 0
+    gosub menu_start_game
+return
+
+
+` a new game is about to start. menu_start_game and menu_abandon_game come here first. every game in showcase
+` mode is a regular game, with the tutorial. the first game of a run of the program starts with what setup_showcase
+` forgot already; any game after that restarts the program, which forgets it all again, and starts the game
+` itself (showcase_autostart). this never returns then.
+showcase_new_game:
+    if SHOWCASE = 0 then return
+
+    ` the second half of a game that Ava was left in, in menu_start_game. that game has started already.
+    if PUZZLE_LEFT = 2 then return
+
+    OPTION_GAME_LENGTH = GAME_LENGTH_REGULAR
+    OPTION_GAME_ZEN = 0
+    OPTION_GAME_SEED = 0
+    OPTION_GAME_INTRO = 1
+
+    if SHOWCASE_PLAYED
+        set env "FISH_SHOWCASE_NEW", "1"
+        scRestarting = restart program()
+        if scRestarting
+            ` it happens at the start of the next frame. a couple of seconds, in case something holds it up.
+            scWait = 0
+            while scWait < 120
+                sync
+                scWait = scWait + 1
+            endwhile
+        endif
+
+        ` it did not happen (a test run never restarts). the game starts anyway, remembering what it remembers.
+        print "[showcase] the program did not restart, so this game keeps what the last one found"
+        set env "FISH_SHOWCASE_NEW", ""
+    endif
+    SHOWCASE_PLAYED = 1
+return
+
+routines_showcase_exit:
+
+
+` forget everything a player has found, and keep the options and the high scores. the options are the
+` sound, the music, fullscreen (1 to 3), the language, the water motion, the pop speed (17 to 19) and the
+` demo on the menu (22). the high scores are HISCORE_TABLE_COUNT tables, 100 numbers apart from HISCORE_PREF,
+` and their logs, 1000 numbers apart from HISCORE_LOG_PREF. everything else goes: the initials too, so the next
+` player is not offered the last one's.
+function showcaseForget()
+    begin pref batch
+    forget prefs 0, 0
+    forget prefs PREF_FULLSCREEN + 1, PREF_LANGUAGE - 1
+    forget prefs PREF_POP_SPEED + 1, PREF_DEMO - 1
+    forget prefs PREF_DEMO + 1, HISCORE_PREF - 1
+    scfHighEnd = HISCORE_PREF + HISCORE_TABLE_COUNT * 100
+    scfLogStart = HISCORE_LOG_PREF - 1
+    forget prefs scfHighEnd, scfLogStart
+    scfLogEnd = HISCORE_LOG_PREF + HISCORE_TABLE_COUNT * 1000
+    forget prefs scfLogEnd, 65535
+    end pref batch
+endfunction
+
+
+` the QR code of the pause menu, beside its list. frame_menu_render calls this on every frame. it is only there
+` on the pause page itself, not on the pages that open from it.
+function showcaseQrFrame()
+    if SHOWCASE = 0 then exitfunction
+    scqWant = 0
+    if MENU_MODE = MENU_MODE_PAUSE
+        if MENU_PAGE = MENU_PAGE_PAUSE then scqWant = 1
+    endif
+    ` the codec, the scores and the credits open over the pause page and leave MENU_PAGE as it was. they hide
+    ` the menu's chrome, and the code goes with it, the way the logo does.
+    if LOGO_CHROME = 0 then scqWant = 0
+
+    if SHOWCASE_QR_SPRITE = 0
+        if scqWant = 0 then exitfunction
+        showcaseQrMake()
+    endif
+
+    if scqWant = 0
+        hide sprite SHOWCASE_QR_SPRITE
+        hide text SHOWCASE_QR_TEXT_ID
+        showInfoBorder(SHOWCASE_QR_BORDER, 0)
+        exitfunction
+    endif
+
+    ` in the middle of the room to the right of the panel, level with the top of the panel, with "See on Steam"
+    ` over it. under it is where the angler's box is, in the tutorial.
+    scqPanelRight = (WORLD_WIDTH + MENU_WIDTH) / 2
+    scqRoom = WORLD_WIDTH - scqPanelRight
+    SHOWCASE_QR_X = scqPanelRight + (scqRoom - SHOWCASE_QR_SIZE) / 2
+    SHOWCASE_QR_Y = MENU_LIST_TOP - 8
+    position sprite SHOWCASE_QR_SPRITE, SHOWCASE_QR_X, SHOWCASE_QR_Y
+    layoutInfoBorder(SHOWCASE_QR_BORDER, SHOWCASE_QR_X - 1, SHOWCASE_QR_Y - 1, SHOWCASE_QR_SIZE + 2, SHOWCASE_QR_SIZE + 2)
+    set text position SHOWCASE_QR_TEXT_ID, SHOWCASE_QR_X + SHOWCASE_QR_SIZE / 2, SHOWCASE_QR_Y - 22
+
+    scqAlpha = 255 * MENU_CHROME_ALPHA#
+    set sprite alpha SHOWCASE_QR_SPRITE, scqAlpha
+    set text alpha SHOWCASE_QR_TEXT_ID, scqAlpha
+    colorInfoBorder(SHOWCASE_QR_BORDER, rgb(64, 128, 255, 200 * MENU_CHROME_ALPHA#))
+    show sprite SHOWCASE_QR_SPRITE
+    show text SHOWCASE_QR_TEXT_ID
+    showInfoBorder(SHOWCASE_QR_BORDER, 1)
+endfunction
+
+
+` the code, its outline and "See on Steam" over it, the first time that the pause menu wants them
+function showcaseQrMake()
+    texture reserve texture id(SHOWCASE_QR_TEX), "Fish/Textures/Showcase/SteamQr"
+
+    reserve sprite id(SHOWCASE_QR_SPRITE)
+    sprite SHOWCASE_QR_SPRITE, 0, 0, SHOWCASE_QR_TEX
+    set sprite offset SHOWCASE_QR_SPRITE, 0, 0
+    order sprite SHOWCASE_QR_SPRITE, ORDER_MENU_PANEL
+    set sprite render target SHOWCASE_QR_SPRITE, TARGET_MENU
+
+    SHOWCASE_QR_BORDER = createMenuBorder(ORDER_MENU_PANEL + 1)
+
+    reserve text id(SHOWCASE_QR_TEXT_ID)
+    text loc SHOWCASE_QR_TEXT_ID, 0, 0, SCORE_FONT, "menu.demo.store"
+    set text offset SHOWCASE_QR_TEXT_ID, .5, 0
+    size text y SHOWCASE_QR_TEXT_ID, 16
+    color text SHOWCASE_QR_TEXT_ID, rgb(255, 255, 255)
+    enable text drop shadow SHOWCASE_QR_TEXT_ID, 1, -1, rgb(64, 128, 255)
+    order text SHOWCASE_QR_TEXT_ID, ORDER_MENU_TEXT
+    set text render target SHOWCASE_QR_TEXT_ID, TARGET_MENU
+endfunction

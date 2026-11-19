@@ -107,10 +107,26 @@ public class TextureSystem
         for (var i = 0; i < textures.Count; i++)
         {
             var tex = textures[i];
+            // A region of an atlas holds a copy of its page's watched asset. Refreshing that copy too
+            // unloaded the page's new texture (the content manager shares one per asset) and loaded
+            // another, once per region: every picture of the atlas then drew a disposed texture, as a
+            // black box, after the atlas was rebuilt while the game was open. Only the page reloads.
+            if (tex.atlasPageId != 0) continue;
             if (tex.watchedTexture.assetName != null && GameSystem.game.ContentWatcher.TryRefreshAsset(ref tex.watchedTexture))
             {
                 textures[i] = tex;
             }
+        }
+
+        // and each region takes whatever its page has now
+        for (var i = 0; i < textures.Count; i++)
+        {
+            var tex = textures[i];
+            if (tex.atlasPageId == 0 || !_map.TryGetValue(tex.atlasPageId, out var pageIndex)) continue;
+            var page = textures[pageIndex];
+            if (ReferenceEquals(tex.watchedTexture.Asset, page.watchedTexture.Asset)) continue;
+            tex.watchedTexture = page.watchedTexture;
+            textures[i] = tex;
         }
 #endif
     }

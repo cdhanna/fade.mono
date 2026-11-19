@@ -223,11 +223,18 @@ namespace Fade.MonoGame.Core
             _scrollWheelValue = mouse.ScrollWheelValue;
             _horizontalScrollWheelValue = mouse.HorizontalScrollWheelValue;
 
+            // Tab moves ImGui's keyboard focus to the next editable field of the window that was clicked
+            // last. A game that uses Tab (the fish game's info key) would then lose the keyboard to a debug
+            // window, because Game1 blanks the keys while ImGui wants them. So ImGui only hears Tab while
+            // it is already being typed into, where Tab still goes from one field to the next.
+            var imguiTyping = io.WantTextInput;
             foreach (var key in _allKeys)
             {
                 if (TryMapKeys(key, out ImGuiKey imguikey))
                 {
-                    io.AddKeyEvent(imguikey, keyboard.IsKeyDown(key));
+                    var down = keyboard.IsKeyDown(key);
+                    if (key == Keys.Tab && !imguiTyping) down = false;
+                    io.AddKeyEvent(imguikey, down);
                 }
             }
 

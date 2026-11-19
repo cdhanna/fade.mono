@@ -284,6 +284,46 @@ setup_abilities:
         stackable = 0
     }
 
+    ` see EXTRA HOT in fish_headers_hot. it is dealt, and taken once.
+    CARDS(ABILITY_INDEX_EXTRA_HOT) = {
+        obtained = 0
+        abilityType = ABILITY_TYPE_PASSIVE
+        stackable = 0
+    }
+
+    ` see FIVE MORE CARDS in fish_headers_morecards. they are all dealt.
+    CARDS(ABILITY_INDEX_RARE_CATCH) = {
+        obtained = 0
+        abilityType = ABILITY_TYPE_PASSIVE
+        stackable = 0
+    }
+    CARDS(ABILITY_INDEX_HARD_WORK) = {
+        obtained = 0
+        abilityType = ABILITY_TYPE_PASSIVE
+        stackable = 0
+    }
+    CARDS(ABILITY_INDEX_MOVE_SHUFFLE) = {
+        obtained = 0
+        abilityType = ABILITY_TYPE_MOVE
+        stackable = 0
+        moveClock = 7
+        moveValue = [MOVE_SHUFFLE]
+    }
+    CARDS(ABILITY_INDEX_MOVE_BIG_SWAP) = {
+        obtained = 0
+        abilityType = ABILITY_TYPE_MOVE
+        stackable = 0
+        moveClock = 5
+        moveValue = [MOVE_BIG_SWAP]
+    }
+    CARDS(ABILITY_INDEX_MOVE_HOPPER) = {
+        obtained = 0
+        abilityType = ABILITY_TYPE_MOVE
+        stackable = 0
+        moveClock = 4
+        moveValue = [MOVE_HOPPER]
+    }
+
     ` the names and descriptions, in the language of the game
     loadCardStrings()
 
@@ -309,7 +349,7 @@ setup_ability_selection:
     reserve text id(ABILITY_SELECT_LABEL_TEXT_ID)
     reserve tween id(ABILITY_SELECT_LABEL_FADE_TWEEN_ID)
 
-    text loc ABILITY_SELECT_LABEL_TEXT_ID, WORLD_WIDTH / 2, 64, SCORE_FONT, "ability.title.select"
+    text loc ABILITY_SELECT_LABEL_TEXT_ID, WORLD_WIDTH / 2, UPGRADE_TITLE_Y, SCORE_FONT, "ability.title.select"
     sizeShopTitle(ABILITY_SELECT_LABEL_TEXT_ID)
     enable text drop shadow ABILITY_SELECT_LABEL_TEXT_ID, 2, -2, rgb(64, 128, 255)
     set text alpha ABILITY_SELECT_LABEL_TEXT_ID, 0
@@ -389,6 +429,9 @@ setup_ability_selection:
         ` the texture gets swapped for the art of whichever card is being offered.
         sprite a.artSpriteId, 0, 84, TEX_PIXEL
         color sprite a.artSpriteId, rgb(64, 128, 255, 90)
+        if CARD_ART_COLOR
+            color sprite a.artSpriteId, rgb(255, 255, 255, 140) `see THE ART IN COLOUR in fish_headers
+        endif
         order sprite a.artSpriteId, ORDER_ABILITY_ART
 
         text a.titleTextId, 0, 8, SCORE_FONT, "title"
@@ -776,6 +819,9 @@ bind_ability_choices:
         ABILITY_CHOICES(i) = a
     next
 
+    ` with the card bubbles, the cards are bubbles and the panel under them. see fish_headers_cardbubble.
+    gosub card_bubble_bound
+
     ` the line that deals new cards says what the next time costs. see THE REROLL in fish_headers.
     rerollsGone = 0
     if UPGRADE_REROLLS >= UPGRADE_REROLL_MAX then rerollsGone = 1
@@ -784,6 +830,10 @@ bind_ability_choices:
         set text UPGRADE_REROLL_TEXT_ID, loc$("ability.reroll.none")
     else
         set text UPGRADE_REROLL_TEXT_ID, loc$("ability.reroll.cost", "moves", getRerollCost())
+        ` under a card bubble's line it is only a word: the panel says the price. see fish_headers_cardbubble.
+        if CARD_BUBBLES
+            set text UPGRADE_REROLL_TEXT_ID, loc$("upgrade.reroll.label")
+        endif
     endif
 
     ` with the "open book" card there is nothing to deal for, and the line opens the book. see THE BOOK in fish_headers_fast.
@@ -791,7 +841,10 @@ bind_ability_choices:
         set text UPGRADE_REROLL_TEXT_ID, loc$("ability.reroll.book")
     endif
     ` sized again for its new words, which in some languages are long. see fish_routines_upgrade.
-    size text max UPGRADE_REROLL_TEXT_ID, 160, 20
+    size text max UPGRADE_REROLL_TEXT_ID, 144, 20
+    if CARD_BUBBLES
+        size text max UPGRADE_REROLL_TEXT_ID, 140, 16
+    endif
 return
 
 
@@ -813,9 +866,21 @@ reroll_ability_choices:
     for i = 0 to choiceCount
         CARD_CHOICE_OLD(i) = CARD_CHOICE_INDEXES(i)
     next
+
+    ` the card bubbles all go up and out of sight first, and the new ones drift up from below
+    if CARD_BUBBLES
+        cbLeaveLines = 0 `the lines stay for the new deal
+        gosub card_bubble_leave_all
+    endif
+
     UPGRADE_REROLLING = 1
     gosub bind_ability_choices
     UPGRADE_REROLLING = 0
+
+    if CARD_BUBBLES
+        gosub card_bubble_deal
+        return
+    endif
 
     for i = 0 to choiceCount
         rerollX = get local transform x(ABILITY_CHOICES(i).transformId)
@@ -834,6 +899,16 @@ handle_ability_selection:
 
     ` let a swap that is playing out finish first, so that it is not left hanging behind the cards
     if LIVE_MOVE_ACTIVE then return
+
+    ` THE CUE: the round bar says that the round is done before the upgrade screen comes. see fish_headers_cardbubble.
+    if CARD_BUBBLES
+        if ROUND_CUE_DONE = 0
+            if ROUND_CUE_ON = 0
+                gosub round_cue_start
+            endif
+            return
+        endif
+    endif
     REQUEST_ABILITY_SELECTION = 0
 
     ` the first one of a game that had the tutorial starts with only the angler, and no cards. see
@@ -872,6 +947,9 @@ handle_ability_selection:
 
     ` the screen where a move gets put in a slot changes the title
     set text loc ABILITY_SELECT_LABEL_TEXT_ID, "ability.title.select"
+    if CARD_BUBBLES
+        set text loc ABILITY_SELECT_LABEL_TEXT_ID, "upgrade.title.pop" `see fish_headers_cardbubble
+    endif
     sizeShopTitle(ABILITY_SELECT_LABEL_TEXT_ID)
 
     ` set the ability choices. there is one more of them with the "deep pockets" card. choiceCount is
@@ -891,6 +969,7 @@ handle_ability_selection:
     UPGRADE_REROLLS = 0
     UPGRADE_REROLLING = 0
     gosub bind_ability_choices
+    gosub card_bubble_open
 
     ` the cards are there from the start, because the wave of bubbles is what brings them in.
     ` the selected one is a little bigger than the rest.
@@ -921,7 +1000,7 @@ handle_ability_selection:
     create basic tween ABILITY_SELECT_LABEL_FADE_TWEEN_ID, 1, 1, 1, 0
 
     free tween id(titleDropTweenId)
-    create basic tween titleDropTweenId, 64, 64, 1, 0
+    create basic tween titleDropTweenId, UPGRADE_TITLE_Y, UPGRADE_TITLE_Y, 1, 0
 
     ` the lines underneath the cards: one takes none of them, and one deals new ones
     UPGRADE_SKIP_SELECTED = 0
@@ -949,6 +1028,7 @@ handle_ability_selection:
     TRANSITION_TO_MENU = 1
     gosub menu_transition
     TRANSITION_FOR_UPGRADE = 0
+    gosub card_bubble_rise_bg `bubbles drift up behind it as it settles. see fish_headers_cardbubble.
     hide sprite INTRO_DIM_SPRITE
     gosub shop_greet
 
@@ -981,24 +1061,62 @@ handle_ability_selection:
         skipWas = UPGRADE_SKIP_SELECTED
         rowWas = UPGRADE_ROW_PICK
         skipLeft = 0
-        if UPGRADE_SKIP_SELECTED
-            if dir < 0
-                if rowWas = 0 then UPGRADE_ROW_PICK = 1
-                if rowWas = 2 then UPGRADE_ROW_PICK = 0
-            endif
-            if dir > 0
-                if rowWas = 1 then UPGRADE_ROW_PICK = 0
-                if rowWas = 0 then UPGRADE_ROW_PICK = 2
-            endif
-            dir = 0
-            if new action down(ACT_UP)
-                UPGRADE_SKIP_SELECTED = 0
-                skipLeft = 1
+        if CARD_BUBBLES
+            ` THE COLUMN. with the card bubbles, the lines are a column at the left of the cards (see
+            ` fish_headers_cardbubble). left from the first card, or down from any card, goes into it, at take
+            ` nothing, in the middle. up and down go along it, and right comes back to the card. up does not
+            ` take a line, the way that it takes a card. right from the last card stays there: it does not go
+            ` round to the first, so that the column is plainly at one end.
+            if UPGRADE_SKIP_SELECTED
+                colSlot = cbLineSlot(rowWas)
+                if new action down(ACT_UP)
+                    if colSlot > 0 then colSlot = colSlot - 1
+                    skipLeft = 1
+                endif
+                if new action down(ACT_DOWN)
+                    if colSlot < 2 then colSlot = colSlot + 1
+                endif
+                UPGRADE_ROW_PICK = cbLineAt(colSlot)
+                if dir > 0
+                    UPGRADE_SKIP_SELECTED = 0
+                    skipLeft = 1
+                endif
+                dir = 0
+            else
+                colIn = 0
+                if new action down(ACT_DOWN) then colIn = 1
+                if dir < 0
+                    if ABILITY_SELECTION_INDEX = 0 then colIn = 1
+                endif
+                if dir > 0
+                    if ABILITY_SELECTION_INDEX = choiceCount then dir = 0
+                endif
+                if colIn
+                    UPGRADE_SKIP_SELECTED = 1
+                    UPGRADE_ROW_PICK = 0
+                    dir = 0
+                endif
             endif
         else
-            if new action down(ACT_DOWN)
-                UPGRADE_SKIP_SELECTED = 1
-                UPGRADE_ROW_PICK = 0
+            if UPGRADE_SKIP_SELECTED
+                if dir < 0
+                    if rowWas = 0 then UPGRADE_ROW_PICK = 1
+                    if rowWas = 2 then UPGRADE_ROW_PICK = 0
+                endif
+                if dir > 0
+                    if rowWas = 1 then UPGRADE_ROW_PICK = 0
+                    if rowWas = 0 then UPGRADE_ROW_PICK = 2
+                endif
+                dir = 0
+                if new action down(ACT_UP)
+                    UPGRADE_SKIP_SELECTED = 0
+                    skipLeft = 1
+                endif
+            else
+                if new action down(ACT_DOWN)
+                    UPGRADE_SKIP_SELECTED = 1
+                    UPGRADE_ROW_PICK = 0
+                endif
             endif
         endif
 
@@ -1014,6 +1132,13 @@ handle_ability_selection:
             upMsH = CARD_HEIGHT * upMsScale#
             upMsX = get local transform x(upMsT) - upMsW / 2
             upMsY = get local transform y(upMsT)
+            ` a card bubble is hit around where it rests, so that its bobbing does not flicker the hover
+            if CARD_BUBBLES
+                upMsW = CB_BODY_D + 12
+                upMsH = upMsW
+                upMsX = CB_REST_X#(upMsI) - upMsW / 2
+                upMsY = CB_REST_Y#(upMsI) - upMsH / 2
+            endif
             upMsOn = mouseHover(upMsX, upMsY, upMsW, upMsH)
             upMsHit = mouseClick(upMsX, upMsY, upMsW, upMsH)
             if upMsOn + upMsHit > 0 then upMsCard = upMsI
@@ -1039,8 +1164,19 @@ handle_ability_selection:
                 upMsX = UPGRADE_DROP_X
             endif
             upMsX = upMsX - upMsW / 2
-            upMsOn = mouseHover(upMsX, UPGRADE_SKIP_Y - 3, upMsW, 26)
-            upMsHit = mouseClick(upMsX, UPGRADE_SKIP_Y - 3, upMsW, 26)
+            upMsY = UPGRADE_SKIP_Y - 3
+            upMsH = 26
+            ` a line that is a card bubble is its round bubble and the words under it
+            if CARD_BUBBLES
+                upMsW = CB_LINE_D + 8
+                upMsH = upMsW
+                upMsX = cbLineX(upMsI)
+                upMsX = upMsX - upMsW / 2
+                upMsY = cbLineY(upMsI)
+                upMsY = upMsY - upMsH / 2
+            endif
+            upMsOn = mouseHover(upMsX, upMsY, upMsW, upMsH)
+            upMsHit = mouseClick(upMsX, upMsY, upMsW, upMsH)
             if upMsOn + upMsHit > 0 then upMsRow = upMsI
             if upMsHit then upMsPick = 1
         next
@@ -1054,7 +1190,7 @@ handle_ability_selection:
         rowWasX = UPGRADE_SKIP_X
         if rowWas = 1 then rowWasX = UPGRADE_REROLL_X
         if rowWas = 2 then rowWasX = UPGRADE_DROP_X
-        if UPGRADE_SKIP_SELECTED = skipWas
+        if UPGRADE_SKIP_SELECTED = skipWas and CARD_BUBBLES = 0
             if UPGRADE_ROW_PICK <> rowWas
                 spawnWakeBubbles(rowWasX - 60, UPGRADE_SKIP_Y, 120, 20, 8, rgb(255, 255, 255), ORDER_OVERLAY_BUBBLES)
             endif
@@ -1063,7 +1199,9 @@ handle_ability_selection:
         if UPGRADE_SKIP_SELECTED <> skipWas
             ` the outline leaves some bubbles behind on whatever it was around
             if skipWas
-                spawnWakeBubbles(rowWasX - 60, UPGRADE_SKIP_Y, 120, 20, 8, rgb(255, 255, 255), ORDER_OVERLAY_BUBBLES)
+                if CARD_BUBBLES = 0
+                    spawnWakeBubbles(rowWasX - 60, UPGRADE_SKIP_Y, 120, 20, 8, rgb(255, 255, 255), ORDER_OVERLAY_BUBBLES)
+                endif
             else
                 spawnWakeBubbles(tweenVal(ABILITY_SELECTION_INDICATOR_TWEEN_ID) - CARD_WIDTH / 2, CARD_TOP, CARD_WIDTH, CARD_HEIGHT, 10, rgb(255, 255, 255), ORDER_OVERLAY_BUBBLES)
             endif
@@ -1072,7 +1210,7 @@ handle_ability_selection:
             for i = 0 to choiceCount
                 scale# = .95
                 if i = ABILITY_SELECTION_INDEX and UPGRADE_SKIP_SELECTED = 0 then scale# = 1.05
-                create basic tween ABILITY_CHOICES(i).sizeTweenId, get local transform scale x(ABILITY_CHOICES(i).transformId), scale#, 200, 0
+                create basic tween ABILITY_CHOICES(i).sizeTweenId, tweenVal(ABILITY_CHOICES(i).sizeTweenId), scale#, 200, 0
             next
         endif
 
@@ -1095,7 +1233,7 @@ handle_ability_selection:
             for i = 0 to choiceCount
                 scale# = .95
                 if (i = ABILITY_SELECTION_INDEX) then scale# = 1.05
-                create basic tween ABILITY_CHOICES(i).sizeTweenId, get local transform scale x(ABILITY_CHOICES(i).transformId), scale#, 200, 0
+                create basic tween ABILITY_CHOICES(i).sizeTweenId, tweenVal(ABILITY_CHOICES(i).sizeTweenId), scale#, 200, 0
             next
         endif
 
@@ -1131,6 +1269,12 @@ handle_ability_selection:
                             UPGRADE_SKIP_SELECTED = 0
                         endif
                     else
+                        rerollCan = 1
+                        if UPGRADE_REROLLS >= UPGRADE_REROLL_MAX then rerollCan = 0
+                        if FAST_RUNG > 0 then rerollCan = 0
+                        if rerollCan = 0
+                            cbSoundDeny() `see THE SOUNDS in fish_headers_cardbubble
+                        endif
                         gosub reroll_ability_choices
                     endif
                 endif
@@ -1145,6 +1289,8 @@ handle_ability_selection:
                         gosub handle_passive_drop
                         shopShow(1)
                         upgradePicked = DROP_DONE
+                    else
+                        cbSoundDeny()
                     endif
                 endif
             endif
@@ -1165,7 +1311,21 @@ handle_ability_selection:
 
                 ` the bubble that the pick uses pops, on the card, before anything else. see THE PIPS.
                 if bookTaken < 0
-                    gosub pop_card_pips
+                    if CARD_BUBBLES
+                        gosub card_bubble_pick
+                    else
+                        gosub pop_card_pips
+                    endif
+                endif
+            endif
+
+            ` taking nothing sends the card bubbles up and away
+            if CARD_BUBBLES
+                if UPGRADE_SKIP_SELECTED
+                    if UPGRADE_ROW_PICK = 0
+                        cbLeaveLines = 1
+                        gosub card_bubble_leave_all
+                    endif
                 endif
             endif
 
@@ -1200,6 +1360,10 @@ handle_ability_selection:
                 endcase
             endselect
 
+            ` the new passive or move arrives in its row once the screen has gone. see THE ARRIVAL in
+            ` fish_headers_cardbubble.
+            gosub card_arrival_hold
+
 
 
             ` the upgrade screen fades away, just as it is, and the game comes back
@@ -1213,6 +1377,7 @@ handle_ability_selection:
             hide text UPGRADE_REROLL_TEXT_ID
             hide text UPGRADE_DROP_TEXT_ID
             UPGRADE_SKIP_SELECTED = 0
+            CB_CARDS_UP = 0 `no cards to ask Ava about until the next deal. see THE CARDS in fish_headers_shop.
             guideOff()
 
             ` none of it is being drawn any more, so it can all be put away
@@ -1234,6 +1399,8 @@ handle_ability_selection:
             ` the bar of the round's progress was held full all this time. now it starts on the next round.
             ` this is a routine in fish_routines, because it has to come after the score bar is declared
             gosub advance_score_bar
+            gosub card_arrival_start
+            gosub round_cue_end
 
             exit
         endif
@@ -1261,6 +1428,7 @@ pop_card_pips:
         if pipPopLeft > 0
             if pipPopLeft <= CARD_PIP_MAX
                 pipPopUse = CARD_USE_PIPS(pipPopCard * CARD_PIP_MAX + pipPopLeft - 1)
+                if CARD_BUBBLES then pipPopUse = CB_USE_PIPS(pipPopLeft - 1) `the panel has the pips, with the card bubbles
             endif
         endif
     endif
@@ -1274,6 +1442,7 @@ pop_card_pips:
         if pipPopEmpty > 0
             if pipPopEmpty <= CARD_PIP_MAX
                 pipPopSlot = CARD_SLOT_PIPS(pipPopCard * CARD_PIP_MAX + pipPopEmpty - 1)
+                if CARD_BUBBLES then pipPopSlot = CB_SLOT_PIPS(pipPopEmpty - 1)
             endif
         endif
     endif
@@ -1298,13 +1467,18 @@ pop_card_pips:
                 ` and bursts. the rim is a little too big, and shrinks back to its size.
                 if pipPopBurst = 0
                     pipPopBurst = 1
+                    ` with the card bubbles, the bubble that is taken makes the sound, so the pip is quiet
                     if pipPopUse >= 0
                         color sprite pipPopUse, CARD_PIP_DIM
-                        playBubblePop(sprite x(pipPopUse), 2, .7)
+                        if CARD_BUBBLES = 0
+                            playBubblePop(sprite x(pipPopUse), 2, .7)
+                        endif
                     endif
                     if pipPopSlot >= 0
                         color sprite pipPopSlot, CARD_PIP_DIM
-                        playBubblePop(sprite x(pipPopSlot), 3, .6)
+                        if CARD_BUBBLES = 0
+                            playBubblePop(sprite x(pipPopSlot), 3, .6)
+                        endif
                     endif
                 endif
                 pipPopAfter# = pipPopAgeF# - PIP_POP_SWELL_MS
@@ -1402,7 +1576,10 @@ frame_ability_selection:
 
         ` the faint outline of the card goes around wherever the card is now. the card grows down and
         ` out from its top middle. the numbers are whole pixels, so that every side of it shows.
-        if scale# > .02
+        cardOutline = 0
+        if scale# > .02 then cardOutline = 1
+        if CARD_BUBBLES then cardOutline = 0 `a bubble has a rim of its own
+        if cardOutline
             cardW = CARD_WIDTH * scale# + .5
             cardH = CARD_HEIGHT * scale# + .5
             cardX = get local transform x(ABILITY_CHOICES(i).transformId) - cardW / 2
@@ -1420,8 +1597,13 @@ frame_ability_selection:
     cursorH = CARD_HEIGHT * scale# + 4
     layoutInfoBorder(ABILITY_CURSOR, tweenVal(ABILITY_SELECTION_INDICATOR_TWEEN_ID) - cursorW / 2, CARD_TOP - 2, cursorW, cursorH)
 
-    ` or it is around the line underneath the cards, that takes none of them
-    if UPGRADE_SKIP_SELECTED
+    ` or it is around the line underneath the cards, that takes none of them. the card bubbles and their
+    ` lines show that they are highlighted by themselves, so then the outline is kept off of the screen. it
+    ` is laid out and not hidden, because the pages that come up over this lay it out again after this.
+    if CARD_BUBBLES
+        layoutInfoBorder(ABILITY_CURSOR, -100, -100, 4, 4)
+    endif
+    if UPGRADE_SKIP_SELECTED and CARD_BUBBLES = 0
         if UPGRADE_ROW_PICK = 1
             ` the words of this line change with the price, so the outline is as wide as they are, and no narrower than it used to be
             rerollBoxW = get text size x(UPGRADE_REROLL_TEXT_ID) + 16
@@ -1438,6 +1620,9 @@ frame_ability_selection:
     ` it pulses the same way that the info mode cursor does
     abilityPulse# = .8 + .2 * sin(game ms() * .006)
     colorInfoBorder(ABILITY_CURSOR, rgb(255, 255, 255, 255 * abilityFade# * abilityPulse#))
+
+    ` the card bubbles, and the panel under them. see fish_headers_cardbubble.
+    gosub frame_card_bubbles
 
 return
 
@@ -1832,6 +2017,18 @@ function loadCardStrings()
     CARDS(ABILITY_INDEX_TOLERANCE).desc$ = loc$("ability.tolerance.desc")
     CARDS(ABILITY_INDEX_MOONLIGHT).name$ = loc$("ability.moonlight.name")
     CARDS(ABILITY_INDEX_MOONLIGHT).desc$ = loc$("ability.moonlight.desc")
+    CARDS(ABILITY_INDEX_EXTRA_HOT).name$ = loc$("ability.extra_hot.name")
+    CARDS(ABILITY_INDEX_EXTRA_HOT).desc$ = loc$("ability.extra_hot.desc2")
+    CARDS(ABILITY_INDEX_RARE_CATCH).name$ = loc$("ability.rare_catch.name")
+    CARDS(ABILITY_INDEX_RARE_CATCH).desc$ = loc$("ability.rare_catch.desc", "count", RARE_CATCH_UNDER, "mult", RARE_CATCH_TIMES)
+    CARDS(ABILITY_INDEX_HARD_WORK).name$ = loc$("ability.hard_work.name")
+    CARDS(ABILITY_INDEX_HARD_WORK).desc$ = loc$("ability.hard_work.desc")
+    CARDS(ABILITY_INDEX_MOVE_SHUFFLE).name$ = loc$("ability.shuffle.name")
+    CARDS(ABILITY_INDEX_MOVE_SHUFFLE).desc$ = loc$("ability.shuffle.desc", "swaps", SHUFFLE_SWAPS_LEAST)
+    CARDS(ABILITY_INDEX_MOVE_BIG_SWAP).name$ = loc$("ability.big_swap.name")
+    CARDS(ABILITY_INDEX_MOVE_BIG_SWAP).desc$ = loc$("ability.big_swap.desc")
+    CARDS(ABILITY_INDEX_MOVE_HOPPER).name$ = loc$("ability.hopper.name")
+    CARDS(ABILITY_INDEX_MOVE_HOPPER).desc$ = loc$("ability.hopper.desc")
 endfunction
 
 ` how many cards the upgrade screen offers. see DEEP POCKETS in fish_headers.

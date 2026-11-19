@@ -8,8 +8,8 @@ global SCORE_POS as vec = {
 }
 
 
-global dim CARDS(41) as ability
-global CARD_LENGTH = 41
+global dim CARDS(47) as ability
+global CARD_LENGTH = 47
 
 global CURRENT_MOVE_COUNT = 0
 global MOVE_COUNT_TEXT_ID
@@ -559,8 +559,8 @@ global OVERFLOW_POINTS = 0 `how many points are in the one that is being filled
 global OVERFLOW_NEED = 0 `and how many it takes
 
 ` HOW LONG A ROUND IS. round n needs SCORE_ROUND_BASE * n ^ SCORE_ROUND_POWER# points, and from the round after
-` SCORE_ROUND_RAMP_FROM on, SCORE_ROUND_RAMP_PERCENT more of that for every round past it: 400, 1130, 2080, 3200,
-` 4830, then 18720 for round 10, 81570 for round 20, and 202440 for round 30. getRoundSpan, in fish_funcs,
+` SCORE_ROUND_RAMP_FROM on, SCORE_ROUND_RAMP_PERCENT more of that for every round past it: 10000, 16250, 21580,
+` 26390, 32390, then 65150 for round 10, 146550 for round 20, and 248720 for round 30. getRoundSpan, in fish_funcs,
 ` works it out. the base is how long the first round is, and it scales every round. the power is how much steeper
 ` the later rounds get: at 1 every round adds the same amount, and at 2 they pull away fast. it wants to grow about
 ` as fast as what a move scores does, so that the upgrades keep coming at a steady pace.
@@ -570,10 +570,17 @@ global OVERFLOW_NEED = 0 `and how many it takes
 ` 10 of seed 4321, where the swap before it set off enough to fill the whole of the next round. at 12 percent it
 ` took 10 to 144, because with the rounds that much longer the bar was never overfilled, and the multiplier
 ` stayed low. the bot keeps its streak worse than a person does, so a person's game sits between the two.
-global SCORE_ROUND_BASE = 400
-global SCORE_ROUND_POWER# = 1.5
+` THE LONGER ROUNDS (Chris, 2026-11-18: "rounds are too quick", all of them; he wants about 25 to 40 moves a round).
+` at 400, 1.5 and 8 the bot took 1 to 15 moves a round up to round 9. the moves that score most come late, so the
+` base went up a lot (it is most of how long the first rounds are) and the power and ramp came down (the late
+` rounds already took long enough): at 10000, .7 and 5 the bot takes about 15 to 40 moves a round, all game
+` long, on seeds 4321, 2026 and 99 (on 777 it gets stuck late, which is the bot's play, not the curve). a
+` person plays better than the bot, so a person's rounds will be a little shorter. the bot's numbers are
+` printed with FISH_BALANCE_BASE, _POWER and _RAMP set to try others.
+global SCORE_ROUND_BASE = 10000
+global SCORE_ROUND_POWER# = .7
 global SCORE_ROUND_RAMP_FROM = 4 `the last round that takes only the power
-global SCORE_ROUND_RAMP_PERCENT = 8 `how much more a round takes, for every round past that
+global SCORE_ROUND_RAMP_PERCENT = 5 `how much more a round takes, for every round past that
 global SCORE_BAR_FIZZ_MS = 0 `when the full bar lets off its next bubbles
 global SCORE_BAR_FIZZ_GAP = 55 `how many milliseconds there are between them
 
@@ -590,6 +597,9 @@ global SCORE_TICK_MAX = 600 `more than every fish on the biggest board, with a f
 global SCORE_TICK_COUNT = 0 `how many are waiting
 global dim SCORE_TICK_MS(SCORE_TICK_MAX) `when each one is due
 global dim SCORE_TICK_POINTS(SCORE_TICK_MAX) `and how many points it is worth
+global dim SCORE_TICK_HOT(SCORE_TICK_MAX) `0, or for the bonus of a hot swap, which the combo count leaves out, which one it is (hotTag). see THE SPLIT in fish_headers_hot.
+global SCORE_SHOWN_HOT = 0 `how much of SCORE_SHOWN is the bonus of hot swaps
+global QUEUE_SCORE_HOT = 0 `the tag of the hot swap while hotScoreTwin queues its bonus, and 0 otherwise
 
 ` THE MULTIPLIER. every fish that pops scores this many times what it would have.
 ` every group that a swap pops fills the multiplier's bar a little, and so does every group of the chain that
@@ -657,6 +667,11 @@ global MULT_FLY_COUNT = 0 `how many there are, with the first of them the one th
 global dim MULT_FLY_SHOW_MULT(8) `what the multiplier was when it was sent
 global dim MULT_FLY_SHOW_PROGRESS(8) `and the bar
 global dim MULT_FLY_SHOW_UP(8) `1 when the multiplier went up with it
+` 1 when it is a gift, of a quest, and rings as it lands, the dings of frame_free_moves, a note higher each time.
+` MULT_FLY_NEXT_DING says so for the next one sent, and MULT_FLY_DINGS counts the notes of a run of them.
+global dim MULT_FLY_SHOW_DING(8)
+global MULT_FLY_NEXT_DING = 0
+global MULT_FLY_DINGS = 0
 global MULT_FLY_HOLD = 0 `1 while a step goes into the bar that its "+1" will show
 global MULT_FLY_FROM_X# = 0 `where it popped out
 global MULT_FLY_FROM_Y# = 0
@@ -796,6 +811,8 @@ global ORDER_MENU_FLOAT_BUBBLES = 205 `on top of the menu, and underneath the wa
 ` the sound budget. one bubble in this many makes a sound when it pops, there are only so many
 ` sounds to go around, and there has to be this many milliseconds between two of them.
 global FLOAT_BUBBLE_LOUD_ODDS = 6
+global BUBBLE_PUSH_KEEP# = .9 `how much of its push a bubble keeps from one frame to the next
+global BUBBLE_QUICK_KEEP# = .88 `and how much more of it a quick one loses, on top of that. see floatBubble.quick.
 global FLOAT_BUBBLE_WAKE_LOUD_ODDS = 14 `the bubbles in the wake of a cursor are quieter, because there are so many of them
 global FLOAT_BUBBLE_WAKE_ALPHA = 110 `and they are faint, so that they do not get in the way. 255 is solid.
 global FLOAT_BUBBLE_WAKE_COLOR = rgb(170, 195, 255) `a pale version of the blue of the outline of the cursor on the board
@@ -1260,6 +1277,7 @@ global SURFACE_BOAT_X = 458 `where the middle of the picture of the boat is, whi
 global SURFACE_BOAT_SUNK = 0 `where the line of the water is on the boat, from where it rides: the bottom 3 rows of its picture are under it
 global SURFACE_SINK_DISTANCE = 230 `how far up the screen the horizon goes as the camera goes under
 global SURFACE_SWELL_RISE = 150 `and how far up the screen the water right in front of the camera comes
+global SURFACE_SWELL_Y# = 330 `where the top of that water is now, before its waves, set by frame_surface: the rings of the logo stop short of it
 global SURFACE_SINK_LEAD_SHARE# = .5 `and how much of the way under it has got by then, where 1 is all of the way
 global SURFACE_SINK_LEAD = 750`how long the camera has been sinking for when the wave of bubbles starts up the screen, in milliseconds
 global SURFACE_SINK# = 0`how far under the camera is. 0 is at the surface, and 1 is all the way under.
@@ -1429,6 +1447,7 @@ global TUTORIAL_SCORE_HOLD = 0 `1 while the fish that brought the bar in are sti
 
 ` THE LITTLE BOARDS. see the top of fish_routines_intro.
 global TUTORIAL_BOARD = 0 `1 while the board is one of the little boards
+global TUTORIAL_SEA_IN = 0 `1 once the whole board has started to roll in. the moon waits for it. see tideMoonShow.
 global TUTORIAL_STEP_DONE = 0 `1 once the little board that is being played has popped, until the next one has come in
 global TUTORIAL_GROW_TO = 0 `the little board that tutorial_grow is to bring in: 1 to 4
 global TUTORIAL_UPGRADE_TALK = 0 `1 in a game that had the tutorial, until its first upgrade screen has come. see shop_greet.
@@ -1718,6 +1737,21 @@ global CODEC_FISH_TEX = 0 `the picture of the fish that stands in for any fish, 
 global dim CODEC_STACK_SPRITES(2) `the fish behind the fish, in the picture of "stacked": one for its tile, and one for the big picture
 global TEX_ENDING_REEF `the pictures of the two endings: a heart, and an eye
 global TEX_ENDING_ANCIENT
+
+` THE SKETCHED CODEX. the entries that are not cards have pictures redrawn as sketches by
+` Tools/sketch-icons (Fish/Textures/Codex/*): white and 48 px, so they are tinted and drawn at half size
+` like the art of a card, and they already show what the old pictures needed help with (the belly up
+` fish is upside down, the stacked one has fish behind it). jellyfish, stingray, bottle and belly up use
+` the art of their card. 0 brings back the old pictures. see codecSketchTex.
+global CODEC_SKETCH = 1
+global dim CODEC_SKETCH_TEX(128) `the sketched picture of each entry, or 0 for none
+
+` THE ART IN COLOUR. the art of the cards and the codex can have colours of its own (the 70s look of
+` Tools/sketch-icons: cream ink over pastel fills). then it is drawn white, untinted, wherever it used to be
+` tinted the blue of a card or the colour of its kind: the bubbles of the upgrade screen, the book, the flat
+` cards and the codex. a picture not highlighted is only dimmed. 0 is the white-ink art, tinted, as before.
+global CARD_ART_COLOR = 1
+
 global dim CODEC_SEEN(128) `1 for every entry that has been seen in a game, and so is unlocked
 
 ` where in the preferences what has been seen is kept, one number for every entry. it must not move.

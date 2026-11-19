@@ -61,6 +61,25 @@ setup_extinct:
         set text alpha EXTINCT_LABEL_TEXT(exSetI), 0
     next
 
+    ` THE FLIP SLOT, which the tilt opens, and what a swap to the right pops, in it. see THE BOARD TILTS AWAY.
+    reserve sprite id(EXTINCT_FLIP_SPRITE)
+    sprite EXTINCT_FLIP_SPRITE, 0, 0, TEX_PIXEL
+    set sprite offset EXTINCT_FLIP_SPRITE, 0, 0
+    set sprite effect EXTINCT_FLIP_SPRITE, QUEST_ZONE_FX_ID
+    order sprite EXTINCT_FLIP_SPRITE, ORDER_QUEST_GLOW
+    hide sprite EXTINCT_FLIP_SPRITE
+    reserve text id(EXTINCT_FLIP_TEXT)
+    text loc EXTINCT_FLIP_TEXT, 0, 0, SCORE_FONT, "hud.extinct.flip.row"
+    set text wrap EXTINCT_FLIP_TEXT, 24
+    set text align EXTINCT_FLIP_TEXT, .5
+    order text EXTINCT_FLIP_TEXT, ORDER_HUD_TEXT
+    set text offset EXTINCT_FLIP_TEXT, .5, .5
+    size text max EXTINCT_FLIP_TEXT, 24, 22
+    color text EXTINCT_FLIP_TEXT, rgb(255, 190, 150, 255)
+    enable text drop shadow EXTINCT_FLIP_TEXT, 1, -1, rgb(0, 0, 0)
+    set text alpha EXTINCT_FLIP_TEXT, 0
+    EXTINCT_FLIP_RUNG = 0
+
     EXTINCT_SFX_GONE = tideLoadSound("Fish/Audio/cue-sonar-1", SFX_GROUP_SFX, 0)
     EXTINCT_SFX_FLIP = tideLoadSound("Fish/Audio/dawn-swell", SFX_GROUP_SFX, 0)
     EXTINCT_SFX_HALVE = tideLoadSound("Fish/Audio/night-fall", SFX_GROUP_SFX, 0)
@@ -213,11 +232,9 @@ function extinctJudgePops()
         if EXTINCT_OUT(exJudgeK) then skip
         if exJudgeK = KNOWN_FILL_VALUE then skip `it is the kind that is about to drop in everywhere
 
-        ` the first seven kinds, the jellyfish and the stingrays can go. see WHEN A KIND GOES.
+        ` only the first seven kinds can go: never the jellyfish or the stingrays. see WHEN A KIND GOES.
         exJudgeCan = 0
         if exJudgeK <= EXTINCT_KINDS then exJudgeCan = 1
-        if exJudgeK = TEX_JELLY then exJudgeCan = 1
-        if exJudgeK = TEX_RAY then exJudgeCan = 1
         if exJudgeCan = 0 then skip
 
         ` and the board keeps a few kinds. see THE FLOOR.
@@ -259,6 +276,7 @@ endfunction
 function extinctGoesUp(upKind, upSlot)
     EXTINCT_RUNG(upSlot) = upKind
     EXTINCT_BORN_MS(upSlot) = game ms()
+    comboLabelSay(CL_SAY_EXTINCT) `the label under the round bar says so. see fish_headers_combolabel.
     EXTINCT_DRAWN_Y#(upSlot) = getCellY(extinctRungRow(upSlot))
     extinctRecount()
 
@@ -364,8 +382,10 @@ function extinctCursorBumped(bumpX, bumpY, bumpSwap)
             endif
         endif
     else
-        ` a step to the left, off of the first column, beside a rung, goes out onto it
-        if bumpX = -1 and bumpY = 0
+        ` a step to the left, off of the first column, beside a rung, goes out onto it. not at night, when the ladder
+        ` has fallen away. see THE SIDES FALL AWAY AT NIGHT in fish_headers_tide.
+        bumpAway = tideAwayBlocks()
+        if bumpX = -1 and bumpY = 0 and bumpAway = 0
             if SELECTION_POS.x = 0
                 bumpAt = extinctRungAtRow(SELECTION_POS.y)
                 if bumpAt >= 0
@@ -376,6 +396,21 @@ function extinctCursorBumped(bumpX, bumpY, bumpSwap)
         endif
     endif
 endfunction bumpTook
+
+
+` 1 while the board should be tilted away from the ladder: the cursor is out on a rung. once a swap to the right has slid
+` the fish into the slot, it is 0, so that the board swings back to meet it. see THE BOARD TILTS AWAY.
+function extinctLooking()
+    if EXTINCT_CURSOR_OUT = 0 then exitfunction 0
+    if QB_ON then exitfunction 0
+    if LIVE_MOVE_ACTIVE then exitfunction 0
+    if EXTINCT_ACT_MS >= 0
+        if EXTINCT_ACT_WAY > 0
+            lookAge = game ms() - EXTINCT_ACT_MS
+            if lookAge >= EXTINCT_ACT_TIME then exitfunction 0
+        endif
+    endif
+endfunction 1
 
 
 ` a swap of a rung. it slides over, like a swap of two fish, and then stepExtinct does what it does.
@@ -690,6 +725,10 @@ function stepExtinct()
                 if LIVE_MOVE_ACTIVE then stepStill = 0
                 if EXTINCT_POP_AT >= 0 then stepStill = 0
                 if EXTINCT_SPIN_MS >= 0 then stepStill = 0
+                ` and for the board to swing back from its tilt, to meet the fish in the slot. see THE BOARD TILTS AWAY.
+                if QS_TILT_SIDE < 0
+                    if QS_TILT# > 0 then stepStill = 0
+                endif
                 if stepStill
                     EXTINCT_ACT_MS = -1
                     extinctFlip(EXTINCT_ACT_RUNG)
@@ -730,6 +769,11 @@ function stepExtinct()
     if EXTINCT_CURSOR_OUT > 0
         if EXTINCT_RUNG(EXTINCT_CURSOR_OUT - 1) = 0 then EXTINCT_CURSOR_OUT = 0
     endif
+    ` and nobody stays out on the ladder as night falls and it falls away. see THE SIDES FALL AWAY AT NIGHT in fish_headers_tide.
+    if EXTINCT_CURSOR_OUT > 0 and EXTINCT_ACT_MS < 0
+        stepAway = tideAwayBlocks()
+        if stepAway then EXTINCT_CURSOR_OUT = 0
+    endif
 
     extinctDraw()
 endfunction
@@ -758,6 +802,7 @@ function extinctDraw()
     if TUTORIAL_STAGE > 0 then drawAny = 0
     if PUZZLE_ON then drawAny = 0
     if QB_ON then drawAny = 0
+    if TIDE_AWAY_KEEP# <= 0 then drawAny = 0 `gone for the night. see THE SIDES FALL AWAY AT NIGHT in fish_headers_tide.
 
     if drawAny = 0
         for drawR = 0 to EXTINCT_RUNGS - 1
@@ -768,6 +813,8 @@ function extinctDraw()
             setInfoBlobEnabled(EXTINCT_INFO_RUNG(drawR), 0)
             setInfoBlobEnabled(EXTINCT_INFO_LEFT(drawR), 0)
         next
+        hide sprite EXTINCT_FLIP_SPRITE
+        set text alpha EXTINCT_FLIP_TEXT, 0
         EXTINCT_CURSOR_OUT = 0
         EXTINCT_CURSOR_EASED# = 0
         exitfunction
@@ -776,7 +823,9 @@ function extinctDraw()
     drawNow# = game ms()
     drawHalf = CELL_SIZE / 2
     drawColX = getCellX(-1)
-    drawKeep# = HUD_KEEP#
+    ` it fades and sinks as night falls, and rises back as day breaks. see THE SIDES FALL AWAY AT NIGHT in fish_headers_tide.
+    drawKeep# = HUD_KEEP# * TIDE_AWAY_KEEP#
+    drawFall# = TIDE_AWAY_DROP#
     drawWave# = sin(drawNow# * .005)
     drawAct# = extinctActAlong() * .001
     drawOutRung = EXTINCT_CURSOR_OUT - 1
@@ -790,7 +839,7 @@ function extinctDraw()
         if drawKind = 0 then drawSlotAlpha = 16
         drawSlotEdge# = QUEST_ZONE_EDGE#
         if drawR = drawOutRung then drawSlotEdge# = QUEST_ZONE_EDGE_ON#
-        position sprite EXTINCT_SLOT_SPRITE(drawR), drawColX - drawHalf, drawRowY - drawHalf
+        position sprite EXTINCT_SLOT_SPRITE(drawR), drawColX - drawHalf, drawRowY + drawFall# - drawHalf
         size sprite EXTINCT_SLOT_SPRITE(drawR), CELL_SIZE, CELL_SIZE
         color sprite EXTINCT_SLOT_SPRITE(drawR), rgb(255, 150, 110, drawSlotAlpha * drawKeep#)
         set sprite all texcoord1 EXTINCT_SLOT_SPRITE(drawR), QUEST_ZONE_FILL#, drawSlotEdge#, drawR * 1.3 + 7, QUEST_ZONE_WAVE#
@@ -822,10 +871,19 @@ function extinctDraw()
                 endif
             endif
 
+            ` once it is in the slot, it goes into the board as the board swings back to meet it
+            drawFishAlpha# = 255
+            if EXTINCT_ACT_MS >= 0
+                if EXTINCT_ACT_RUNG = drawR and EXTINCT_ACT_WAY > 0 and drawAct# >= 1
+                    drawFishAlpha# = 0
+                    if QS_TILT_SIDE < 0 then drawFishAlpha# = 255 * QS_TILT#
+                endif
+            endif
+
             set sprite texture EXTINCT_FISH_SPRITE(drawR), drawKind
-            position sprite EXTINCT_FISH_SPRITE(drawR), drawFishX#, drawY# - (1 + 2 * drawWave#)
+            position sprite EXTINCT_FISH_SPRITE(drawR), drawFishX#, drawY# + drawFall# - (1 + 2 * drawWave#)
             size sprite EXTINCT_FISH_SPRITE(drawR), drawFishSize#, drawFishSize#
-            color sprite EXTINCT_FISH_SPRITE(drawR), rgb(255, 255, 255, 255 * drawKeep#)
+            color sprite EXTINCT_FISH_SPRITE(drawR), rgb(255, 255, 255, drawFishAlpha# * drawKeep#)
             show sprite EXTINCT_FISH_SPRITE(drawR)
 
             ` what a swap to the left gets, in a box to the left of the rung, so that it looks like
@@ -839,12 +897,12 @@ function extinctDraw()
                     drawLeftAlpha = 60
                     drawLeftEdge# = QUEST_ZONE_EDGE_ON#
                 endif
-                position sprite EXTINCT_LEFT_SPRITE(drawR), drawColX - (drawHalf + CELL_SIZE), drawY# - drawHalf
+                position sprite EXTINCT_LEFT_SPRITE(drawR), drawColX - (drawHalf + CELL_SIZE), drawY# + drawFall# - drawHalf
                 size sprite EXTINCT_LEFT_SPRITE(drawR), CELL_SIZE, CELL_SIZE
                 color sprite EXTINCT_LEFT_SPRITE(drawR), rgb(255, 190, 150, drawLeftAlpha * drawKeep#)
                 set sprite all texcoord1 EXTINCT_LEFT_SPRITE(drawR), QUEST_ZONE_FILL#, drawLeftEdge#, drawR * 1.3 + 11, QUEST_ZONE_WAVE#
                 show sprite EXTINCT_LEFT_SPRITE(drawR)
-                set text position EXTINCT_LABEL_TEXT(drawR), drawColX - CELL_SIZE, drawY# - (1 + 2 * drawWave#)
+                set text position EXTINCT_LABEL_TEXT(drawR), drawColX - CELL_SIZE, drawY# + drawFall# - (1 + 2 * drawWave#)
                 set text alpha EXTINCT_LABEL_TEXT(drawR), drawLabelAlpha * drawKeep#
                 extinctPlaceInfo(EXTINCT_INFO_LEFT(drawR), drawColX - CELL_SIZE, drawRowY)
             else
@@ -861,6 +919,45 @@ function extinctDraw()
             setInfoBlobEnabled(EXTINCT_INFO_LEFT(drawR), 0)
         endif
     next
+
+    ` THE FLIP SLOT, in the cell that the tilt opens, beside the rung that the cursor is out on (or was, as it closes)
+    drawFlipOn# = 0
+    if QS_TILT_SIDE < 0 then drawFlipOn# = QS_TILT#
+    drawFlipRung = drawOutRung
+    if drawFlipRung < 0 then drawFlipRung = EXTINCT_FLIP_RUNG
+    drawFlipKind = 0
+    if drawFlipRung >= 0 then drawFlipKind = EXTINCT_RUNG(drawFlipRung)
+    if drawFlipOn# > 0 and drawFlipKind > 0
+        if drawFlipRung <> EXTINCT_FLIP_RUNG
+            EXTINCT_FLIP_RUNG = drawFlipRung
+            if drawFlipRung = 0
+                set text loc EXTINCT_FLIP_TEXT, "hud.extinct.flip.row"
+            else
+                if drawFlipRung = EXTINCT_RUNGS - 1
+                    set text loc EXTINCT_FLIP_TEXT, "hud.extinct.flip.board"
+                else
+                    set text loc EXTINCT_FLIP_TEXT, "hud.extinct.flip.down"
+                endif
+            endif
+        endif
+        drawFlipX = getCellX(0)
+        drawFlipY# = EXTINCT_DRAWN_Y#(drawFlipRung)
+        position sprite EXTINCT_FLIP_SPRITE, drawFlipX - drawHalf, drawFlipY# - drawHalf
+        size sprite EXTINCT_FLIP_SPRITE, CELL_SIZE, CELL_SIZE
+        color sprite EXTINCT_FLIP_SPRITE, rgb(255, 150, 110, 60 * drawFlipOn# * drawKeep#)
+        set sprite all texcoord1 EXTINCT_FLIP_SPRITE, QUEST_ZONE_FILL#, QUEST_ZONE_EDGE_ON#, 17, QUEST_ZONE_WAVE#
+        show sprite EXTINCT_FLIP_SPRITE
+        set text position EXTINCT_FLIP_TEXT, drawFlipX, drawFlipY# - (1 + 2 * drawWave#)
+        ` the words step aside for the fish as it slides in
+        drawFlipWords# = 1
+        if EXTINCT_ACT_MS >= 0
+            if EXTINCT_ACT_WAY > 0 and EXTINCT_ACT_RUNG = drawFlipRung then drawFlipWords# = 1 - drawAct#
+        endif
+        set text alpha EXTINCT_FLIP_TEXT, 255 * drawFlipOn# * drawFlipWords# * drawKeep#
+    else
+        hide sprite EXTINCT_FLIP_SPRITE
+        set text alpha EXTINCT_FLIP_TEXT, 0
+    endif
 
     ` the cursor, out on its rung, and on its way out and back. a swap to the right takes it along.
     drawOutWant# = 0
@@ -896,6 +993,11 @@ endfunction
 
 ` the spot of info mode for one box of the ladder, on the cell whose middle is at x, y
 function extinctPlaceInfo(placeIndex, placeX, placeY)
+    ` none while the ladder is away for the night. see THE SIDES FALL AWAY AT NIGHT in fish_headers_tide.
+    if TIDE_AWAY# > 0
+        setInfoBlobEnabled(placeIndex, 0)
+        exitfunction
+    endif
     placeBlob = INFOS(placeIndex)
     placeBlob.topLeft.x = placeX - CELL_SIZE / 2
     placeBlob.topLeft.y = placeY - CELL_SIZE / 2

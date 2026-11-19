@@ -275,6 +275,38 @@ public partial class FadeMonoGameCommands
     [FadeBasicCommand("perf updates per draw")]
     public static float PerfUpdatesPerDraw() => (float)PerfKnobs.updatesPerDraw;
 
+    /// <summary>
+    /// <para>Starts the program again from the top, as if the game had just been launched.</para>
+    /// <para>Returns <c>1</c> if the restart will happen, and <c>0</c> if it cannot (in a test run).</para>
+    /// </summary>
+    /// <remarks>
+    /// The restart happens at the start of the next frame, so call <c>sync</c> after this and wait.
+    /// Everything the program made (sprites, texts, sounds, render targets, tweens) is thrown away,
+    /// and every variable starts over. Preferences are read again from their file, so whatever was
+    /// saved with <c>set pref</c> is still there. An environment variable
+    /// set with <c>set env</c> is kept too, which is how a program can tell its next start
+    /// something.
+    /// </remarks>
+    /// <example>
+    /// Start over when space is pressed:
+    /// <code>
+    /// do
+    ///   IF new spaceKey()
+    ///     restarting = restart program()
+    ///   ENDIF
+    ///   sync
+    /// loop
+    /// </code>
+    /// </example>
+    /// <returns><c>1</c> when the program will restart on the next frame, <c>0</c> when it will not.</returns>
+    [FadeBasicCommand("restart program")]
+    public static int RestartProgram()
+    {
+        var game = GameSystem.game;
+        if (game == null) return 0;
+        return game.RequestRestart() ? 1 : 0;
+    }
+
     [FadeBasicCommand("go kaboom")]
     public static void Throw()
     {

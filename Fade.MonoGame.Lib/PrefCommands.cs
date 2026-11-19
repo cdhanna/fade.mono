@@ -329,6 +329,34 @@ public partial class FadeMonoGameCommands
     }
 
     /// <summary>
+    /// <para>Forgets the preferences from one index to another, both included, and keeps the rest.</para>
+    /// </summary>
+    /// <remarks>
+    /// A forgotten preference reads as if it had never been set, so <see cref="GetPref(int, int)">get pref</see>
+    /// gives its default again and <see cref="PrefExists">pref exists</see> says <c>0</c>. The file is
+    /// written once, whatever the size of the range. To forget everything, use
+    /// <see cref="ClearPrefs">clear prefs</see>.
+    /// </remarks>
+    /// <example>
+    /// Forget the progress kept from 100 on, and keep the settings below it:
+    /// <code>
+    /// forget prefs 100, 65535
+    ///
+    /// do
+    ///   sync
+    /// loop
+    /// </code>
+    /// </example>
+    /// <param name="first">The first index to forget.</param>
+    /// <param name="last">The last index to forget.</param>
+    /// <seealso cref="ClearPrefs">clear prefs</seealso>
+    [FadeBasicCommand("forget prefs")]
+    public static void ForgetPrefs(int first, int last)
+    {
+        PrefsSystem.Forget(first, last);
+    }
+
+    /// <summary>
     /// <para>Returns the next preference index that is not taken, without taking it.</para>
     /// <para>That is one more than the highest index that has a number saved under it.</para>
     /// </summary>

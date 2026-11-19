@@ -684,6 +684,8 @@ function spawnScoreTextScaled(pos as vec, score$, delay, life, textScale#)
     SCORE_TEXTS(i).scale# = textScale#`frame_texts needs it, to know how far to float the text
     SCORE_TEXTS(i).falls = 0
     SCORE_TEXTS(i).glides = 0
+    SCORE_TEXTS(i).spillX# = 0
+    SCORE_TEXTS(i).spillY# = 0
 
     ` everything about the text is this many times as big: its letters, its shadow, and how far it moves
     textHeight# = 24 * textScale#
@@ -874,6 +876,9 @@ function stepFlyingScore(flyI)
     if SCORE_TEXTS(flyI).falls then flyRise# = 0 - flyRise#
     flyX# = SCORE_TEXTS(flyI).fromX#
     flyY# = SCORE_TEXTS(flyI).fromY# - flyRise#
+    ` one that is thrown out, like the bonus of a hot swap, goes as far as it was thrown, slowing to a stop
+    flyX# = flyX# + SCORE_TEXTS(flyI).spillX# * flyRiseP#
+    flyY# = flyY# + SCORE_TEXTS(flyI).spillY# * flyRiseP#
     flyAlpha = 255
 
     if flyAge < SCORE_FLY_AT_MS
@@ -948,10 +953,12 @@ function queueScore(points, delay)
         ` they get to the bar when their text does. see THE POINTS FLY in fish_headers.
         SCORE_TICK_MS(SCORE_TICK_COUNT) = game ms() + delay + SCORE_FLY_LAND_MS
         SCORE_TICK_POINTS(SCORE_TICK_COUNT) = points
+        SCORE_TICK_HOT(SCORE_TICK_COUNT) = QUEUE_SCORE_HOT
         SCORE_TICK_COUNT = SCORE_TICK_COUNT + 1
     else
         ` there is no room to wait, so these show up right away
         SCORE_SHOWN = SCORE_SHOWN + points
+        if QUEUE_SCORE_HOT then SCORE_SHOWN_HOT = SCORE_SHOWN_HOT + points
     endif
 endfunction
 
@@ -964,12 +971,17 @@ function stepScoreTicks()
         while tickI < SCORE_TICK_COUNT
             if SCORE_TICK_MS(tickI) <= tickNow
                 SCORE_SHOWN = SCORE_SHOWN + SCORE_TICK_POINTS(tickI)
+                if SCORE_TICK_HOT(tickI)
+                    SCORE_SHOWN_HOT = SCORE_SHOWN_HOT + SCORE_TICK_POINTS(tickI)
+                    hotBonusLanded(SCORE_TICK_HOT(tickI)) `the label says so, once for the swap. see THE CHEER in fish_headers_hot.
+                endif
                 tickGot = 1
 
                 ` the last one in the list takes its place, and gets looked at next
                 SCORE_TICK_COUNT = SCORE_TICK_COUNT - 1
                 SCORE_TICK_MS(tickI) = SCORE_TICK_MS(SCORE_TICK_COUNT)
                 SCORE_TICK_POINTS(tickI) = SCORE_TICK_POINTS(SCORE_TICK_COUNT)
+                SCORE_TICK_HOT(tickI) = SCORE_TICK_HOT(SCORE_TICK_COUNT)
             else
                 tickI = tickI + 1
             endif
@@ -989,6 +1001,7 @@ endfunction
 ` the score that shows is the real score, with nothing waiting. for a new game, and a loaded one.
 function syncScoreShown()
     SCORE_SHOWN = CURRENT_SCORE
+    SCORE_SHOWN_HOT = 0
     SCORE_TICK_COUNT = 0
     SCORE_BAR_HOLD = 0
     resetOverflow()
@@ -1855,28 +1868,36 @@ endfunction locked
 function startLiveMove(dirX, dirY, wantSwap)
     started = 0
 
+    ` a swap of "hopper" goes two cells. see HOPPER in fish_headers_morecards.
+    liveReach = LIVE_MOVE_REACH
     liveDir as vec = {
-        x = dirX,
-        y = dirY
+        x = dirX * liveReach,
+        y = dirY * liveReach
     }
     liveTarget as vec = addCoordinates(SELECTION_POS, liveDir)
 
     ` the pickup of a quest is beside the board, and the cursor can step out onto it, and back. this
     ` is for a move that is made while fish are popping. see questCursorBumped in fish_routines_quests.
     ` and so can the ladder of the kinds that are extinct, on the left. see THE LADDER in fish_headers_extinct.
+    ` a step off of the board, or along it, is not a pop swap, so it puts out the fire. see THE FIRE in fish_headers_hot.
     extinctTook = extinctCursorBumped(dirX, dirY, wantSwap)
     if extinctTook
+        hotCursorStep()
         exitfunction 0
     endif
     questTook = questCursorBumped(dirX, dirY, wantSwap)
     if questTook
+        hotCursorStep()
         exitfunction 0
     endif
 
     ` a swap with the squid of the night on either end of it is a push, and not a swap. nothing trades
     ` places, and the cursor stays where it is. it can push the squid off of the edge of the board.
     ` see A PUSH in fish_headers_squid.
-    if wantSwap
+    ` (a hop has asked about the squid already, in hopperSquidStops)
+    liveAsksSquid = wantSwap
+    if liveReach > 1 then liveAsksSquid = 0
+    if liveAsksSquid
         squidSays = squidPushAsked(dirX, dirY)
         if squidSays = 1
             spawnCursorWake(SELECTION_POS.x, SELECTION_POS.y)
@@ -1995,6 +2016,9 @@ function startLiveMove(dirX, dirY, wantSwap)
             LIVE_MOVE_PACE = LIVE_MOVE_TIME
         endif
 
+        ` a hop goes twice as far, so it takes longer
+        if liveReach > 1 then duration = (duration * 3) / 2
+
         ` at its fullest, the cursor swells to one and a half times its size
         liveCell# = CELL_SIZE
         punchGrow# = liveCell# * livePunch# * 0.5
@@ -2024,6 +2048,8 @@ function startLiveMove(dirX, dirY, wantSwap)
         LIVE_MOVE_TO_Y = liveTarget.y
         LIVE_MOVE_DIR_X = dirX
         LIVE_MOVE_DIR_Y = dirY
+        LIVE_MOVE_HOPPED = 0
+        if liveReach > 1 then LIVE_MOVE_HOPPED = 1
         started = 1
 
         ` a swap that goes across turns the two fish, and they turn while they move. the fish that the
@@ -2091,6 +2117,9 @@ function stepLiveMove()
         scale sprite SELECTION_SPRITE, tweenVal(SELECTION_TWEEN_PUNCH_ID), tweenVal(SELECTION_TWEEN_PUNCH_ID)
         set sfx volume SFX_SWAP, tweenVal(SWAP_TWEEN_SFX)
 
+        ` a hop goes up over the fish between. see HOPPER in fish_headers_morecards.
+        hopperArc()
+
         finished = 0
         if is tween done(TWEEN_SWAP_AX) >= 1
             if is tween done(SELECTION_TWEEN_PUNCH_ID) >= 1 then finished = 1
@@ -2100,6 +2129,10 @@ function stepLiveMove()
             result = 2
             LIVE_MOVE_ACTIVE = 0
             liveBubbled = 0
+
+            ` a hop is not a step of a hidden pattern, which goes a cell at a time. see CORAL in fish_headers.
+            liveHopped = LIVE_MOVE_HOPPED
+            hopperLanded(LIVE_MOVE_A, LIVE_MOVE_B)
 
             if LIVE_MOVE_IS_SWAP
                 t = CELLS(LIVE_MOVE_B).value
@@ -2148,11 +2181,16 @@ function stepLiveMove()
 
                     ` the multiplier wants to know if this swap pops anything
                     multiplierSwapMade()
+                    hotSwapMade() `and so does a run of hot swaps. see fish_headers_hot.
                     CORAL_SWAP_A = LIVE_MOVE_A
                     CORAL_SWAP_B = LIVE_MOVE_B
 
                     ` and so does a hidden pattern that the cursor has just walked. see CORAL in fish_headers.
-                    coralSwapStepped(LIVE_MOVE_FROM_X, LIVE_MOVE_FROM_Y, LIVE_MOVE_DIR_X, LIVE_MOVE_DIR_Y)
+                    if liveHopped
+                        coralTrailClear()
+                    else
+                        coralSwapStepped(LIVE_MOVE_FROM_X, LIVE_MOVE_FROM_Y, LIVE_MOVE_DIR_X, LIVE_MOVE_DIR_Y)
+                    endif
 
                     ` and the glow steps the way that the swap went, if it makes a match. see fish_headers_glow.
                     glowSwapPending(LIVE_MOVE_DIR_X, LIVE_MOVE_DIR_Y)
@@ -2172,6 +2210,9 @@ function stepLiveMove()
                 ` and it sends out a shockwave from where it started, headed the way that it went
                 spawnShockwaveToward(LIVE_MOVE_FROM_X, LIVE_MOVE_FROM_Y, LIVE_MOVE_DIR_X, LIVE_MOVE_DIR_Y, SHOCK_SWAP_STRENGTH#, 0, SHOCK_LIFE)
             else
+                ` a step of the cursor on its own puts out the fire of a run of hot swaps. see THE FIRE in fish_headers_hot.
+                hotCursorStep()
+
                 ` the cursor moved on its own, which may be a step of a hidden pattern. see CORAL in fish_headers.
                 coralCursorStepped(LIVE_MOVE_FROM_X, LIVE_MOVE_FROM_Y, LIVE_MOVE_DIR_X, LIVE_MOVE_DIR_Y)
 

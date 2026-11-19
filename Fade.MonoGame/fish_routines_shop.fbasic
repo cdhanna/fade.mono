@@ -11,7 +11,7 @@ setup_shop:
     set sprite effect UPGRADE_DIM_SPRITE, SHOP_DEEP_FX_ID
 
     reserve text id(SHOP_ASK_TEXT_ID)
-    text loc SHOP_ASK_TEXT_ID, SHOP_X + 31, SHOP_Y + 64, SCORE_FONT, "angler.shop.ask"
+    text loc SHOP_ASK_TEXT_ID, SHOP_X + 23, SHOP_Y + 48, SCORE_FONT, "angler.shop.ask" `under her, at SHOP_ANGLER_SIZE#
     size text y SHOP_ASK_TEXT_ID, 16
     set text offset SHOP_ASK_TEXT_ID, .5, 0
     enable rich text SHOP_ASK_TEXT_ID
@@ -23,17 +23,33 @@ setup_shop:
     for shopSetupI = 0 to SHOP_RECENT_ROOM - 1
         ANGLER_RECENT(shopSetupI) = -1
     next
+
+    ` the words of THE FLOATING LINE. they look the same as the words of the long visit. see fish_headers_shop.
+    for shopSetupI = 0 to SHOP_FLOAT_MAX - 1
+        reserve text id(SHOP_FLOAT_TEXTS(shopSetupI))
+        text SHOP_FLOAT_TEXTS(shopSetupI), -500, -500, SCORE_FONT, "words"
+        set text offset SHOP_FLOAT_TEXTS(shopSetupI), .5, .5 `so that it leans around its middle
+        size text y SHOP_FLOAT_TEXTS(shopSetupI), PUZZLE_SAY_SIZE
+        enable rich text SHOP_FLOAT_TEXTS(shopSetupI) `so that one can be a picture of a key, like {info}
+        color text SHOP_FLOAT_TEXTS(shopSetupI), rgb(150, 208, 250)
+        enable text drop shadow SHOP_FLOAT_TEXTS(shopSetupI), 2, -2, rgb(0,0,0)
+        order text SHOP_FLOAT_TEXTS(shopSetupI), ORDER_ABILITY_TEXT + 16
+        set text render target SHOP_FLOAT_TEXTS(shopSetupI), TARGET_UPGRADE
+        hide text SHOP_FLOAT_TEXTS(shopSetupI)
+        SHOP_FLOAT_STATE(shopSetupI) = 0
+    next
 return
 
 
-` the words of the first upgrade screen of a game that had the tutorial. it only talks when it is
-` asked, after that. the upgrade screen comes here once the wave of bubbles has brought it in.
+` the first upgrade screen of a game that had the tutorial. she said in the dark what she is there for, and now
+` she is back there, swimming around like on every other one, and she says how to talk to her, once, in the
+` floating words. it only talks when it is asked, after that. the upgrade screen comes here once the wave of
+` bubbles has brought it in. see THE FIRST ONE in fish_headers_shop.
 shop_greet:
     if GUIDE_SHOP = 0 then return
     if TUTORIAL_UPGRADE_TALK = 0 then return
     TUTORIAL_UPGRADE_TALK = 0
-    shopOpenBox()
-    guideSay(lockey$("angler.shop.ask2"))
+    shopFloatStart(lockey$("angler.shop.float"))
 return
 
 
@@ -44,7 +60,9 @@ shop_input:
     shopGo = new action down(ACT_INFO)
     shopClickX = SHOP_SWIM_X#
     shopClickY = SHOP_SWIM_Y#
-    shopClick = mouseClick(shopClickX, shopClickY, 64, 80)
+    shopClickW = 64 * SHOP_ANGLER_SIZE#
+    shopClickH = 80 * SHOP_ANGLER_SIZE#
+    shopClick = mouseClick(shopClickX, shopClickY, shopClickW, shopClickH)
     if shopClick then shopGo = 1
     if shopGo
         gosub shop_ask
@@ -60,9 +78,12 @@ shop_ask:
     endif
 
     ` what she has to say of her own does not wait for the next upgrade screen. see fish_headers_ava.
+    ` the question about the cards is always there, so she is never all spent while there are cards. see THE
+    ` CARDS in fish_headers_shop.
     shopAvaWords = avaHasWords()
+    shopCards = shopCardsUp()
     if SHOP_ASKED
-        if shopAvaWords = 0
+        if shopAvaWords + shopCards = 0
             shopOpenBox()
             guideSay(lockey$("angler.shop.spent2"))
             return
@@ -71,6 +92,9 @@ shop_ask:
 
     shopPickTopics()
     if SHOP_ASKED then ANGLER_PICK_COUNT = 0
+    if shopCards
+        shopAddCardsPick()
+    endif
     if ANGLER_PICK_COUNT + shopAvaWords = 0
         shopOpenBox()
         guideSay(lockey$("angler.shop.none"))
@@ -139,7 +163,7 @@ frame_shop:
     endif
 
     shopBox# = tweenVal(GUIDE_BOX_TWEEN_ID)
-    SHOP_TITLE_KEEP# = 1 - shopBox#
+    SHOP_TITLE_KEEP# = (1 - shopBox#) * SHOP_FLOAT_KEEP#
 
     ` it swims to the corner to talk, and around in the dark the rest of the time
     shopRush = 1
@@ -152,6 +176,24 @@ frame_shop:
         SHOP_GO_X# = SHOP_X
         SHOP_GO_Y# = SHOP_Y
     endif
+
+    ` THE FLOATING LINE. she goes to where she says it from, and swims slowly on to the right while she says it.
+    ` see fish_headers_shop.
+    shopFloatGo = 0
+    if shopRush = 0
+        if SHOP_FLOAT_STAGE = 2
+            shopFloatGo = 1
+            shopSpeed# = PUZZLE_SAY_CATCH#
+            SHOP_GO_X# = SHOP_FLOAT_FROM_X
+            SHOP_GO_Y# = shopFloatY()
+        endif
+        if SHOP_FLOAT_STAGE = 3
+            shopFloatGo = 1
+            shopSpeed# = SHOP_FLOAT_SPEED#
+            SHOP_GO_X# = WORLD_WIDTH - 90
+            SHOP_GO_Y# = shopFloatY()
+        endif
+    endif
     shopDx# = SHOP_GO_X# - SHOP_SWIM_X#
     shopDy# = SHOP_GO_Y# - SHOP_SWIM_Y#
     shopAway# = sqrt(shopDx# * shopDx# + shopDy# * shopDy#)
@@ -162,8 +204,15 @@ frame_shop:
         if shopRush
             shopFace(0) `it looks at the words
         else
-            SHOP_GO_X# = 20 + rnd(460)
-            SHOP_GO_Y# = 20 + rnd(210)
+            if shopFloatGo
+                shopFace(0) `she never talks swimming left
+                if SHOP_FLOAT_STAGE = 2
+                    shopFloatBegin()
+                endif
+            else
+                SHOP_GO_X# = 20 + rnd(460)
+                SHOP_GO_Y# = 20 + rnd(210)
+            endif
         endif
     else
         SHOP_SWIM_X# = SHOP_SWIM_X# + shopDx# * shopStep# / shopAway#
@@ -178,18 +227,18 @@ frame_shop:
 
     shopBob# = sin(game ms() * .002) * 2
     shopY# = SHOP_SWIM_Y# + shopBob#
-    anglerPlace(SHOP_SWIM_X#, shopY#, 1)
+    anglerPlace(SHOP_SWIM_X#, shopY#, SHOP_ANGLER_SIZE#)
     if TEX_ANGLER_HAPPY > 0
         shopFaceTex = TEX_ANGLER
         if ANGLER_SPEAKING then shopFaceTex = TEX_ANGLER_HAPPY
         set sprite texture ANGLER_SPRITE, shopFaceTex
     endif
 
-    shopTip# = ANGLER_TIP_X * ANGLER_SCALE
-    if SHOP_FACE_LEFT then shopTip# = (ANGLER_ART_W - ANGLER_TIP_X) * ANGLER_SCALE
+    shopTip# = ANGLER_TIP_X * ANGLER_SCALE * SHOP_ANGLER_SIZE#
+    if SHOP_FACE_LEFT then shopTip# = (ANGLER_ART_W - ANGLER_TIP_X) * ANGLER_SCALE * SHOP_ANGLER_SIZE#
     shopTipX# = SHOP_SWIM_X# + shopTip#
-    shopTipY# = shopY# + ANGLER_TIP_Y * ANGLER_SCALE
-    shopGlow# = 84 + sin(game ms() * .004) * 6
+    shopTipY# = shopY# + ANGLER_TIP_Y * ANGLER_SCALE * SHOP_ANGLER_SIZE#
+    shopGlow# = (84 + sin(game ms() * .004) * 6) * SHOP_ANGLER_SIZE#
     position sprite ANGLER_GLOW_SPRITE, shopTipX#, shopTipY# + ANGLER_GLOW_DROP
     size sprite ANGLER_GLOW_SPRITE, shopGlow#, shopGlow#
 
@@ -204,6 +253,14 @@ frame_shop:
     shopAskAlpha = 220
     if SHOP_ASKED then shopAskAlpha = 90
     set text alpha SHOP_ASK_TEXT_ID, shopAskAlpha
+
+    ` the floating words come out of her mouth
+    shopW# = ANGLER_ART_W * ANGLER_SCALE * SHOP_ANGLER_SIZE#
+    shopH# = ANGLER_ART_H * ANGLER_SCALE * SHOP_ANGLER_SIZE#
+    shopMouthX# = SHOP_SWIM_X# + shopW# * .92
+    if SHOP_FACE_LEFT then shopMouthX# = SHOP_SWIM_X# + shopW# * .08
+    shopMouthY# = shopY# + shopH# * .62
+    shopFloatStep(shopMs#, shopMouthX#, shopMouthY#)
 return
 
 
@@ -213,7 +270,7 @@ routines_shop_exit:
 ` the angler comes to the upgrade screen, with its box closed. the upgrade screen comes here before the
 ` wave of bubbles, so that the wave brings it in. see THE FIRST ONE and THE DEEP in fish_headers_shop.
 function shopOpen()
-    shopOpenAs(1 - TUTORIAL_UPGRADE_TALK)
+    shopOpenAs(1) `the first one too, since 2026-11-18. see THE FIRST ONE in fish_headers_shop.
 endfunction
 
 
@@ -258,7 +315,7 @@ function shopOpenAs(shopRoamIt)
     SHOP_DEEP# = 0
     SHOP_LAST_MS = game ms()
     create basic tween GUIDE_BOX_TWEEN_ID, 0, 0, 1, 0
-    size sprite ANGLER_SPRITE, ANGLER_ART_W * ANGLER_SCALE, ANGLER_ART_H * ANGLER_SCALE
+    size sprite ANGLER_SPRITE, ANGLER_ART_W * ANGLER_SCALE * SHOP_ANGLER_SIZE#, ANGLER_ART_H * ANGLER_SCALE * SHOP_ANGLER_SIZE#
     color sprite ANGLER_SPRITE, rgb(255, 255, 255, 255)
     color sprite ANGLER_GLOW_SPRITE, rgb(ANGLER_GLOW_R, ANGLER_GLOW_G, ANGLER_GLOW_B, 150)
     size sprite ANGLER_BOX_SPRITE, ANGLER_BOX_W, SHOP_BOX_H
@@ -273,7 +330,7 @@ function shopOpenAs(shopRoamIt)
     endif
     SHOP_GO_X# = SHOP_SWIM_X#
     SHOP_GO_Y# = SHOP_SWIM_Y#
-    anglerPlace(SHOP_SWIM_X#, SHOP_SWIM_Y#, 1)
+    anglerPlace(SHOP_SWIM_X#, SHOP_SWIM_Y#, SHOP_ANGLER_SIZE#)
     shopShow(1)
     shopTakeHint()
 endfunction
@@ -318,6 +375,7 @@ function shopShow(shopShown)
     else
         anglerSpeakAll()
         GUIDE_QUEUED = 0
+        shopFloatClear()
         hide sprite ANGLER_SPRITE
         hide sprite ANGLER_GLOW_SPRITE
         hide sprite ANGLER_BOX_SPRITE
@@ -349,6 +407,7 @@ function shopPutBack()
     SHOP_TITLE_KEEP# = 1
     SHOP_DEEP# = 0
     hide text SHOP_ASK_TEXT_ID
+    shopFloatClear()
     color sprite UPGRADE_DIM_SPRITE, rgb(0, 0, 0, 166)
     order sprite UPGRADE_DIM_SPRITE, ORDER_ABILITY_BACKDROP
     set effect param float SHOP_DEEP_FX_ID, "Deep", 0
@@ -449,5 +508,250 @@ endfunction
 function anglerRecentClear()
     for noteI = 0 to SHOP_RECENT_ROOM - 1
         ANGLER_RECENT(noteI) = -1
+    next
+endfunction
+
+
+` THE FLOATING LINE. see fish_headers_shop.
+
+` she will say this line, a moment from now, in the floating words
+function shopFloatStart(sfsKey$)
+    shopFloatClear()
+    SHOP_FLOAT_KEY$ = sfsKey$
+    SHOP_FLOAT_STAGE = 1
+    SHOP_FLOAT_DUE_MS = game ms() + SHOP_FLOAT_WAIT_MS
+endfunction
+
+
+` how high she swims while she says it: just under the title, so that the rows are where the title was
+function shopFloatY()
+    sfyY = UPGRADE_TITLE_Y + 12
+endfunction sfyY
+
+
+` she is where she says it from, and looking right. her voice starts, the box stays shut, and every word of the line
+` gets a row and a place in it, and nothing can be seen until she says it.
+function shopFloatBegin()
+    SHOP_FLOAT_STAGE = 3
+    anglerSay(loc$(SHOP_FLOAT_KEY$))
+    SHOP_FLOAT_COUNT = word count(ANGLER_LAST$)
+    if SHOP_FLOAT_COUNT > SHOP_FLOAT_MAX then SHOP_FLOAT_COUNT = SHOP_FLOAT_MAX
+    SHOP_FLOAT_OUT = 0
+    SHOP_FLOAT_ROWS = 1
+    SHOP_FLOAT_DONE_MS = 0
+    if SHOP_FLOAT_COUNT < 1
+        SHOP_FLOAT_STAGE = 4
+        exitfunction
+    endif
+
+    sfbRow = 0
+    sfbX# = 0
+    sfbPhrase = 0
+    sfbLast = SHOP_FLOAT_COUNT - 1
+    for sfbN = 0 to sfbLast
+        set text SHOP_FLOAT_TEXTS(sfbN), word of$(ANGLER_LAST$, sfbN)
+        size text y SHOP_FLOAT_TEXTS(sfbN), PUZZLE_SAY_SIZE
+        rotate text SHOP_FLOAT_TEXTS(sfbN), 0
+        sfbW# = get text size x(SHOP_FLOAT_TEXTS(sfbN))
+        SHOP_FLOAT_W#(sfbN) = sfbW#
+
+        ` a row ends at the end of a phrase, once it is long enough, or when the next word would not fit
+        if sfbX# > 0
+            sfbBreak = 0
+            if sfbPhrase
+                if sfbX# >= SHOP_FLOAT_ROW_WIDE / 2 then sfbBreak = 1
+            endif
+            if sfbX# + sfbW# > SHOP_FLOAT_ROW_WIDE then sfbBreak = 1
+            if sfbBreak
+                sfbRow = sfbRow + 1
+                SHOP_FLOAT_ROWS = SHOP_FLOAT_ROWS + 1
+                sfbX# = 0
+            endif
+        endif
+        SHOP_FLOAT_ROW(sfbN) = sfbRow
+        SHOP_FLOAT_IN#(sfbN) = sfbX#
+        sfbX# = sfbX# + sfbW# + PUZZLE_SAY_GAP
+        sfbPhrase = puzzleWordEndsPhrase(word of$(ANGLER_LAST$, sfbN))
+        SHOP_FLOAT_AT(sfbN) = word start(ANGLER_LAST$, sfbN)
+        SHOP_FLOAT_STATE(sfbN) = 1
+        SHOP_FLOAT_LIFT#(sfbN) = 0
+        SHOP_FLOAT_TO_LIFT#(sfbN) = 0
+        ` it is only for show, so it goes on rnd
+        sfbSwayIn = rnd(628)
+        sfbSway# = sfbSwayIn
+        SHOP_FLOAT_SWAY#(sfbN) = sfbSway# / 100
+        sfbTiltIn = rnd(24)
+        sfbTilt# = sfbTiltIn
+        SHOP_FLOAT_TILT#(sfbN) = (sfbTilt# - 12) / 12 * PUZZLE_SAY_LEAN# / (sfbW# + 12)
+        set text alpha SHOP_FLOAT_TEXTS(sfbN), 0
+        hide text SHOP_FLOAT_TEXTS(sfbN)
+    next
+endfunction
+
+
+` one word comes out of her mouth, small, and goes up to its place. the first one says where the rows are: over
+` her mouth, and on the screen. when a row is finished, the rows up to it move up to make room for the next one.
+function shopFloatOut(sfoN, sfoNow, sfoX#, sfoY#)
+    if sfoN = 0
+        sfoWidest# = 0
+        sfoLast = SHOP_FLOAT_COUNT - 1
+        for sfoI = 0 to sfoLast
+            sfoEnd# = SHOP_FLOAT_IN#(sfoI) + SHOP_FLOAT_W#(sfoI)
+            if sfoEnd# > sfoWidest# then sfoWidest# = sfoEnd#
+        next
+        sfoLeft# = sfoX# - sfoWidest# / 2
+        sfoMost# = WORLD_WIDTH - (PUZZLE_SAY_EDGE + sfoWidest#)
+        if sfoLeft# > sfoMost# then sfoLeft# = sfoMost#
+        if sfoLeft# < PUZZLE_SAY_EDGE then sfoLeft# = PUZZLE_SAY_EDGE
+        SHOP_FLOAT_LEFT# = sfoLeft#
+    endif
+    SHOP_FLOAT_STATE(sfoN) = 2
+    SHOP_FLOAT_BORN(sfoN) = sfoNow
+    SHOP_FLOAT_BORN_X#(sfoN) = sfoX#
+    SHOP_FLOAT_BORN_Y#(sfoN) = sfoY#
+    size text y SHOP_FLOAT_TEXTS(sfoN), PUZZLE_SAY_SIZE * .3
+    set text position SHOP_FLOAT_TEXTS(sfoN), sfoX#, sfoY#
+    show text SHOP_FLOAT_TEXTS(sfoN)
+    SHOP_FLOAT_OUT = SHOP_FLOAT_OUT + 1
+
+    ` the next word starts a new row, so this one and every one before it go up a row
+    if SHOP_FLOAT_OUT < SHOP_FLOAT_COUNT
+        if SHOP_FLOAT_ROW(SHOP_FLOAT_OUT) <> SHOP_FLOAT_ROW(sfoN)
+            for sfoI = 0 to sfoN
+                SHOP_FLOAT_TO_LIFT#(sfoI) = SHOP_FLOAT_TO_LIFT#(sfoI) + PUZZLE_SAY_ROW
+            next
+        endif
+    endif
+endfunction
+
+
+` frame_shop comes here on every frame, with where her mouth is
+function shopFloatStep(sfsMs#, sfsMouthX#, sfsMouthY#)
+    if SHOP_FLOAT_STAGE = 0 then exitfunction
+    sfsNow = game ms()
+
+    if SHOP_FLOAT_STAGE = 1
+        if sfsNow >= SHOP_FLOAT_DUE_MS then SHOP_FLOAT_STAGE = 2
+    endif
+
+    ` a word comes out when her voice gets to it, and the rest all at once if she was hurried
+    if SHOP_FLOAT_STAGE = 3
+        sfsGo = 1
+        while sfsGo
+            sfsGo = 0
+            if SHOP_FLOAT_OUT < SHOP_FLOAT_COUNT
+                sfsDue = 0
+                if ANGLER_SPEAKING = 0 then sfsDue = 1
+                if ANGLER_SAID >= SHOP_FLOAT_AT(SHOP_FLOAT_OUT) then sfsDue = 1
+                if sfsDue
+                    shopFloatOut(SHOP_FLOAT_OUT, sfsNow, sfsMouthX#, sfsMouthY#)
+                    sfsGo = 1
+                endif
+            endif
+        endwhile
+        if SHOP_FLOAT_OUT >= SHOP_FLOAT_COUNT
+            if ANGLER_SPEAKING = 0
+                SHOP_FLOAT_STAGE = 4
+                SHOP_FLOAT_DONE_MS = sfsNow
+            endif
+        endif
+    endif
+
+    ` the title goes from under the words while they are up, and comes back after
+    sfsKeepWant# = 1
+    if SHOP_FLOAT_STAGE >= 3
+        sfsKeepWant# = 0
+    endif
+    sfsKeepBy# = sfsMs# / 300
+    if sfsKeepBy# > 1 then sfsKeepBy# = 1
+    if SHOP_FLOAT_KEEP# < sfsKeepWant#
+        SHOP_FLOAT_KEEP# = SHOP_FLOAT_KEEP# + sfsKeepBy#
+        if SHOP_FLOAT_KEEP# > sfsKeepWant# then SHOP_FLOAT_KEEP# = sfsKeepWant#
+    endif
+    if SHOP_FLOAT_KEEP# > sfsKeepWant#
+        SHOP_FLOAT_KEEP# = SHOP_FLOAT_KEEP# - sfsKeepBy#
+        if SHOP_FLOAT_KEEP# < sfsKeepWant# then SHOP_FLOAT_KEEP# = sfsKeepWant#
+    endif
+
+    ` every word that is out sways with the rest, and rises to its place
+    sfsLiftBy# = sfsMs# * PUZZLE_SAY_LIFT#
+    if sfsLiftBy# > 1 then sfsLiftBy# = 1
+    sfsSwayX# = sin(sfsNow * .0014) * PUZZLE_SAY_SWAY#
+    sfsSwayY# = cos(sfsNow * .001) * PUZZLE_SAY_SWAY# * .5
+    sfsRowY# = UPGRADE_TITLE_Y
+    sfsShown = 0
+    sfsLast = SHOP_FLOAT_COUNT - 1
+    if sfsLast >= 0
+        for sfsI = 0 to sfsLast
+            if SHOP_FLOAT_STATE(sfsI) = 2
+                sfsAge# = sfsNow - SHOP_FLOAT_BORN(sfsI)
+                sfsOutMs# = PUZZLE_SAY_OUT_MS
+                sfsOut# = sfsAge# / sfsOutMs#
+                if sfsOut# > 1 then sfsOut# = 1
+                sfsOut# = sfsOut# * (2 - sfsOut#)
+
+                SHOP_FLOAT_LIFT#(sfsI) = SHOP_FLOAT_LIFT#(sfsI) + (SHOP_FLOAT_TO_LIFT#(sfsI) - SHOP_FLOAT_LIFT#(sfsI)) * sfsLiftBy#
+                sfsSway# = SHOP_FLOAT_SWAY#(sfsI) + sfsAge# * .0014
+                sfsX# = SHOP_FLOAT_LEFT# + SHOP_FLOAT_IN#(sfsI) + SHOP_FLOAT_W#(sfsI) / 2 + sfsSwayX#
+                sfsY# = sfsRowY# - SHOP_FLOAT_LIFT#(sfsI)
+                sfsY# = sfsY# + sfsSwayY# + sin(sfsSway# * .7) * .8
+
+                ` on its way up from her mouth
+                sfsX# = SHOP_FLOAT_BORN_X#(sfsI) + (sfsX# - SHOP_FLOAT_BORN_X#(sfsI)) * sfsOut#
+                sfsY# = SHOP_FLOAT_BORN_Y#(sfsI) + (sfsY# - SHOP_FLOAT_BORN_Y#(sfsI)) * sfsOut#
+                size text y SHOP_FLOAT_TEXTS(sfsI), PUZZLE_SAY_SIZE * (.3 + .7 * sfsOut#)
+                set text position SHOP_FLOAT_TEXTS(sfsI), sfsX#, sfsY#
+                rotate text SHOP_FLOAT_TEXTS(sfsI), SHOP_FLOAT_TILT#(sfsI) + sin(sfsSway# * .8) * .02
+
+                ` once it is all out, it stays a while, and the words go one after the other
+                ` a word that has only just come out is see-through too, so only a fading one can be gone
+                sfsAlpha# = sfsOut#
+                sfsFading = 0
+                if SHOP_FLOAT_DONE_MS > 0
+                    sfsFadeAt = SHOP_FLOAT_DONE_MS + SHOP_FLOAT_STAY_MS + sfsI * SHOP_FLOAT_STAGGER_MS
+                    sfsGone# = sfsNow - sfsFadeAt
+                    if sfsGone# > 0
+                        sfsFading = 1
+                        sfsFadeMs# = SHOP_FLOAT_FADE_MS
+                        sfsAlpha# = sfsAlpha# - sfsGone# / sfsFadeMs#
+                    endif
+                endif
+                if sfsAlpha# < 0
+                    sfsAlpha# = 0
+                endif
+                if sfsFading = 1 and sfsAlpha# <= 0
+                    SHOP_FLOAT_STATE(sfsI) = 0
+                    hide text SHOP_FLOAT_TEXTS(sfsI)
+                else
+                    set text alpha SHOP_FLOAT_TEXTS(sfsI), 255 * sfsAlpha#
+                    sfsShown = 1
+                endif
+            endif
+        next
+    endif
+
+    ` all gone, and she goes back to swimming around
+    if SHOP_FLOAT_STAGE = 4
+        if sfsShown = 0
+            SHOP_FLOAT_STAGE = 0
+            SHOP_FLOAT_COUNT = 0
+            SHOP_GO_X# = 20 + rnd(460)
+            SHOP_GO_Y# = 20 + rnd(210)
+        endif
+    endif
+endfunction
+
+
+` put the floating words away, at once. a page over the upgrade screen, the question, or the end of the screen.
+function shopFloatClear()
+    SHOP_FLOAT_STAGE = 0
+    SHOP_FLOAT_COUNT = 0
+    SHOP_FLOAT_OUT = 0
+    SHOP_FLOAT_KEEP# = 1
+    for sfcI = 0 to SHOP_FLOAT_MAX - 1
+        SHOP_FLOAT_STATE(sfcI) = 0
+        if SHOP_FLOAT_TEXTS(sfcI) > 0
+            hide text SHOP_FLOAT_TEXTS(sfcI)
+        endif
     next
 endfunction

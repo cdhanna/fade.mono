@@ -117,6 +117,9 @@ setup_menu:
     waveSfxStarted = 0 `menu_transition plays it the first time, and resumes it after that
     SFX_BUBBLES_VOLUME# = .2 `how loud the wave gets at its loudest
 
+    ` the ticks and pops of the menu. see THE MENU'S JUICE in fish_headers_menujuice.
+    gosub setup_menujuice
+
     reserve text id(MENU_TITLE_TEXT_ID)
     text MENU_TITLE_TEXT_ID, WORLD_WIDTH / 2, MENU_TITLE_Y, SCORE_FONT, "Fish Fish Pop"
     set text offset MENU_TITLE_TEXT_ID, .5, .5
@@ -487,11 +490,20 @@ frame_menu:
     endif
 
     ` the highlight wraps around the ends of the list
+    ` every line has a note, and going around the end plays it an octave up as well. see THE MENU'S JUICE.
     if menuStep <> 0
         menuNext = MENU_SELECTED + menuStep
-        if menuNext < 0 then menuNext = MENU_PAGE_LENGTH - 1
-        if menuNext >= MENU_PAGE_LENGTH then menuNext = 0
+        menuWrapped = 0
+        if menuNext < 0
+            menuNext = MENU_PAGE_LENGTH - 1
+            menuWrapped = 1
+        endif
+        if menuNext >= MENU_PAGE_LENGTH
+            menuNext = 0
+            menuWrapped = 1
+        endif
         selectMenuItem(menuNext, 120)
+        menuJuiceTick(menuNext, menuWrapped)
     endif
 
     ` the mouse. the highlight follows it, and a click is the same as the confirm key. a line with a
@@ -510,6 +522,7 @@ frame_menu:
         if menuMsOn
             if menuMsRow <> MENU_SELECTED
                 selectMenuItem(menuMsRow, 120)
+                menuJuiceTick(menuMsRow, 0)
                 menuMsMoved = 1
             endif
         endif
@@ -556,6 +569,7 @@ frame_menu:
 
     if menuChange <> 0
         changeMenuOption(MENU_PAGE_ITEMS(MENU_SELECTED), menuChange)
+        menuJuiceChanged(MENU_PAGE_ITEMS(MENU_SELECTED))
     endif
 
     ` the same swell of sound that the cursor in the game makes when it moves. a change to
@@ -635,7 +649,18 @@ menu_pick:
     if MENU_ITEMS(menuPicked).ready = 0
         ` it is not built yet, so it shakes its head.
         create basic tween MENU_SHAKE_TWEEN_ID, 1, 0, 400, 0
+        menuJuiceNope()
         return
+    endif
+
+    ` it pops. see THE MENU'S JUICE in fish_headers_menujuice. the line of the moves pops only if it has
+    ` moves to move. it shakes its head instead, further down.
+    menuPickPops = 1
+    if menuPicked = MENU_ITEM_MOVES
+        if MOVE_ABILITY_COUNT = 0 then menuPickPops = 0
+    endif
+    if menuPickPops
+        menuJuicePick(menuPicked)
     endif
 
     select menuPicked
@@ -661,26 +686,41 @@ menu_pick:
                 ` a player who stayed with Ava is not asked what kind of game. she asks them something else.
                 menuStaying = puzzleStaying()
                 if menuStaying then menuFirstGame = 1
+
+                ` in showcase mode every game is the first game. see SHOWCASE MODE in fish_headers_showcase.
+                if SHOWCASE then menuFirstGame = 1
             endif
 
-            if menuFirstGame
-                OPTION_GAME_LENGTH = GAME_LENGTH_REGULAR
-                OPTION_GAME_ZEN = 0
-                OPTION_GAME_SEED = 0
-                gosub menu_start_game
-            else
-                ` the intro has to be asked for every time, and so does a seed
-                OPTION_GAME_INTRO = 0
-                OPTION_GAME_SEED = 0
+            ` in showcase mode, a game that is going has no kind of game to pick for the next one, so it is
+            ` straight to "are you sure". "No" is highlighted to start with.
+            menuShowcaseAsk = 0
+            if SHOWCASE
+                if MENU_MODE = MENU_MODE_PAUSE then menuShowcaseAsk = 1
+            endif
 
-                ` ask what kind of game it should be. "Start" is highlighted to start with, so that picking
-                ` it straight away plays the same kind of game as the last time. the lines are given their
-                ` values first, the same as the options page, because setMenuPage only shows the value of a
-                ` line that has one already.
-                refreshOptionLines()
-                setMenuPage(MENU_PAGE_NEW_GAME)
-                refreshOptionLines()
-                selectMenuItem(getMenuRow(MENU_ITEM_GAME_START), 0)
+            if menuShowcaseAsk
+                setMenuPage(MENU_PAGE_CONFIRM)
+                selectMenuItem(0, 0)
+            else
+                if menuFirstGame
+                    OPTION_GAME_LENGTH = GAME_LENGTH_REGULAR
+                    OPTION_GAME_ZEN = 0
+                    OPTION_GAME_SEED = 0
+                    gosub menu_start_game
+                else
+                    ` the intro has to be asked for every time, and so does a seed
+                    OPTION_GAME_INTRO = 0
+                    OPTION_GAME_SEED = 0
+
+                    ` ask what kind of game it should be. "Start" is highlighted to start with, so that picking
+                    ` it straight away plays the same kind of game as the last time. the lines are given their
+                    ` values first, the same as the options page, because setMenuPage only shows the value of a
+                    ` line that has one already.
+                    refreshOptionLines()
+                    setMenuPage(MENU_PAGE_NEW_GAME)
+                    refreshOptionLines()
+                    selectMenuItem(getMenuRow(MENU_ITEM_GAME_START), 0)
+                endif
             endif
         endcase
 
@@ -802,6 +842,7 @@ menu_pick:
                 gosub handle_move_rearrange
             else
                 create basic tween MENU_SHAKE_TWEEN_ID, 1, 0, 400, 0
+                menuJuiceNope()
             endif
         endcase
 
@@ -904,6 +945,7 @@ return
 
 ` the main menu's "New Game". the bubbles take the menu away, and the game is underneath.
 menu_start_game:
+    gosub showcase_new_game `in showcase mode, a regular game with the tutorial, and maybe a restart first. see fish_headers_showcase.
     gosub reset_game
     gosub apply_game_options
     gosub forget_saved_game
@@ -1152,6 +1194,9 @@ menu_abandon_game:
     gosub frame_menu_render
     sync
     sync
+
+    ` in showcase mode the program restarts behind the curtain, to forget the last player. see fish_headers_showcase.
+    gosub showcase_new_game
 
     gosub reset_game
     gosub apply_game_options
@@ -1485,22 +1530,16 @@ frame_menu_render:
     ` the sound of the highlight moving
     set sfx volume SFX_SWAP, tweenVal(SWAP_TWEEN_SFX)
 
-    ` the outline slides to the highlighted line, and pulses the same way that the info mode cursor does
-    layoutInfoBorder(MENU_CURSOR, (WORLD_WIDTH - MENU_WIDTH) / 2 + 6, tweenVal(MENU_CURSOR_TWEEN_Y), MENU_WIDTH - 12, MENU_ROW_HEIGHT)
-    menuPulse# = .8 + .2 * sin(menuMs * .006)
-    colorInfoBorder(MENU_CURSOR, rgb(255, 255, 255, 255 * menuPulse# * MENU_CHROME_ALPHA#))
-
-    ` text sits on whole pixels, and the position gets cut down to one, not rounded. the extra half
-    ` pixel makes that the same as rounding, so that a tiny shake does not flicker the text by a pixel.
-
-    ` the highlighted line shakes from side to side when it cannot be picked
-    menuShake# = sin(menuMs * .045) * 4 * tweenVal(MENU_SHAKE_TWEEN_ID)
-    positionMenuItemText(MENU_PAGE_ITEMS(MENU_SELECTED), .5 + menuShake#, MENU_LIST_TOP + MENU_SELECTED * MENU_ROW_HEIGHT)
+    ` the panel grows to the size of the page, the lines come in and light up, the cursor slides to the
+    ` highlighted line and pulses, and the highlighted line shakes when it cannot be picked. see THE
+    ` MENU'S JUICE in fish_headers_menujuice.
+    menuJuiceFrame()
 
     ` the title bobs up and down
     set text position MENU_TITLE_TEXT_ID, WORLD_WIDTH / 2, MENU_TITLE_Y + .5 + sin(menuMs * .002) * 3
     ` and on the main menu, the logo is there in its place. see THE LOGO in fish_headers_logo.
     logoFrame(menuMs)
+    showcaseQrFrame() `the QR code of the pause menu, in showcase mode. see fish_headers_showcase.
 
     ` the version is only on the main menu, and it is half see-through. it fades in with the rest.
     menuVersionAlpha# = 0
@@ -1752,6 +1791,9 @@ function setMenuPage(page)
         ` quitting from a game goes back to the main menu, which has the quit that closes the window.
         ` the run is saved, and the main menu has a "Resume" that carries on with it.
         MENU_ITEMS(MENU_ITEM_QUIT).desc$ = loc$("menu.quit.desc.pause")
+
+        ` in showcase mode the pause menu has the logo, with the QR code for Steam beside it. see fish_headers_showcase.
+        if SHOWCASE then title$ = "Fish Fish Pop"
     endif
 
     if page = MENU_PAGE_CONFIRM
@@ -1776,6 +1818,14 @@ function setMenuPage(page)
             ` see THE MENUS DOWN HERE in fish_headers_puzzle
             if PUZZLE_ON
                 if i = MENU_ITEM_NEW_GAME or i = MENU_ITEM_CODEC then onPage = 0
+            endif
+        endif
+
+        ` in showcase mode a visitor must not close the game on the stand, so the main menu has no "Quit".
+        ` the pause menu keeps its own, which only goes back to the main menu. see fish_headers_showcase.
+        if SHOWCASE
+            if page = MENU_PAGE_MAIN
+                if i = MENU_ITEM_QUIT then onPage = 0
             endif
         endif
 
@@ -1949,6 +1999,9 @@ function setMenuPage(page)
 
     set text MENU_HINT_TEXT_ID, hint$
     size text y MENU_HINT_TEXT_ID, 16
+
+    ` the lines come in, and the panel grows to its new size. see THE MENU'S JUICE in fish_headers_menujuice.
+    menuJuicePage(page, panelX, panelY, MENU_WIDTH, panelH)
 endfunction
 
 
@@ -1958,6 +2011,7 @@ function selectMenuItem(index, duration)
     MENU_SELECTED = index
 
     rowY = MENU_LIST_TOP + index * MENU_ROW_HEIGHT - 1
+    menuJuiceSelect(index, rowY, duration) `the cursor overshoots, and the line punches. see THE MENU'S JUICE.
     startY = tweenVal(MENU_CURSOR_TWEEN_Y)
     if duration <= 0
         ` a tween that starts where it ends is already there
@@ -2088,9 +2142,14 @@ function positionMenuButton(item, shift#, y)
     size sprite MENU_BUTTON_SPRITES(btnIndex), btnW, btnH
     layoutInfoBorder(MENU_BUTTON_BORDERS(btnIndex), btnX#, btnY, btnW, btnH)
 
-    btnEdge = rgb(64, 128, 255, 200)
-    if MENU_PAGE_ITEMS(MENU_SELECTED) = item then btnEdge = rgb(160, 200, 255)
+    ` it fades in with its line. see MJ_ROW_ALPHA# in fish_headers_menujuice.
+    btnEdgeA = 200 * MJ_ROW_ALPHA#
+    btnLitA = 255 * MJ_ROW_ALPHA#
+    btnFillA = 235 * MJ_ROW_ALPHA#
+    btnEdge = rgb(64, 128, 255, btnEdgeA)
+    if MENU_PAGE_ITEMS(MENU_SELECTED) = item then btnEdge = rgb(160, 200, 255, btnLitA)
     colorInfoBorder(MENU_BUTTON_BORDERS(btnIndex), btnEdge)
+    color sprite MENU_BUTTON_SPRITES(btnIndex), rgb(24, 44, 96, btnFillA)
 endfunction
 
 
@@ -2152,8 +2211,11 @@ function positionMenuSlider(item, shift#, y)
     sliderVolume = menuSliderValue(item)
     sliderLeft = menuSliderLeft()
 
-    sliderLit = rgb(150, 190, 255)
-    if MENU_PAGE_ITEMS(MENU_SELECTED) = item then sliderLit = rgb(255, 255, 255)
+    ` they fade in with their line. see MJ_ROW_ALPHA# in fish_headers_menujuice.
+    sliderA = 255 * MJ_ROW_ALPHA#
+    sliderDimA = 150 * MJ_ROW_ALPHA#
+    sliderLit = rgb(150, 190, 255, sliderA)
+    if MENU_PAGE_ITEMS(MENU_SELECTED) = item then sliderLit = rgb(255, 255, 255, sliderA)
 
     for sliderK = 0 to MENU_SLIDER_PIPS - 1
         sliderId = MENU_SLIDER_SPRITES(sliderFirst + sliderK)
@@ -2163,7 +2225,7 @@ function positionMenuSlider(item, shift#, y)
             color sprite sliderId, sliderLit
         else
             size sprite sliderId, MENU_SLIDER_PIP_W, 4
-            color sprite sliderId, rgb(64, 128, 255, 150)
+            color sprite sliderId, rgb(64, 128, 255, sliderDimA)
         endif
     next
 endfunction
@@ -2296,14 +2358,14 @@ function scoreFontFamily(code$)
 endfunction ""
 
 
-` the big title over the cards (the upgrade screen, the book, the drop and equip pages): 400 wide. a title in
-` a font of its own is no taller than its line would be in a long english title, or a few chinese
-` characters would be stretched to fill the 400 and stand over the whole screen.
+` the title over the cards (the upgrade screen, the book, the drop and equip pages): 260 wide, so that it
+` leaves room for the bubbles. a title in a font of its own is no taller than its line would be in a long
+` english title, or a few chinese characters would be stretched to fill the 260 and stand over the screen.
 function sizeShopTitle(titleTextId)
     if scoreFontFamily(language$()) = "" or scoreFontFamily(language$()) = "-tr"
-        size text x titleTextId, 400
+        size text x titleTextId, 260
     else
-        size text max titleTextId, 400, 64
+        size text max titleTextId, 260, 40
     endif
 endfunction
 

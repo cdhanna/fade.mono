@@ -388,6 +388,14 @@ function tidePaysAhead(tidePayAt)
 
     spawnBubbles(tidePayPos.x, tidePayPos.y, CELL_SIZE / 3, 8, tidePayAt, tidePayColor)
     queueScore(tidePayPoints, tidePayAt)
+
+    ` and the label says so as these points land, before the count of the pops that come after them, so that it
+    ` can be seen what they were for. see A SAYING THAT RIDES ITS POINTS in fish_headers_combolabel.
+    if tidePayWay > 0
+        comboLabelSayOnLanding(CL_SAY_TIDE_PULL, tidePayAt)
+    else
+        comboLabelSayOnLanding(CL_SAY_TIDE_PUSH, tidePayAt)
+    endif
     TIDE_PAY_WAIT = TIDE_PAY_HOLD_MS
 endfunction
 
@@ -467,6 +475,7 @@ function tideCycleDone()
             TIDE_CYCLES = TIDE_CYCLES_TO_TURN
             TIDE_NIGHT = 1
             anglerNoteNight()
+            comboLabelSay(CL_SAY_NIGHT) `the label under the round bar says so. see fish_headers_combolabel.
             TIDE_SEEN = 1
             TIDE_NIGHT_LEFT = TIDE_NIGHT_MOVES
 
@@ -527,6 +536,7 @@ endfunction
 ` registerMove gets here, and it is called from files that come before the size of the board is
 ` declared, so this cannot use it. the ring that crosses the board is left for tideLookStarts.
 function tideDayBreaks()
+    comboLabelSay(CL_SAY_DAY) `the label under the round bar says so. see fish_headers_combolabel.
     TIDE_NIGHT = 0
     TIDE_NIGHT_LEFT = 0
     TIDE_CYCLES = 0
@@ -549,6 +559,40 @@ function tideDayBreaks()
     TIDE_DAWN_UNTIL = 0
     if TIDE_DAWN_MS > 0 then TIDE_DAWN_UNTIL = game ms() + TIDE_DAWN_MS
 endfunction
+
+
+` THE SIDES FALL AWAY AT NIGHT. every frame: the ladder and the stack of quests go as night falls, and come back as
+` the light does. see fish_headers_tide. on a quest's board, the night is the quest's, so this waits.
+function tideAwayStep()
+    tawNow = game ms()
+    tawElapsed# = tawNow - TIDE_AWAY_LAST_MS
+    TIDE_AWAY_LAST_MS = tawNow
+    if tawElapsed# > 50 then tawElapsed# = 50
+    if tawElapsed# < 0 then tawElapsed# = 0
+    if QB_PHASE > 0 then exitfunction
+
+    if TIDE_NIGHT
+        tawTime# = TIDE_AWAY_FALL_MS
+        if tawTime# < 1 then tawTime# = 1
+        TIDE_AWAY# = TIDE_AWAY# + tawElapsed# / tawTime#
+        if TIDE_AWAY# > 1 then TIDE_AWAY# = 1
+    else
+        tawTime# = TIDE_DAWN_MS
+        if tawTime# < 1 then tawTime# = 1
+        TIDE_AWAY# = TIDE_AWAY# - tawElapsed# / tawTime#
+        if TIDE_AWAY# < 0 then TIDE_AWAY# = 0
+    endif
+    TIDE_AWAY_KEEP# = 1 - TIDE_AWAY#
+    TIDE_AWAY_DROP# = TIDE_AWAY_FALL_BY * TIDE_AWAY# * TIDE_AWAY#
+endfunction
+
+
+` 1 while the ladder and the stack of quests cannot be stepped out onto: it is night, or they are not all the way back
+function tideAwayBlocks()
+    if QB_PHASE > 0 then exitfunction 0
+    if TIDE_NIGHT then exitfunction 1
+    if TIDE_AWAY# > 0 then exitfunction 1
+endfunction 0
 
 
 ` THE FISH SLEEP. every so often in the night, a little Z floats up from a fish that is picked at
@@ -626,6 +670,7 @@ function spawnSleepZ(tideZedX, tideZedY)
     tideZed.x# = tideZedX
     tideZed.y# = tideZedY
     tideZed.vx# = rnd(21) - 10
+    tideZed.quick = 0
     tideZed.vy# = 0
     tideZed.rise = 9 + rnd(7)
 
@@ -638,13 +683,14 @@ function spawnSleepZ(tideZedX, tideZedY)
 endfunction
 
 
-` THE MOON IN INFO MODE. the spot is there once there is a moon to see, and it says something else at
-` night. this only touches the spot when what it should say has changed. stepTide calls it.
+` THE MOON IN INFO MODE. the spot is there from the start, as the moon and its marks are, and it says
+` something else at night. this only touches the spot when what it should say has changed. stepTide calls it.
 function tideInfoRefresh()
     if INFO_INDEX_TIDE >= 0
-        tideInfoWant = 0
-        if TIDE_SEEN then tideInfoWant = 1
+        tideInfoWant = 1
         if TIDE_NIGHT then tideInfoWant = 2
+        ` the moon belongs to the game's board, so it has no spot while the quest board is up
+        if QB_ON then tideInfoWant = 0
         if tideInfoWant <> TIDE_INFO_STATE
             TIDE_INFO_STATE = tideInfoWant
             tideInfoBlob = INFOS(INFO_INDEX_TIDE)
@@ -908,11 +954,8 @@ function stepTide()
     set effect param float2 SNOW_FX_ID, "Tide", TIDE_DRIFT#, TIDE_FLOW_SHOWN#
 
     tideTime# = tideNow * .001
-    ` the marks are not there until the water has been all the way out once
-    tideMarksNow# = -1
-    if TIDE_SEEN
-        tideMarksNow# = tideMarks()
-    endif
+    ` the marks are there from the start, empty, so that there is something to fill. see THE MARKS.
+    tideMarksNow# = tideMarks()
     ` it is dark in the deep, and that is only how it looks. see IT IS DEEP DOWN HERE in fish_headers_puzzle.
     tideDeepWant# = 0
     if PUZZLE_ON then tideDeepWant# = PUZZLE_DEEP#
@@ -924,12 +967,70 @@ function stepTide()
 
     set effect param float4 SEABED_FX_ID, "Tide", TIDE_LEVEL_SHOWN#, tideDark#, TIDE_MOON_SHOWN#, tideMarksNow#
     ` the moon and the marks fade away with the rest of the hud when the game is won. see THE FISH GO HOME in fish_headers.
-    set effect param float SEABED_FX_ID, "TideShow", HUD_KEEP#
+    ` and they come in with the rest of it when a game starts. see THE MOON COMES IN in fish_headers_tide.
+    tideShowAll# = tideMoonShow()
+    set effect param float4 SEABED_FX_ID, "TideShow", tideShowAll#, TIDE_MOON_LIFT#, TIDE_MARKS_IN#, 0
     set effect param float2 FISH_FX_ID, "Night", tideDark#, tideTime#
     set effect param float CORAL_FX_ID, "Night", tideDark#
 
     tideInfoRefresh()
     tideStepSounds(tideElapsed#)
+endfunction
+
+
+` how much of the moon and its marks is drawn, from 0 to 1 (TideShow.x in SeabedEffect.fx). they are not
+` there on the quest board, whose night is its own: the moon waits with the game's board, the way the rest
+` of the hud does (qbHud in fish_routines_qboard).
+function tideMoonShow()
+    tmsShow# = HUD_KEEP# * TIDE_MOON_IN# * HUD_KEEP_BAR#
+    if QB_ON then tmsShow# = 0
+    ` nor in the first dive until the whole board rolls in (the opening lines and the little boards): then it
+    ` fades in with the bar of the round
+    if TUTORIAL_STAGE > 0
+        if TUTORIAL_SEA_IN = 0 then tmsShow# = 0
+    endif
+endfunction tmsShow#
+
+
+` THE MOON COMES IN. see fish_headers_tide. tmePast is how far into the entrance it is, in ms. 1 when the moon
+` and every mark are all the way in.
+function tideMoonEnter(tmePast)
+    tmeT# = tmePast - TIDE_ENTER_AT_MS
+    tmeMs# = TIDE_ENTER_MS
+    tmeT# = tmeT# / tmeMs#
+    if tmeT# < 0 then tmeT# = 0
+    if tmeT# > 1 then tmeT# = 1
+    ` it drops fast, goes a little past its place, and settles back up into it, the way that the cards do
+    tmeU# = tmeT# - 1.0
+    tmeEase# = 1.0 + 2.70158 * tmeU# * tmeU# * tmeU# + 1.70158 * tmeU# * tmeU#
+    TIDE_MOON_LIFT# = TIDE_ENTER_LIFT * (1.0 - tmeEase#)
+    TIDE_MOON_IN# = tmeT# * 2.5
+    if TIDE_MOON_IN# > 1 then TIDE_MOON_IN# = 1
+
+    tmeMarkT# = tmePast - TIDE_MARK_AT_MS
+    tmeMarkMs# = TIDE_MARK_MS
+    TIDE_MARKS_IN# = tmeMarkT# / tmeMarkMs#
+    if TIDE_MARKS_IN# < 0 then TIDE_MARKS_IN# = 0
+    tmeMarksAll# = TIDE_CYCLES_TO_TURN - 1
+    tmeMarksAll# = tmeMarksAll# * TIDE_MARK_STEP# + 1.0
+    tmeDone = 0
+    if tmeT# >= 1
+        if TIDE_MARKS_IN# >= tmeMarksAll# then tmeDone = 1
+    endif
+endfunction tmeDone
+
+` the moon is put in its place for good: after its entrance, or when there is none
+function tideMoonHome()
+    TIDE_MOON_IN# = 1
+    TIDE_MOON_LIFT# = 0
+    TIDE_MARKS_IN# = 99
+endfunction
+
+` the moon is taken away, to come in with the rest of the HUD
+function tideMoonAway()
+    TIDE_MOON_IN# = 0
+    TIDE_MOON_LIFT# = TIDE_ENTER_LIFT
+    TIDE_MARKS_IN# = 0
 endfunction
 
 

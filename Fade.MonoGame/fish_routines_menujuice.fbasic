@@ -1,0 +1,439 @@
+goto routines_menujuice_exit
+
+remstart
+    THE MENU'S JUICE. see fish_headers_menujuice.
+remend
+
+` the sounds. setup_menu comes here.
+setup_menujuice:
+    ` the notes of the lines: a pentatonic scale, going up
+    MJ_SCALE(0) = 0
+    MJ_SCALE(1) = 2
+    MJ_SCALE(2) = 4
+    MJ_SCALE(3) = 7
+    MJ_SCALE(4) = 9
+    MJ_SCALE(5) = 12
+    MJ_SCALE(6) = 14
+    MJ_SCALE(7) = 16
+    MJ_SCALE(8) = 19
+    MJ_SCALE(9) = 21
+    MJ_SCALE(10) = 24
+
+    ` the tick is the little blip of the cursor of the upgrade screen, so the two feel the same. the pop of
+    ` a pick is the pop of a card. a voice each, a few of them, so that quick presses do not cut each other off.
+    for mjSetupI = 0 to MJ_TICK_VOICES - 1
+        MJ_TICK_SFX(mjSetupI) = tideLoadSound("Fish/Audio/upgrade-move", SFX_GROUP_SFX, 0)
+    next
+    for mjSetupI = 0 to MJ_POP_VOICES - 1
+        MJ_POP_SFX(mjSetupI) = tideLoadSound("Fish/Audio/upgrade-pop", SFX_GROUP_SFX, 0)
+    next
+    MJ_BACK_SFX = tideLoadSound("Fish/Audio/bubble-pop-2", SFX_GROUP_SFX, 0)
+    MJ_NOPE_SFX = tideLoadSound("Fish/Audio/upgrade-deny", SFX_GROUP_SFX, 0)
+return
+
+routines_menujuice_exit:
+
+
+` 1 while things are allowed to move. the water motion option on "None" asks for them to keep still.
+function menuJuiceMotion()
+    mjMotionOn = 1
+    if OPTION_WATER_MOTION = WATER_MOTION_NONE then mjMotionOn = 0
+endfunction mjMotionOn
+
+
+` a back ease out: from 0 to 1, going a little past 1 and settling back. mjEaseK# is how far past it goes
+` (1.7 is about 10%). the answer is left in MJ_E#.
+function menuJuiceEase(mjEaseT#, mjEaseK#)
+    if mjEaseT# >= 1
+        MJ_E# = 1
+        exitfunction
+    endif
+    if mjEaseT# <= 0
+        MJ_E# = 0
+        exitfunction
+    endif
+    mjEaseU# = mjEaseT# - 1
+    mjEaseC# = mjEaseK# + 1
+    mjEaseCube# = mjEaseC# * mjEaseU# * mjEaseU# * mjEaseU#
+    mjEaseSquare# = mjEaseK# * mjEaseU# * mjEaseU#
+    MJ_E# = 1 + mjEaseCube# + mjEaseSquare#
+endfunction
+
+
+` how deep a page is: the main menu and the pause menu are on top, the options and the new game under them,
+` and the pages under the options (and the question under the new game) under those.
+function menuJuiceDepth(mjDepthPage)
+    mjDepth = 0
+    if mjDepthPage = MENU_PAGE_OPTIONS then mjDepth = 1
+    if mjDepthPage = MENU_PAGE_NEW_GAME then mjDepth = 1
+    if mjDepthPage = MENU_PAGE_CONFIRM then mjDepth = 2
+    if mjDepthPage = MENU_PAGE_ENDINGS then mjDepth = 2
+    if mjDepthPage = MENU_PAGE_ACCESS then mjDepth = 2
+endfunction mjDepth
+
+
+` setMenuPage has put a page up, and the panel is to end up at x, y, w, h. the lines start to come in.
+function menuJuicePage(mjNewPage, mjPX, mjPY, mjPW, mjPH)
+    mjOldDepth = menuJuiceDepth(MJ_PAGE_LAST)
+    mjNewDepth = menuJuiceDepth(mjNewPage)
+    MJ_PAGE_DIR = 0
+    if mjNewDepth > mjOldDepth then MJ_PAGE_DIR = 1
+    if mjNewDepth < mjOldDepth then MJ_PAGE_DIR = -1
+    MJ_PAGE_LAST = mjNewPage
+    MJ_PAGE_MS = game ms()
+
+    ` the panel goes from wherever it is drawn now
+    MJ_PANEL_FROM_X# = MJ_PANEL_X#
+    MJ_PANEL_FROM_Y# = MJ_PANEL_Y#
+    MJ_PANEL_FROM_W# = MJ_PANEL_W#
+    MJ_PANEL_FROM_H# = MJ_PANEL_H#
+    MJ_PANEL_TO_X# = mjPX
+    MJ_PANEL_TO_Y# = mjPY
+    MJ_PANEL_TO_W# = mjPW
+    MJ_PANEL_TO_H# = mjPH
+
+    ` the very first time, there is nowhere for it to come from
+    if MJ_PANEL_LAID = 0
+        menuJuicePanelAt(mjPX, mjPY, mjPW, mjPH)
+        MJ_PANEL_FROM_X# = MJ_PANEL_X#
+        MJ_PANEL_FROM_Y# = MJ_PANEL_Y#
+        MJ_PANEL_FROM_W# = MJ_PANEL_W#
+        MJ_PANEL_FROM_H# = MJ_PANEL_H#
+    endif
+
+    ` every line of the new page starts unlit. selectMenuItem lights the highlighted one.
+    for mjPageI = 0 to 18
+        MJ_LIT#(mjPageI) = 0
+    next
+    menuJuiceUnpunch()
+endfunction
+
+
+` the panel is drawn at x, y, w, h now. the high scores and the codec use the panel at a size of their own,
+` and say so here, so that the panel grows back from that size to the menu's when they close.
+function menuJuicePanelAt(mjAtX, mjAtY, mjAtW, mjAtH)
+    MJ_PANEL_X# = mjAtX
+    MJ_PANEL_Y# = mjAtY
+    MJ_PANEL_W# = mjAtW
+    MJ_PANEL_H# = mjAtH
+    MJ_PANEL_LAID = 1
+endfunction
+
+
+` selectMenuItem is moving the highlight to a line, whose cursor sits at y. a duration of 0 puts it there at once.
+function menuJuiceSelect(mjSelIndex, mjSelY, mjSelDur)
+    MJ_CUR_TO# = mjSelY
+    MJ_CUR_MS = game ms()
+    if mjSelDur <= 0
+        MJ_CUR_FROM# = mjSelY
+        MJ_CUR_Y# = mjSelY
+        MJ_CUR_DUR = 1
+        MJ_LIT#(mjSelIndex) = 1
+        exitfunction
+    endif
+
+    ` it takes a little longer than it used to, because it goes past the line and comes back
+    MJ_CUR_FROM# = MJ_CUR_Y#
+    MJ_CUR_DUR = mjSelDur + 80
+    menuJuicePunch(MENU_PAGE_ITEMS(mjSelIndex), MJ_PUNCH#)
+endfunction
+
+
+` make a line of the menu jump up in size, and come back
+function menuJuicePunch(mjPunchItem, mjPunchSize#)
+    menuJuiceUnpunch()
+    mjPunchMove = menuJuiceMotion()
+    if mjPunchMove = 0 then exitfunction
+    MJ_PUNCH_ITEM = mjPunchItem
+    MJ_PUNCH_MS = game ms()
+    MJ_PUNCH_NOW# = mjPunchSize#
+endfunction
+
+
+` put the line that was punched back to its size
+function menuJuiceUnpunch()
+    if MJ_PUNCH_ITEM < 0 then exitfunction
+    size text y MENU_ITEMS(MJ_PUNCH_ITEM).textId, 20
+    size text y MENU_ITEMS(MJ_PUNCH_ITEM).valueTextId, 20
+    MJ_PUNCH_ITEM = -1
+endfunction
+
+
+` the little note of the highlight moving onto a line, counted from the top. going around the end of the
+` list (mjTickWrap 1) adds the same note an octave up, a moment later.
+function menuJuiceTick(mjTickRow, mjTickWrap)
+    mjTickIdx = mjTickRow
+    if mjTickIdx < 0 then mjTickIdx = 0
+    mjTickTop = MJ_SCALE_LENGTH - 1
+    if mjTickIdx > mjTickTop then mjTickIdx = mjTickTop
+    mjTickSemis# = MJ_SCALE(mjTickIdx)
+    mjTickTwelve# = 12
+    mjTickPitch# = mjTickSemis# / mjTickTwelve#
+    mjTickPitch# = MJ_TICK_BASE# + mjTickPitch#
+    if mjTickPitch# > 1
+        mjTickPitch# = 1
+    endif
+
+    mjTickVoice = MJ_TICK_SFX(MJ_TICK_NEXT)
+    MJ_TICK_NEXT = (MJ_TICK_NEXT + 1) mod MJ_TICK_VOICES
+    set sfx volume mjTickVoice, MJ_TICK_VOLUME#
+    set sfx pitch mjTickVoice, mjTickPitch#
+    play sfx mjTickVoice
+
+    if mjTickWrap
+        mjTickHigh# = mjTickPitch# + 1
+        if mjTickHigh# > 1
+            mjTickHigh# = 1
+        endif
+        mjTickVoice = MJ_TICK_SFX(MJ_TICK_NEXT)
+        MJ_TICK_NEXT = (MJ_TICK_NEXT + 1) mod MJ_TICK_VOICES
+        set sfx volume mjTickVoice, MJ_TICK_VOLUME#
+        set sfx pitch mjTickVoice, mjTickHigh#
+        delay play sfx mjTickVoice, MJ_TICK_WRAP_MS
+    endif
+endfunction
+
+
+` a setting changed on the highlighted line. a volume slider ticks the note of its new volume, so that
+` sliding it plays up or down the scale. any other setting ticks the note of its line. the line punches.
+function menuJuiceChanged(mjChangedItem)
+    mjChangedRow = MENU_SELECTED
+    mjChangedSlider = menuIsSlider(mjChangedItem)
+    if mjChangedSlider
+        mjChangedRow = menuSliderValue(mjChangedItem)
+    endif
+    menuJuiceTick(mjChangedRow, 0)
+    menuJuicePunch(mjChangedItem, MJ_PUNCH#)
+endfunction
+
+
+` a line was picked. it pops, and bursts. a line that goes back blips lower and softer instead.
+function menuJuicePick(mjPickItem)
+    mjPickBack = 0
+    if mjPickItem = MENU_ITEM_SET_BACK then mjPickBack = 1
+    if mjPickItem = MENU_ITEM_GAME_BACK then mjPickBack = 1
+    if mjPickItem = MENU_ITEM_ENDINGS_BACK then mjPickBack = 1
+    if mjPickItem = MENU_ITEM_ACCESS_BACK then mjPickBack = 1
+    if mjPickItem = MENU_ITEM_CONFIRM_NO then mjPickBack = 1
+    if mjPickItem = MENU_ITEM_RESUME
+        if MENU_MODE = MENU_MODE_PAUSE then mjPickBack = 1
+    endif
+
+    if mjPickBack
+        tidePlaySound(MJ_BACK_SFX, MJ_BACK_VOLUME#, -.35)
+        exitfunction
+    endif
+
+    mjPickPitch# = rnd(21)
+    mjPickPitch# = (mjPickPitch# - 10) * .01
+    mjPickVoice = MJ_POP_SFX(MJ_POP_NEXT)
+    MJ_POP_NEXT = (MJ_POP_NEXT + 1) mod MJ_POP_VOICES
+    tidePlaySound(mjPickVoice, MJ_POP_VOLUME#, mjPickPitch#)
+
+    ` the burst comes off of the line: sparkles above the water, on the main menu, and bubbles under it
+    mjPickX = (WORLD_WIDTH - MENU_WIDTH) / 2
+    mjPickX = mjPickX + 6
+    mjPickY = MENU_LIST_TOP + MENU_SELECTED * MENU_ROW_HEIGHT
+    mjPickW = MENU_WIDTH - 12
+    if MENU_MODE = MENU_MODE_MAIN
+        spawnWakeSparkles(mjPickX, mjPickY, mjPickW, MENU_ROW_HEIGHT, 12, ORDER_MENU_FLOAT_BUBBLES)
+    else
+        mjPickH = MENU_ROW_HEIGHT - 4
+        spawnScaledWakeBubbles(mjPickX, mjPickY + 2, mjPickW, mjPickH, 14, rgb(255, 255, 255), ORDER_MENU_FLOAT_BUBBLES, 1.4)
+    endif
+
+    ` a line that stays on the page (a setting) gets a harder punch. a line that opens a page is gone by
+    ` the next frame, and the new page's lines come in instead.
+    menuJuicePunch(mjPickItem, .2)
+endfunction
+
+
+` a line that cannot be picked shakes its head, with a dull bonk
+function menuJuiceNope()
+    tidePlaySound(MJ_NOPE_SFX, MJ_NOPE_VOLUME#, -.2)
+endfunction
+
+
+` everything about the list that moves, on every frame that the menu is drawn: the panel, the cursor,
+` and the lines. frame_menu_render comes here.
+function menuJuiceFrame()
+    mjNow = game ms()
+    mjDt = mjNow - MJ_LAST_MS
+    MJ_LAST_MS = mjNow
+    if mjDt < 0 then mjDt = 0
+    if mjDt > 50 then mjDt = 50
+
+    ` the codec, the high scores and the credits have the panel, or have hidden it
+    if LOGO_CHROME = 0 then exitfunction
+
+    mjMotion = menuJuiceMotion()
+    mjChrome# = MENU_CHROME_ALPHA#
+
+    ` THE PANEL grows or shrinks to the size of the page
+    mjEl = mjNow - MJ_PAGE_MS
+    mjEl# = mjEl
+    mjDur# = MJ_PANEL_MS
+    mjT# = mjEl# / mjDur#
+    if mjMotion = 0
+        mjT# = 1
+    endif
+    menuJuiceEase(mjT#, 1.3)
+    mjE# = MJ_E#
+    MJ_PANEL_X# = MJ_PANEL_FROM_X# + (MJ_PANEL_TO_X# - MJ_PANEL_FROM_X#) * mjE#
+    MJ_PANEL_Y# = MJ_PANEL_FROM_Y# + (MJ_PANEL_TO_Y# - MJ_PANEL_FROM_Y#) * mjE#
+    MJ_PANEL_W# = MJ_PANEL_FROM_W# + (MJ_PANEL_TO_W# - MJ_PANEL_FROM_W#) * mjE#
+    MJ_PANEL_H# = MJ_PANEL_FROM_H# + (MJ_PANEL_TO_H# - MJ_PANEL_FROM_H#) * mjE#
+
+    ` on whole pixels, so that the panel and its edge line up
+    mjPanelX = MJ_PANEL_X# + .5
+    mjPanelY = MJ_PANEL_Y# + .5
+    mjPanelW = MJ_PANEL_W# + .5
+    mjPanelH = MJ_PANEL_H# + .5
+    position sprite MENU_PANEL_SPRITE, mjPanelX, mjPanelY
+    size sprite MENU_PANEL_SPRITE, mjPanelW, mjPanelH
+    layoutInfoBorder(MENU_PANEL_BORDER, mjPanelX, mjPanelY, mjPanelW, mjPanelH)
+
+    ` the description rides along under the bottom edge
+    mjDescY = mjPanelY + mjPanelH
+    mjDescY = mjDescY + 6
+    set text position MENU_DESC_TEXT_ID, WORLD_WIDTH / 2, mjDescY
+
+    ` THE LINES come in, light up, and punch
+    mjSel = MENU_SELECTED
+    mjShake# = sin(mjNow * .045) * 4 * tweenVal(MENU_SHAKE_TWEEN_ID)
+    mjLitStep# = mjDt
+    mjLitDur# = MJ_LIT_MS
+    mjLitStep# = mjLitStep# / mjLitDur#
+    mjRowDur# = MJ_ROW_MS
+    mjPunchDur# = MJ_PUNCH_LEN
+    mjCursorA# = 1
+
+    if MENU_PAGE_LENGTH > 0
+        for mjI = 0 to MENU_PAGE_LENGTH - 1
+            mjItem = MENU_PAGE_ITEMS(mjI)
+
+            ` each line starts a little after the one above it
+            mjRowEl = mjNow - MJ_PAGE_MS
+            mjRowEl = mjRowEl - mjI * MJ_ROW_STEP_MS
+            mjRowEl# = mjRowEl
+            mjRowT# = mjRowEl# / mjRowDur#
+            if mjRowT# < 0
+                mjRowT# = 0
+            endif
+            if mjRowT# > 1
+                mjRowT# = 1
+            endif
+            mjRowA# = mjRowT# * 1.8
+            if mjRowA# > 1
+                mjRowA# = 1
+            endif
+            menuJuiceEase(mjRowT#, 1.7)
+            mjRowLeft# = 1 - MJ_E#
+            mjRowX# = MJ_PAGE_DIR * MJ_ROW_SLIDE * mjRowLeft#
+            mjRowY# = MJ_ROW_DROP * mjRowLeft#
+            mjRowY# = 0 - mjRowY#
+            if mjMotion = 0
+                mjRowX# = 0
+                mjRowY# = 0
+            endif
+            if mjI = mjSel
+                mjRowX# = mjRowX# + mjShake#
+                mjCursorA# = mjRowA#
+            endif
+
+            ` the highlighted line lights up, and the one it left fades back
+            mjLit# = MJ_LIT#(mjI)
+            if mjI = mjSel
+                mjLit# = mjLit# + mjLitStep#
+                if mjLit# > 1
+                    mjLit# = 1
+                endif
+            else
+                mjLit# = mjLit# - mjLitStep#
+                if mjLit# < 0
+                    mjLit# = 0
+                endif
+            endif
+            MJ_LIT#(mjI) = mjLit#
+
+            ` the name goes from its pale blue to white, and the setting from its paler blue to a deeper one.
+            ` a line that cannot be picked yet is dim either way.
+            mjNameR# = 150 + 105 * mjLit#
+            mjNameG# = 190 + 65 * mjLit#
+            mjNameA# = 255
+            mjValR# = 205 + (170 - 205) * mjLit#
+            mjValG# = 225 + (205 - 225) * mjLit#
+            mjValA# = 255
+            if MENU_ITEMS(mjItem).ready = 0
+                mjNameR# = 64 + 191 * mjLit#
+                mjNameG# = 128 + 127 * mjLit#
+                mjNameA# = 150 + 105 * mjLit#
+                mjValR# = mjNameR#
+                mjValG# = mjNameG#
+                mjValA# = mjNameA#
+            endif
+            color text MENU_ITEMS(mjItem).textId, rgb(mjNameR#, mjNameG#, 255, mjNameA#)
+            color text MENU_ITEMS(mjItem).valueTextId, rgb(mjValR#, mjValG#, 255, mjValA#)
+
+            mjTextA# = 255 * mjChrome# * mjRowA#
+            set text alpha MENU_ITEMS(mjItem).textId, mjTextA#
+            set text alpha MENU_ITEMS(mjItem).valueTextId, mjTextA#
+
+            ` the punch makes the line bigger, from its middle
+            if mjItem = MJ_PUNCH_ITEM
+                mjPunchEl = mjNow - MJ_PUNCH_MS
+                if mjPunchEl >= MJ_PUNCH_LEN
+                    menuJuiceUnpunch()
+                else
+                    mjPunchEl# = mjPunchEl
+                    mjPunchT# = mjPunchEl# / mjPunchDur#
+                    mjPunch# = MJ_PUNCH_NOW# * sin(mjPunchT# * 3.14159)
+                    mjSize# = 20 + 20 * mjPunch#
+                    size text y MENU_ITEMS(mjItem).textId, mjSize#
+                    size text y MENU_ITEMS(mjItem).valueTextId, mjSize#
+                    mjRowY# = mjRowY# - 10 * mjPunch#
+                endif
+            endif
+
+            MJ_ROW_ALPHA# = mjChrome# * mjRowA#
+            mjRowTop# = MENU_LIST_TOP + mjI * MENU_ROW_HEIGHT
+            mjRowTop# = mjRowTop# + mjRowY#
+            mjRowTop# = mjRowTop# + .5
+            positionMenuItemText(mjItem, .5 + mjRowX#, mjRowTop#)
+        next
+    endif
+    MJ_ROW_ALPHA# = 1
+
+    ` THE CURSOR goes a little past its line and settles back, stretching as it goes. it comes in with its line.
+    mjCurEl = mjNow - MJ_CUR_MS
+    mjCurEl# = mjCurEl
+    mjCurDur# = MJ_CUR_DUR
+    mjCurT# = mjCurEl# / mjCurDur#
+    if mjCurT# > 1
+        mjCurT# = 1
+    endif
+    if mjMotion = 0
+        mjCurT# = 1
+    endif
+    menuJuiceEase(mjCurT#, 1.6)
+    MJ_CUR_Y# = MJ_CUR_FROM# + (MJ_CUR_TO# - MJ_CUR_FROM#) * MJ_E#
+    mjStretch# = 0
+    if mjCurT# < 1
+        if MJ_CUR_TO# <> MJ_CUR_FROM#
+            mjStretch# = sin(mjCurT# * 3.14159)
+        endif
+    endif
+    mjCurX = (WORLD_WIDTH - MENU_WIDTH) / 2
+    mjCurX = mjCurX + 6
+    mjCurX = mjCurX + 3 * mjStretch#
+    mjCurW# = MENU_WIDTH - 12
+    mjCurW# = mjCurW# - 6 * mjStretch#
+    mjCurH# = MENU_ROW_HEIGHT + MJ_CUR_STRETCH * mjStretch#
+    mjCurY# = MJ_CUR_Y# - MJ_CUR_STRETCH * mjStretch# * .5
+    mjCurY# = mjCurY# + .5
+    layoutInfoBorder(MENU_CURSOR, mjCurX, mjCurY#, mjCurW#, mjCurH#)
+
+    ` and it pulses, the same way that the info mode cursor does
+    mjPulse# = .8 + .2 * sin(mjNow * .006)
+    colorInfoBorder(MENU_CURSOR, rgb(255, 255, 255, 255 * mjPulse# * mjChrome# * mjCursorA#))
+endfunction

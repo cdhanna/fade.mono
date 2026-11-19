@@ -20,7 +20,7 @@ float Drift;     // the time that the plankton moves by, in seconds. it hangs st
 float2 Size;     // how big the screen is, in pixels
 float Void;      // 0 for the sea. toward 1, the sea fades away, and what is there in place of it is the stars, seen through a black hole. see THE TWO ENDINGS in fish_headers.
 float Mood;      // how long the run of pops that is going on is, from 0 to 1. the water is brighter, and the shafts of light are stronger.
-float TideShow;  // how much of the moon and the marks are there, from 1 down to 0 as they fade away with the rest of the hud when a game is won. see THE FISH GO HOME in fish_headers.
+float4 TideShow; // x is how much of the moon and the marks are there, from 1 down to 0 as they fade away with the rest of the hud when a game is won (see THE FISH GO HOME in fish_headers), and from 0 up to 1 as the moon comes in. y is how far above its place the moon is, in pixels, as it drops in. z is how far in the marks have popped: mark m is there from m * MARK_POP_STEP, and has popped all the way in a whole 1 later. see THE MOON COMES IN in fish_headers_tide.
 float4 Tide;     // w is how many of the marks under the moon are filled in, in halves, or less than 0 for no marks. x is where the water is, from 0 for low water to 1 for high water. y is how much it is night, from 0 to 1. z is how much of the moon is lit, from 0 for a new moon to 1 for a full one. see fish_headers_tide.
 
 // the water, at the top of the screen and at the bottom of it
@@ -79,6 +79,7 @@ float4 HintShown;
 // how many marks there are under the moon. this is TIDE_CYCLES_TO_TURN in fish_headers_tide, and
 // the two have to be kept the same by hand.
 #define MARK_COUNT 3
+#define MARK_POP_STEP 0.5 // how much later each mark pops in than the one before, in how long a mark takes. TIDE_MARK_STEP# in fish_headers_tide has to be kept the same by hand.
 
 // the light comes from the left, where the sun is on the main menu. this is how far a shaft goes
 // to the right for every pixel that it goes down.
@@ -293,13 +294,18 @@ float4 MainPS(float2 uv : TEXCOORD0) : COLOR0
 
 	// THE MOON, seen through the water, so it wobbles. it is faint in the day, and at night it is bright,
 	// with a glow around it, and a shaft of its light comes down under it.
-	float2 moonAt = float2(floor(Size.x * MOON_ACROSS), MOON_DOWN);
+	float2 moonAt = float2(floor(Size.x * MOON_ACROSS), MOON_DOWN - floor(TideShow.y + 0.5));
 	float2 bent = px + float2(floor(sin(px.y * 0.45 + Time * 1.6) * 1.2 + 0.5), 0.0);
 	float moonLit = moon(bent, moonAt);
 	float moonGlow = saturate(1.0 - length(px - moonAt) / (MOON_SIZE * 3.2));
 	float moonFall = saturate(1.0 - abs(px.x - moonAt.x - (px.y - moonAt.y) * 0.12) / (MOON_SIZE * 1.6)) * saturate(1.0 - (px.y - moonAt.y) / (Size.y * 0.8)) * step(moonAt.y, px.y);
-	color += MoonRay * bands(saturate(moonGlow * moonGlow * 0.5 + moonFall * 0.22), 8.0, px) * night * saturate(Tide.z * 1.5) * TideShow;
-	color = lerp(color, MoonColor, moonLit * lerp(0.30, 0.95, night) * TideShow);
+	color += MoonRay * bands(saturate(moonGlow * moonGlow * 0.5 + moonFall * 0.22), 8.0, px) * night * saturate(Tide.z * 1.5) * TideShow.x;
+	color = lerp(color, MoonColor, moonLit * lerp(0.30, 0.95, night) * TideShow.x);
+	// the rim of the moon is always faintly there, so that a new moon can be seen as a place, with its
+	// empty marks under it, from the start of a game. see THE MARKS in fish_headers_tide.
+	float moonFrom = length(bent - moonAt);
+	float moonRim = step(MOON_SIZE - 1.0, moonFrom) * step(moonFrom, MOON_SIZE);
+	color = lerp(color, MoonColor, moonRim * (1.0 - moonLit) * 0.22 * TideShow.x);
 
 	// THE SURFACE. the underside of the surface of the water, which comes down the screen as the tide goes
 	// out. over it is the sky, and the line of it is bright, with a little light under it.
@@ -322,11 +328,14 @@ float4 MainPS(float2 uv : TEXCOORD0) : COLOR0
 		float2 markAt = moonAt + float2((m - (MARK_COUNT - 1) * 0.5) * 9.0, MOON_SIZE + 10.0);
 		float2 off = px - markAt;
 		float size = abs(off.x) + abs(off.y);
-		float inside = step(size, 3.0);
-		float edge = inside * step(2.5, size);
+		// it pops in: it grows from nothing, a little past its size, and settles back. see THE MOON COMES IN.
+		float markIn = saturate(TideShow.z - m * MARK_POP_STEP);
+		float markR = 3.0 * (markIn + sin(markIn * 3.14159) * 0.45);
+		float inside = step(size, markR) * step(0.01, markIn);
+		float edge = inside * step(markR - 0.5, size);
 		float filled = saturate(Tide.w * 0.5 - m);
 		float full = step(0.75, filled) + step(0.25, filled) * (1.0 - step(0.75, filled)) * step(off.x, 0.0);
-		color = lerp(color, markColor, saturate(edge * 0.45 + inside * full * 0.95) * step(0.0, Tide.w) * TideShow);
+		color = lerp(color, markColor, saturate(edge * 0.45 + inside * full * 0.95) * step(0.0, Tide.w) * TideShow.x);
 	}
 
 	// the specks that drift down through all of this are drawn by SpecksEffect.fx, on a sprite of their

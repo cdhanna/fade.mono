@@ -1,0 +1,828 @@
+goto routines_combolabel_exit
+
+remstart
+    THE COMBO LABEL. see fish_headers_combolabel. update_frame comes here on every frame of the game.
+remend
+
+
+frame_combo_label:
+    if CL_ON = 0 then return
+    clNow = game ms()
+    clSlide = 0 `1 when the next saying slides up into the label from under it. see THE ONES WAITING.
+    clAskKind = 0
+    clSayWord$ = ""
+    clSayRain = 0
+    clSayGold = 0
+
+    ` the letters, made the first time. they are behind the score and the number of the charge.
+    if CL_MADE = 0
+        CL_MADE = 1
+        for clN = 0 to CL_MAX - 1
+            clId = 0
+            reserve text id(clId)
+            text clId, -500, -500, SCORE_FONT, "a"
+            set text offset clId, 0, .5
+            order text clId, ORDER_HUD_TEXT - 2
+            enable text drop shadow clId, 2, -2, rgb(0, 0, 0)
+            hide text clId
+            CL_LETTER(clN) = clId
+            CL_LDA(clN) = 0
+        next
+        for clN = 0 to CL_OUT_MAX - 1
+            clId = 0
+            reserve text id(clId)
+            text clId, -500, -500, SCORE_FONT, "a"
+            set text offset clId, .5, .5
+            order text clId, ORDER_HUD_TEXT - 2
+            enable text drop shadow clId, 2, -2, rgb(0, 0, 0)
+            hide text clId
+            CL_OUT(clN) = clId
+            CL_OUT_AT(clN) = 0
+        next
+        for clN = 0 to CL_PREV_ROOM - 1
+            clId = 0
+            reserve text id(clId)
+            text clId, -500, -500, SCORE_FONT, "a"
+            set text offset clId, 0, .5
+            order text clId, ORDER_HUD_TEXT - 2
+            enable text drop shadow clId, 2, -2, rgb(0, 0, 0)
+            hide text clId
+            CL_PREV(clN) = clId
+            CL_PREV_KIND(clN) = 0
+        next
+        reserve text id(CL_PROMO_ID)
+        text CL_PROMO_ID, -500, -500, SCORE_FONT, "a"
+        set text offset CL_PROMO_ID, 0, .5
+        order text CL_PROMO_ID, ORDER_HUD_TEXT - 2
+        enable text drop shadow CL_PROMO_ID, 2, -2, rgb(0, 0, 0)
+        hide text CL_PROMO_ID
+        CL_LAST_SHOWN = SCORE_SHOWN - SCORE_SHOWN_HOT
+    endif
+
+    ` THE COUNT. points have landed in the bar: one more in this streak, or the start of a new one. the bonus of a
+    ` hot swap is the same fish landing again, so it is left out. see THE SPLIT in fish_headers_hot.
+    clShownNow = SCORE_SHOWN - SCORE_SHOWN_HOT
+    if clShownNow > CL_LAST_SHOWN
+        clSince = clNow - CL_LAST_LAND_MS
+        if clSince > CL_STREAK_GAP_MS
+            CL_STREAK = 0
+            CL_LEVEL = 0 `a new run of scoring starts its punch over
+            CL_FRESH = 1 `and its count comes in whole, not as a change of the old one
+        endif
+        CL_STREAK = CL_STREAK + 1
+        CL_LAST_LAND_MS = clNow
+        ` A SAYING THAT RIDES ITS POINTS: these are its points, so it is said now, ahead of the count
+        clLandSays = 0
+        if CL_LAND_KIND > 0
+            if clNow >= CL_LAND_MS then clLandSays = 1
+            if ROUND_CUE_ON then clLandSays = 0
+        endif
+        if clLandSays
+            CL_SAY_KIND = CL_LAND_KIND
+            CL_LAND_KIND = 0
+            CL_FADE_FROM = 0
+            CL_COUNT_WAITS = 0
+            gosub combo_label_show_saying
+        else
+            ` a landing that does not show a count yet does not bring back the old label, either
+            if CL_STREAK >= CL_SHOW_FROM
+                if CL_MODE = 2
+                    CL_COUNT_WAITS = 1
+                    CL_FADE_FROM = 0
+                else
+                    gosub combo_label_show_count
+                endif
+            endif
+        endif
+    endif
+    ` its points never came (they had no room to wait, or the cheer was up): it waits its turn like any other
+    if CL_LAND_KIND > 0
+        if clNow > CL_LAND_MS + CL_LAND_LATE_MS
+            comboLabelSay(CL_LAND_KIND)
+            CL_LAND_KIND = 0
+        endif
+    endif
+    if clShownNow < CL_LAST_SHOWN then CL_STREAK = 0 `a new game
+    CL_LAST_SHOWN = clShownNow
+
+    ` a saying that does not wait its turn, the cheer when the bar fills
+    if CL_SAY_URGENT > 0
+        CL_SAY_KIND = CL_SAY_URGENT
+        CL_SAY_URGENT = 0
+        CL_FADE_FROM = 0
+        ` a hot swap cuts in on the count, which comes back after it. the cheer ends the round, and the count with it.
+        clUrgentKeeps = 0
+        if CL_SAY_KIND = CL_SAY_HOT
+            if CL_MODE = 1 then clUrgentKeeps = 1
+            if CL_COUNT_WAITS then clUrgentKeeps = 1
+        endif
+        CL_COUNT_WAITS = clUrgentKeeps
+        gosub combo_label_show_saying
+    endif
+
+    ` THE SAYINGS. the next one in the queue, once the points of its pop have all landed and the count has had its
+    ` moment, or once the saying before it has had its time. not while the cheer is up.
+    if CL_SAY_COUNT > 0
+        clNext = 0
+        clQuiet = clNow - CL_LAST_LAND_MS
+        if CL_MODE = 0
+            if SCORE_TICK_COUNT = 0 then clNext = 1
+        endif
+        if CL_MODE = 1
+            if SCORE_TICK_COUNT = 0
+                if clQuiet >= CL_SAY_WAIT_MS then clNext = 1
+            endif
+        endif
+        if CL_MODE = 2
+            ` after a saying, points that are still on their way, or have landed meanwhile, are counted first
+            clSaid = clNow - CL_SHOWN_AT
+            clSayMs = CL_SAY_MS
+            if CL_SAY_COUNT >= 2 then clSayMs = CL_SAY_BUSY_MS `with more behind it, each has a little less time
+            if clSaid >= clSayMs
+                if SCORE_TICK_COUNT = 0
+                    if CL_COUNT_WAITS = 0 then clNext = 1
+                endif
+            endif
+        endif
+        if ROUND_CUE_ON then clNext = 0
+        if clNext
+            ` THE ONES WAITING. when it is in sight under the label, it slides up into its place
+            if CL_MODE > 0
+                if CL_PREV_KIND(0) = CL_SAY_QUEUE(0)
+                    if CL_PREV_A#(0) > .05 then clSlide = 1
+                endif
+            endif
+            if clSlide
+                clOldPromo = CL_PROMO_ID
+                hide text clOldPromo
+                CL_PROMO_ID = CL_PREV(0)
+                CL_PROMO_FROM# = CL_PREV_Y#(0)
+                CL_PROMO_A0# = CL_PREV_A#(0)
+                CL_PROMO_RAIN = CL_PREV_RAIN(0)
+                CL_PROMO_GOLD = CL_PREV_GOLD(0)
+                CL_PROMO_AT = clNow
+                CL_PROMO_ON = 1
+                for clN = 1 to CL_PREV_ROOM - 1
+                    CL_PREV(clN - 1) = CL_PREV(clN)
+                    CL_PREV_KIND(clN - 1) = CL_PREV_KIND(clN)
+                    CL_PREV_Y#(clN - 1) = CL_PREV_Y#(clN)
+                    CL_PREV_A#(clN - 1) = CL_PREV_A#(clN)
+                    CL_PREV_RAIN(clN - 1) = CL_PREV_RAIN(clN)
+                    CL_PREV_GOLD(clN - 1) = CL_PREV_GOLD(clN)
+                    CL_PREV_BORN(clN - 1) = CL_PREV_BORN(clN)
+                next
+                CL_PREV(CL_PREV_ROOM - 1) = clOldPromo
+                CL_PREV_KIND(CL_PREV_ROOM - 1) = 0
+            endif
+            CL_SAY_KIND = CL_SAY_QUEUE(0)
+            for clN = 1 to CL_SAY_ROOM - 1
+                CL_SAY_QUEUE(clN - 1) = CL_SAY_QUEUE(clN)
+            next
+            CL_SAY_COUNT = CL_SAY_COUNT - 1
+            CL_FADE_FROM = 0
+            gosub combo_label_show_saying
+        endif
+    endif
+
+    ` a saying that has had its time gives the label back to the count, if points landed while it was up
+    if CL_MODE = 2
+        clSaid = clNow - CL_SHOWN_AT
+        if clSaid >= CL_SAY_MS
+            if CL_COUNT_WAITS
+                if ROUND_CUE_ON = 0
+                    CL_COUNT_WAITS = 0
+                    gosub combo_label_show_count
+                endif
+            endif
+        endif
+    endif
+
+    clKeepBar# = HUD_KEEP_BAR#
+    gosub combo_label_outs
+
+    if CL_MODE = 0
+        gosub combo_label_hide
+        return
+    endif
+
+    ` it stays until the scoring is over: nothing flying to the bar, nothing waiting to be said, a little while
+    ` after the last landing, and a saying has had its time. then it fades. the cheer stays while the cue plays.
+    clOver = 1
+    if SCORE_TICK_COUNT > 0 then clOver = 0
+    if CL_SAY_COUNT > 0 then clOver = 0
+    clQuiet = clNow - CL_LAST_LAND_MS
+    if clQuiet < CL_HOLD_MS then clOver = 0
+    ` and whatever it says stays that long after it came up, too: a count that comes back after a saying counts
+    ` points that landed while the saying was up, so it would otherwise start to fade as soon as it was there
+    clUpFor = clNow - CL_SHOWN_AT
+    if clUpFor < CL_HOLD_MS then clOver = 0
+    if CL_MODE = 2
+        clSaid = clNow - CL_SHOWN_AT
+        if clSaid < CL_SAY_MS then clOver = 0
+    endif
+    if ROUND_CUE_ON then clOver = 0
+    ` once it has started to fade, only something new to say brings it back: a landing, or a saying
+    if clOver
+        if CL_FADE_FROM = 0 then CL_FADE_FROM = clNow
+    endif
+    clA# = 1
+    if CL_FADE_FROM > 0
+        clA# = clNow - CL_FADE_FROM
+        clFadeMs# = CL_FADE_MS
+        clA# = 1 - clA# / clFadeMs#
+    endif
+    if clA# <= 0
+        gosub combo_label_hide
+        CL_MODE = 0
+        CL_COUNT_WAITS = 0
+        CL_LEVEL = 0
+        CL_FADE_FROM = 0
+        CL_WORD$ = ""
+        CL_COUNT = 0
+        CL_X_SET = 0
+        return
+    endif
+
+    ` how much punch it has: more every time it has changed in this run of scoring
+    clLevel# = CL_LEVEL
+    clPunchAmp# = .18 + .07 * clLevel#
+    if clPunchAmp# > .6
+        clPunchAmp# = .6
+    endif
+    clRise# = 7 + 1.5 * clLevel#
+    if clRise# > 16
+        clRise# = 16
+    endif
+
+    ` the punch, from the middle of the label, once its new letters have bounced in
+    clScale# = 1
+    if clNow >= CL_PUNCH_AT
+        clQ# = clNow - CL_PUNCH_AT
+        clPunchMs# = CL_PUNCH_MS
+        clQ# = clQ# / clPunchMs#
+        if clQ# < 1
+            clScale# = 1 + clPunchAmp# * sin(clQ# * 3.14159)
+        endif
+    endif
+
+    ` WHERE IT SITS. level with the score, a little lower, at the left end of the bar, or with its right edge just
+    ` left of the number of the charge while that is in the way
+    clBarX# = text x(CUE_TITLE_TEXT)
+    clWantX# = clBarX#
+    if CHARGE_TEXT_SHOWN# > .05
+        clChargeW = get text size x(CHARGE_TEXT_ID)
+        clPipLeft# = text x(CHARGE_TEXT_ID)
+        clPipLeft# = clPipLeft# - clChargeW / 2
+        clFitX# = clPipLeft# - CL_PIP_GAP
+        clFitX# = clFitX# - CL_WIDTH#
+        if clFitX# < clWantX#
+            clWantX# = clFitX#
+        endif
+        if clWantX# < 4
+            clWantX# = 4
+        endif
+    endif
+    clFrameMs = clNow - CL_LAST_FRAME_MS
+    if clFrameMs < 0 then clFrameMs = 0
+    if clFrameMs > 100 then clFrameMs = 100
+    CL_LAST_FRAME_MS = clNow
+    if CL_X_SET = 0
+        CL_X_SET = 1
+        CL_X# = clWantX#
+        CL_X_GOAL# = clWantX#
+    endif
+    ` it stays put while it is read: only a new word, as it comes in, moves it. see WHERE IT SITS.
+    if CL_X_REAIM
+        CL_X_REAIM = 0
+        CL_X_GOAL# = clWantX#
+    endif
+    clChase# = clFrameMs
+    clChase# = clChase# * .02
+    if clChase# > 1
+        clChase# = 1
+    endif
+    CL_X# = CL_X# + (CL_X_GOAL# - CL_X#) * clChase#
+    clX# = CL_X#
+    clNumY = text y(CUE_NUM_TEXT)
+    clNumH = get text size y(CUE_NUM_TEXT)
+    clY# = clNumY + clNumH / 2
+    clY# = clY# + CL_DOWN
+    clMid# = clX# + CL_WIDTH# / 2
+
+    ` blue, warming toward white as the streak grows, gold for the cheer and the quests, or the colors of the
+    ` rainbow, going round
+    clWarm# = CL_STREAK - CL_WARM_AT
+    clWarmSpan# = CL_RAINBOW_AT - CL_WARM_AT
+    clWarm# = clWarm# / clWarmSpan#
+    if clWarm# < 0
+        clWarm# = 0
+    endif
+    if clWarm# > 1
+        clWarm# = 1
+    endif
+    if CL_MODE = 2
+        clWarm# = 1
+    endif
+    clBaseR = 110 + 110 * clWarm#
+    clBaseG = 170 + 70 * clWarm#
+    clBaseB = 255
+    if CL_GOLD = 1
+        clBaseR = 255
+        clBaseG = 232
+        clBaseB = 150
+    endif
+    ` 2 is the cool blue fire of a hot swap, steady
+    if CL_GOLD = 2
+        clBaseR = 90
+        clBaseG = 180
+        clBaseB = 255
+    endif
+    clKeep# = clA# * clKeepBar#
+    clSpin# = clNow
+    clSpin# = clSpin# * .0007
+
+    for clN = 0 to CL_MAX - 1
+        clId = CL_LETTER(clN)
+        clDraw = 1
+        if clN >= CL_COUNT then clDraw = 0
+        if clDraw
+            if CL_LSHOW(clN) = 0 then clDraw = 0
+        endif
+        clLetterA# = 1
+        clLy# = clY#
+        if clDraw
+            if CL_LAT(clN) > 0
+                clLt = clNow - CL_LAT(clN)
+                if clLt < 0
+                    clDraw = 0
+                else
+                    if CL_FLAT then clLt = CL_RISE_MS
+                    ` it bounces in: up from under its place, over a little crest, and settles
+                    clP# = clLt
+                    clRiseMs# = CL_RISE_MS
+                    clP# = clP# / clRiseMs#
+                    if clP# > 1
+                        clP# = 1
+                    endif
+                    clE# = clP# - 1
+                    clE# = 1 + 2.4 * clE# * clE# * clE# + 1.4 * clE# * clE#
+                    clLy# = clLy# + (1 - clE#) * clRise# - sin(clP# * 3.14159) * 3
+                    clLetterA# = clP# * (2 - clP#) `it fades in over the whole of its bounce
+                endif
+            endif
+        endif
+        if clDraw = 0
+            hide text clId
+            CL_LDA(clN) = 0
+        else
+            ` the punch: every letter grows from the middle of the label
+            clW# = CL_LW#(clN)
+            clCenter# = clX# + CL_LX#(clN) + clW# / 2
+            clCenter# = clMid# + (clCenter# - clMid#) * clScale#
+            clLx# = clCenter# - clW# * clScale# / 2
+            size text y clId, CL_BASE_H# * clScale#
+            set text position clId, clLx#, clLy#
+            clAlpha = 240 * clKeep# * clLetterA#
+            clColor = rgb(clBaseR, clBaseG, clBaseB)
+            if CL_RAINBOW
+                clHue# = clN * .09 + clSpin#
+                clColor = rgb(cbHueR(clHue#), cbHueG(clHue#), cbHueB(clHue#))
+            endif
+            color text clId, clColor
+            set text alpha clId, clAlpha
+            show text clId
+            ` where it was drawn, so that it can pop from there
+            CL_LDX#(clN) = clCenter#
+            CL_LDY#(clN) = clLy#
+            CL_LDS#(clN) = clScale#
+            CL_LDA(clN) = clAlpha
+            CL_LDC(clN) = clColor
+        endif
+    next
+
+    ` THE ONES WAITING, under the label, each fainter and smaller than the one over it
+    for clJ = 0 to CL_PREV_ROOM - 1
+        clPid = CL_PREV(clJ)
+        clPk = 0
+        if clJ < CL_SAY_COUNT then clPk = CL_SAY_QUEUE(clJ)
+        if ROUND_CUE_ON then clPk = 0
+        if clPk <> CL_PREV_KIND(clJ)
+            CL_PREV_KIND(clJ) = clPk
+            if clPk > 0
+                clAskKind = clPk
+                gosub combo_label_say_word
+                set text clPid, clSayWord$
+                CL_PREV_RAIN(clJ) = clSayRain
+                CL_PREV_GOLD(clJ) = clSayGold
+                CL_PREV_Y#(clJ) = clJ + 1.8 `it comes up from a little further down
+                CL_PREV_A#(clJ) = 0
+                ` a little after the one over it, the label or the row over it
+                clBorn = CL_SHOWN_AT + CL_PREV_DELAY_MS
+                if clJ > 0
+                    clBorn = CL_PREV_BORN(clJ - 1) + CL_PREV_DELAY_MS
+                endif
+                if clBorn < clNow + CL_PREV_DELAY_MS then clBorn = clNow + CL_PREV_DELAY_MS
+                CL_PREV_BORN(clJ) = clBorn
+            endif
+        endif
+        clPrevWaits = 0
+        if clPk > 0
+            if clNow < CL_PREV_BORN(clJ) then clPrevWaits = 1
+        endif
+        if clPk = 0 or clPrevWaits = 1
+            hide text clPid
+        else
+            clPrevRow# = clJ + 1
+            clPrevFaint# = CL_PREV_FAINT1#
+            if clJ > 0
+                clPrevFaint# = CL_PREV_FAINT2#
+            endif
+            clPrevChase# = clChase# * .6
+            CL_PREV_Y#(clJ) = CL_PREV_Y#(clJ) + (clPrevRow# - CL_PREV_Y#(clJ)) * clPrevChase#
+            CL_PREV_A#(clJ) = CL_PREV_A#(clJ) + (clPrevFaint# - CL_PREV_A#(clJ)) * clPrevChase#
+            clRowY# = CL_PREV_Y#(clJ)
+            clRowA# = CL_PREV_A#(clJ)
+            clRowRain = CL_PREV_RAIN(clJ)
+            clRowGold = CL_PREV_GOLD(clJ)
+            clRowId = clPid
+            gosub combo_label_row
+        endif
+    next
+
+    ` the one sliding up into the label. once it gets there, the label's own letters take over from it.
+    if CL_PROMO_ON
+        clPq# = clNow - CL_PROMO_AT
+        clSlideMs# = CL_SLIDE_MS
+        clPq# = clPq# / clSlideMs#
+        if clPq# >= 1
+            CL_PROMO_ON = 0
+            hide text CL_PROMO_ID
+        else
+            clPe# = 1 - (1 - clPq#) * (1 - clPq#)
+            clRowY# = CL_PROMO_FROM# * (1 - clPe#)
+            clRowA# = CL_PROMO_A0# + (1 - CL_PROMO_A0#) * clPe#
+            clRowRain = CL_PROMO_RAIN
+            clRowGold = CL_PROMO_GOLD
+            clRowId = CL_PROMO_ID
+            gosub combo_label_row
+        endif
+    endif
+return
+
+
+` draws a whole saying as one text, clRowId, clRowY# rows under the label, as clear as clRowA#, and smaller the
+` further down it is
+combo_label_row:
+    clRowS# = 1 - CL_ROW_SHRINK# * clRowY#
+    if clRowS# < .6
+        clRowS# = .6
+    endif
+    size text y clRowId, CL_BASE_H# * clRowS#
+    set text position clRowId, clX#, clY# + clRowY# * CL_ROW_H
+    clRowColor = rgb(220, 240, 255)
+    if clRowGold = 1
+        clRowColor = rgb(255, 232, 150)
+    endif
+    if clRowGold = 2
+        clRowColor = rgb(110, 195, 255)
+    endif
+    if clRowRain
+        clRowColor = rgb(cbHueR(clSpin#), cbHueG(clSpin#), cbHueB(clSpin#))
+    endif
+    color text clRowId, clRowColor
+    clRowAlpha = 240 * clRowA# * clKeep#
+    set text alpha clRowId, clRowAlpha
+    show text clRowId
+return
+
+
+` THE LETTERS GO. each one that is popping grows and fades where it was
+combo_label_outs:
+    for clN = 0 to CL_OUT_MAX - 1
+        if CL_OUT_AT(clN) > 0
+            clOid = CL_OUT(clN)
+            clOt = clNow - CL_OUT_AT(clN)
+            if clOt >= 0
+                clOq# = clOt
+                clOutMs# = CL_OUT_MS
+                clOq# = clOq# / clOutMs#
+                if clOq# >= 1
+                    CL_OUT_AT(clN) = 0
+                    hide text clOid
+                else
+                    clOgrow# = 1 - (1 - clOq#) * (1 - clOq#)
+                    clOs# = CL_OUT_S#(clN) * (1 + CL_OUT_GROW# * clOgrow#)
+                    size text y clOid, CL_BASE_H# * clOs#
+                    set text position clOid, CL_OUT_X#(clN), CL_OUT_Y#(clN) - CL_OUT_RISE#(clN) * clOgrow#
+                    clOa# = CL_OUT_A(clN)
+                    clOa# = clOa# * (1 - clOq#) * (1 - clOq#) * clKeepBar#
+                    clOaI = clOa#
+                    set text alpha clOid, clOaI
+                    show text clOid
+                endif
+            endif
+        endif
+    next
+return
+
+
+` the label shows the count of this streak
+combo_label_show_count:
+    ` only a count that follows a count keeps the letters that are the same ("4x" to "5x"): not the first count
+    ` of a new run of scoring, and not one that follows a label that was fading
+    clKeepSame = 0
+    if CL_MODE = 1 then clKeepSame = 1
+    if CL_FADE_FROM > 0 then clKeepSame = 0
+    if CL_FRESH then clKeepSame = 0
+    CL_FRESH = 0
+    CL_FADE_FROM = 0
+    CL_MODE = 1
+    CL_RAINBOW = 0
+    CL_GOLD = 0
+    if CL_STREAK >= CL_RAINBOW_AT then CL_RAINBOW = 1
+    clWord$ = loc$("hud.combo", "n", CL_STREAK)
+    gosub combo_label_word
+return
+
+
+` the words of the saying clAskKind, into clSayWord$, and whether it is in the rainbow (clSayRain) or gold
+` (clSayGold)
+combo_label_say_word:
+    clSayRain = 0
+    clSayGold = 0
+    clSayWord$ = loc$("hud.say.bubbled")
+    if clAskKind = CL_SAY_RAINBOW
+        clSayWord$ = loc$("teach.rainbownew")
+        clSayRain = 1
+    endif
+    if clAskKind = CL_SAY_WILD
+        clSayWord$ = loc$("teach.rainbowwild")
+        clSayRain = 1
+    endif
+    if clAskKind = CL_SAY_SCHOOL
+        clSayWord$ = loc$("teach.school")
+    endif
+    if clAskKind = CL_SAY_UPGRADE
+        clWhich = rnd(2)
+        clSayWord$ = loc$("hud.upgradetime.1")
+        if clWhich = 1
+            clSayWord$ = loc$("hud.upgradetime.2")
+        endif
+        if clWhich = 2
+            clSayWord$ = loc$("hud.upgradetime.3")
+        endif
+        clSayGold = 1
+    endif
+    if clAskKind = CL_SAY_BELLY
+        clSayWord$ = loc$("teach.bellyup")
+    endif
+    if clAskKind = CL_SAY_CORAL
+        clSayWord$ = loc$("teach.coralsong")
+    endif
+    if clAskKind = CL_SAY_BURST
+        clSayWord$ = loc$("hud.say.bubbleburst")
+    endif
+    if clAskKind = CL_SAY_EXTINCT
+        clSayWord$ = loc$("hud.say.extinct")
+    endif
+    if clAskKind = CL_SAY_QUEST_NEW
+        clSayWord$ = loc$("hud.say.questnew")
+        clSayGold = 1
+    endif
+    if clAskKind = CL_SAY_QUEST_DONE
+        clSayWord$ = loc$("hud.say.questdone")
+        clSayGold = 1
+    endif
+    if clAskKind = CL_SAY_NIGHT
+        clSayWord$ = loc$("hud.say.night")
+    endif
+    if clAskKind = CL_SAY_DAY
+        clSayWord$ = loc$("hud.say.day")
+    endif
+    if clAskKind = CL_SAY_BOTTLE
+        clSayWord$ = loc$("hud.say.bottle")
+    endif
+    if clAskKind = CL_SAY_INK
+        clSayWord$ = loc$("codec.stars.name")
+    endif
+    if clAskKind = CL_SAY_TIDE_PULL
+        clSayWord$ = loc$("hud.say.tidepull")
+    endif
+    if clAskKind = CL_SAY_TIDE_PUSH
+        clSayWord$ = loc$("hud.say.tidepush")
+    endif
+    if clAskKind = CL_SAY_MULT
+        clSayWord$ = loc$("hud.say.multup")
+        clSayRain = 1
+    endif
+    ` a hot swap, in the color of fire. see THE CHEER in fish_headers_hot.
+    if clAskKind = CL_SAY_HOT
+        clSayWord$ = loc$("hud.hotswap", "n", HOT_SAY_N)
+        clSayGold = 2
+    endif
+return
+
+
+` the label shows a saying, CL_SAY_KIND
+combo_label_show_saying:
+    clKeepSame = 0
+    CL_MODE = 2
+    clAskKind = CL_SAY_KIND
+    gosub combo_label_say_word
+    clWord$ = clSayWord$
+    CL_RAINBOW = clSayRain
+    CL_GOLD = clSayGold
+    gosub combo_label_word
+return
+
+
+` lays out clWord$, a letter a text. a letter that is the same as the one in its place before stays put, and the
+` rest of the old ones pop (THE LETTERS GO), and the new ones bounce in, one after another, just after. then the
+` label punches. the k-th letter is the last of the first k, and the word has ended when that does not get any longer.
+combo_label_word:
+    CL_SHOWN_AT = clNow
+    CL_LEVEL = CL_LEVEL + 1
+    clOld$ = CL_WORD$
+    clOldCount = CL_COUNT
+    clSum# = 0
+    clNew = 0
+    clGone = 0
+    CL_COUNT = 0
+    clBefore$ = ""
+    clDone = 0
+
+    ` the old letters that do not stay pop first, one after another
+    if clOldCount > 0
+        for clK = 1 to clOldCount
+            clOldCh$ = right$(left$(clOld$, clK), 1)
+            clNewUpTo$ = left$(clWord$, clK)
+            clNewBefore$ = left$(clWord$, clK - 1)
+            clStays = 0
+            clNewHas = 1
+            if clNewUpTo$ = clNewBefore$ then clNewHas = 0
+            if clNewHas
+                clNewCh$ = right$(clNewUpTo$, 1)
+                if clNewCh$ = clOldCh$ then clStays = clKeepSame
+            endif
+            if clStays = 0
+                if CL_LDA(clK - 1) > 0
+                    clOs = CL_OUT_NEXT
+                    CL_OUT_NEXT = CL_OUT_NEXT + 1
+                    if CL_OUT_NEXT >= CL_OUT_MAX then CL_OUT_NEXT = 0
+                    clOid = CL_OUT(clOs)
+                    set text clOid, clOldCh$
+                    color text clOid, CL_LDC(clK - 1)
+                    set text alpha clOid, CL_LDA(clK - 1)
+                    size text y clOid, CL_BASE_H# * CL_LDS#(clK - 1)
+                    set text position clOid, CL_LDX#(clK - 1), CL_LDY#(clK - 1)
+                    show text clOid
+                    CL_OUT_X#(clOs) = CL_LDX#(clK - 1)
+                    CL_OUT_Y#(clOs) = CL_LDY#(clK - 1)
+                    CL_OUT_S#(clOs) = CL_LDS#(clK - 1)
+                    CL_OUT_A(clOs) = CL_LDA(clK - 1)
+                    CL_OUT_RISE#(clOs) = 3
+                    if clSlide
+                        CL_OUT_RISE#(clOs) = CL_ROW_H
+                    endif
+                    CL_OUT_AT(clOs) = clNow + clGone * CL_OUT_STEP_MS + 1
+                    clGone = clGone + 1
+                endif
+            endif
+        next
+    endif
+    clLead = 0
+    if clGone > 0 then clLead = CL_OUT_LEAD_MS
+    ` a saying that slid up is all there at once, as it gets to its place
+    CL_FLAT = clSlide
+    if clSlide then clLead = CL_SLIDE_MS
+    if clKeepSame then clLead = 0 `a count that only changes its number swaps it straight away
+
+    for clK = 1 to CL_MAX
+        if clDone = 0
+            clUpTo$ = left$(clWord$, clK)
+            if clUpTo$ = clBefore$ then clDone = 1
+            if clDone = 0
+                clCh$ = right$(clUpTo$, 1)
+                clId = CL_LETTER(CL_COUNT)
+                set text clId, clCh$
+                size text y clId, CL_BASE_H#
+                clW# = get text size x(clId)
+                CL_LSHOW(CL_COUNT) = 1
+                if clCh$ = " "
+                    clW# = CL_BASE_H# * .35
+                    CL_LSHOW(CL_COUNT) = 0
+                endif
+
+                ` the same letter in the same place stays put
+                clSame = 0
+                if clK <= clOldCount
+                    clOldCh$ = right$(left$(clOld$, clK), 1)
+                    if clOldCh$ = clCh$ then clSame = clKeepSame
+                endif
+                if clSame
+                    ` it stays as it is: one that is still bouncing in keeps on, and is not snapped into place
+                else
+                    CL_LAT(CL_COUNT) = clNow + clLead + clNew * CL_STEP_MS
+                    if clSlide
+                        CL_LAT(CL_COUNT) = clNow + clLead
+                    endif
+                    clNew = clNew + 1
+                endif
+
+                CL_LX#(CL_COUNT) = clSum#
+                CL_LW#(CL_COUNT) = clW#
+                clSum# = clSum# + clW#
+                CL_COUNT = CL_COUNT + 1
+                clBefore$ = clUpTo$
+            endif
+        endif
+    next
+    CL_WIDTH# = clSum#
+    CL_WORD$ = clWord$
+    CL_X_REAIM = 1
+
+    ` the punch comes as the last new letter is nearly in
+    clPunchAfter = clLead + clNew * CL_STEP_MS
+    clPunchAfter = clPunchAfter + CL_RISE_MS * 6 / 10
+    if clSlide then clPunchAfter = clLead
+    CL_PUNCH_AT = clNow + clPunchAfter
+return
+
+
+combo_label_hide:
+    for clN = 0 to CL_MAX - 1
+        hide text CL_LETTER(clN)
+        CL_LDA(clN) = 0
+    next
+    for clN = 0 to CL_PREV_ROOM - 1
+        hide text CL_PREV(clN)
+        CL_PREV_KIND(clN) = 0
+    next
+    hide text CL_PROMO_ID
+    CL_PROMO_ON = 0
+return
+
+
+routines_combolabel_exit:
+
+
+` a big moment happened: it gets its turn on the label, after the count. see THE SAYINGS in fish_headers_combolabel.
+function comboLabelSay(clsKind)
+    if CL_ON
+        ` one that is waiting already is not said twice: two bubbles burst together, or a few bottles at once
+        clsThere = 0
+        if CL_SAY_COUNT > 0
+            for clsI = 0 to CL_SAY_COUNT - 1
+                if CL_SAY_QUEUE(clsI) = clsKind then clsThere = 1
+            next
+        endif
+        if CL_SAY_COUNT < CL_SAY_ROOM and clsThere = 0
+            CL_SAY_QUEUE(CL_SAY_COUNT) = clsKind
+            CL_SAY_COUNT = CL_SAY_COUNT + 1
+        endif
+    endif
+endfunction
+
+` a saying that rides the points that were just queued, with queueScore(points, clslDelay): it shows when they land,
+` ahead of the count. see A SAYING THAT RIDES ITS POINTS in fish_headers_combolabel.
+function comboLabelSayOnLanding(clslKind, clslDelay)
+    if CL_ON
+        ` one already riding gives way, and waits its turn
+        if CL_LAND_KIND > 0 then comboLabelSay(CL_LAND_KIND)
+        CL_LAND_KIND = clslKind
+        CL_LAND_MS = game ms() + clslDelay + SCORE_FLY_LAND_MS
+    endif
+endfunction
+
+` a saying that goes up at once, on the next frame, without waiting its turn: the cheer when the bar fills
+function comboLabelSayNow(clsnKind)
+    if CL_ON
+        CL_SAY_URGENT = clsnKind
+    endif
+endfunction
+
+` the round is over: the label goes, with whatever was waiting to be said. its letters pop.
+function comboLabelClear()
+    CL_SAY_COUNT = 0
+    CL_LAND_KIND = 0
+    CL_SAY_URGENT = 0
+    CL_COUNT_WAITS = 0
+    CL_MODE = 0
+    CL_LEVEL = 0
+    CL_FADE_FROM = 0
+    CL_WORD$ = ""
+    CL_COUNT = 0
+    CL_X_SET = 0
+    if CL_MADE
+        for clcN = 0 to CL_MAX - 1
+            hide text CL_LETTER(clcN)
+            CL_LDA(clcN) = 0
+        next
+        for clcN = 0 to CL_PREV_ROOM - 1
+            hide text CL_PREV(clcN)
+            CL_PREV_KIND(clcN) = 0
+        next
+        hide text CL_PROMO_ID
+        CL_PROMO_ON = 0
+    endif
+endfunction

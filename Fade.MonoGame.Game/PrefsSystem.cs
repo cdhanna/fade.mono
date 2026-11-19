@@ -58,7 +58,20 @@ public static class PrefsSystem
 
     public static bool IsSandboxed => _sandboxed;
 
-    public static string FilePath => Path.Combine(Environment.CurrentDirectory, FILE_NAME);
+    /// <summary>
+    /// The file is prefs.json in the working directory, unless FADE_PREFS_FILE names another
+    /// one (a name in the working directory, or a full path). A game can then run on a save of
+    /// its own, like a showcase build that must never touch the player's real save.
+    /// </summary>
+    public static string FilePath
+    {
+        get
+        {
+            var name = Environment.GetEnvironmentVariable("FADE_PREFS_FILE");
+            if (string.IsNullOrWhiteSpace(name)) name = FILE_NAME;
+            return Path.Combine(Environment.CurrentDirectory, name);
+        }
+    }
 
     /// <summary>
     /// Forget what is in memory, so that the next use reads the file again. The file itself
@@ -155,6 +168,26 @@ public static class PrefsSystem
         }
 
         return 0;
+    }
+
+    /// <summary>
+    /// Forget the preferences from <paramref name="first"/> to <paramref name="last"/>, both
+    /// included, so they read as never set. The rest are kept, and the file is written once.
+    /// </summary>
+    public static void Forget(int first, int last)
+    {
+        EnsureLoaded();
+        if (first < 0) first = 0;
+        if (last >= _taken.Length) last = _taken.Length - 1;
+        var changed = false;
+        for (var i = first; i <= last; i++)
+        {
+            if (!_taken[i]) continue;
+            _taken[i] = false;
+            _values[i] = 0;
+            changed = true;
+        }
+        if (changed) Save();
     }
 
     /// <summary>Forget every preference, and delete the file.</summary>

@@ -52,7 +52,11 @@ float4 MainPS(VertexShaderOutput input) : COLOR
 	float rim = step(off, max(input.Custom.z, 1.0) * .5);
 	// the near half is the bright one
 	float near = lerp(.55, 1.0, step(0.0, p.y));
-	return float4(input.Color.rgb, input.Color.a * rim * near);
+	// and it fades out going down to texcoord1.w pixels down the sprite, where the swell in front of the camera
+	// is (see fish_routines_logo). 0 there is for no cut at all, for the uses that have no swell in front of them.
+	float down = floor(input.Quad.y * size.y);
+	float cut = lerp(1.0, saturate((input.Custom.w - down) / 12.0), step(0.001, abs(input.Custom.w)));
+	return float4(input.Color.rgb, input.Color.a * rim * near * cut);
 }
 
 technique SpriteDrawing
