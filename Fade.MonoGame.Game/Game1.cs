@@ -333,6 +333,8 @@ public class Game1 : Microsoft.Xna.Framework.Game
         // Stock behaviour for every .xnb; also loads the .ogg sounds of a release built with
         // $(FadeMonoEncodeAudioToOgg). See FadeContentManager.
         Content = new FadeContentManager(Services, "Content");
+        // MonoGame's sound or SoLoud's, as $(FadeAudioBackend) or FADE_AUDIO says. See SoLoudAudio.
+        SoLoudAudio.Configure(BakedSetting("FadeAudioBackend"));
 #endif
 #if BROWSER
         // Browser has no filesystem to serve XNBs from. Swap the default
@@ -375,6 +377,19 @@ public class Game1 : Microsoft.Xna.Framework.Game
     /// Fullscreen is the same as `set fullscreen 1`: the back buffer is the size of the
     /// monitor. A test run never goes fullscreen; it would cover the screen of whoever ran it.
     /// </summary>
+    /// <summary>One [AssemblyMetadata] value FadeBasic.MonoGame.App.targets baked into the exe, or null.</summary>
+    private static string BakedSetting(string key)
+    {
+        var entry = System.Reflection.Assembly.GetEntryAssembly();
+        if (entry == null) return null;
+        foreach (var attribute in System.Reflection.CustomAttributeExtensions
+                     .GetCustomAttributes<System.Reflection.AssemblyMetadataAttribute>(entry))
+        {
+            if (attribute.Key == key) return attribute.Value;
+        }
+        return null;
+    }
+
     private void ApplyBakedWindowSettings(bool keepSize = false)
     {
         var entry = System.Reflection.Assembly.GetEntryAssembly();
@@ -882,6 +897,7 @@ public class Game1 : Microsoft.Xna.Framework.Game
     {
         RecordSystem.Finish();
         HostSystemRegistry.Shutdown();
+        SoLoudAudio.Shutdown();
         Content.Dispose();
         // In test mode the debug session's auto-EXITED at end-of-program is
         // suppressed (so individual tests don't drop the debugger), so emit

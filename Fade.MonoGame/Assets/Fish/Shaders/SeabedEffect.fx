@@ -20,6 +20,7 @@ float Drift;     // the time that the plankton moves by, in seconds. it hangs st
 float2 Size;     // how big the screen is, in pixels
 float Void;      // 0 for the sea. toward 1, the sea fades away, and what is there in place of it is the stars, seen through a black hole. see THE TWO ENDINGS in fish_headers.
 float Mood;      // how long the run of pops that is going on is, from 0 to 1. the water is brighter, and the shafts of light are stronger.
+float4 Juice;    // THE JUICE in fish_headers: x is how far the water has warmed toward its glory colors, y how much rainbow the shafts carry, z how far round the wheel its hue has turned, from 0 to 1, w how far up from the bottom that hue has risen. all 0 is the sea as it always was.
 float4 TideShow; // x is how much of the moon and the marks are there, from 1 down to 0 as they fade away with the rest of the hud when a game is won (see THE FISH GO HOME in fish_headers), and from 0 up to 1 as the moon comes in. y is how far above its place the moon is, in pixels, as it drops in. z is how far in the marks have popped: mark m is there from m * MARK_POP_STEP, and has popped all the way in a whole 1 later. see THE MOON COMES IN in fish_headers_tide.
 float4 Tide;     // w is how many of the marks under the moon are filled in, in halves, or less than 0 for no marks. x is where the water is, from 0 for low water to 1 for high water. y is how much it is night, from 0 to 1. z is how much of the moon is lit, from 0 for a new moon to 1 for a full one. see fish_headers_tide.
 
@@ -28,6 +29,9 @@ float4 Tide;     // w is how many of the marks under the moon are filled in, in 
 #define WaterLow    float3(0.055, 0.115, 0.250)
 
 #define RayColor    float3(0.450, 0.780, 0.800)
+// what the water warms toward in a long run (Juice.x): bright aqua at the top, violet in the deep
+#define GloryTop    float3(0.080, 0.470, 0.560)
+#define GloryLow    float3(0.150, 0.070, 0.330)
 
 // THE NIGHT. the same water at night, and the light that comes down through it from the moon.
 #define NightTop    float3(0.030, 0.080, 0.180)
@@ -70,9 +74,10 @@ float4 HintShown;
 #define FoamColor   float3(0.300, 0.560, 0.660)
 
 // THE MOON, seen through the water. where the middle of it is, as a share of the way across the screen
-// and in pixels down it, and how big it is. it is in the gap between the board and the count of the rounds.
-#define MOON_ACROSS 0.762
-#define MOON_DOWN   46.0
+// and in pixels down it, and how big it is. it is up beside the label "Moves", to its left (2026-11-19): TIDE_MOON_X
+// and TIDE_MOON_Y in fish_headers_tide are the same place, and have to be kept the same by hand (468 of 570 across).
+#define MOON_ACROSS 0.82105
+#define MOON_DOWN   18.0
 #define MOON_SIZE   9.0
 #define MoonColor   float3(0.930, 0.950, 1.000)
 
@@ -128,12 +133,38 @@ float ground(float x, float base, float rough, float seed)
 	return floor(base * Size.y + (0.5 - n) * rough);
 }
 
+// THE JUICE: how much of the glory there is at a height. it rises from the bottom as a goes from 0 to 1: at 0 there is
+// none, at a half the lower half has it, and at 1 all but the very top. it is never more than most of the way.
+float juiceFront(float yFrac, float a)
+{
+	float from = 1.1 - saturate(a) * 1.25;
+	return smoothstep(from, from + 0.35, yFrac) * 0.85;
+}
+
 // the water behind everything
 float3 water(float2 px)
 {
 	float v = bands(saturate(px.y / Size.y), 18.0, px);
 	float deep = smoothstep(0.0, 0.9, v);
-	return lerp(lerp(WaterTop, WaterLow, deep), lerp(NightTop, NightLow, deep), saturate(Tide.y));
+	float3 day = lerp(lerp(WaterTop, WaterLow, deep), lerp(GloryTop, GloryLow, deep), juiceFront(px.y / Size.y, Juice.x));
+	return lerp(day, lerp(NightTop, NightLow, deep), saturate(Tide.y));
+}
+
+// a color of the rainbow, the same as the plankton's in SpecksEffect.fx. 0 and 1 are both red, and it is pale.
+float3 rainbowOf(float hue)
+{
+	float3 color = saturate(abs(frac(hue + float3(0.0, 0.6667, 0.3333)) * 6.0 - 3.0) - 1.0);
+	return lerp(float3(1.0, 1.0, 1.0), color, 0.7);
+}
+
+// a color turned round the wheel of hues by turn (from 0 to 1), keeping how bright it is
+float3 hueTurn(float3 color, float turn)
+{
+	float a = turn * 6.28318;
+	float c = cos(a);
+	float s = sin(a);
+	float3 k = float3(0.57735, 0.57735, 0.57735);
+	return color * c + cross(k, color) * s + k * dot(k, color) * (1.0 - c);
 }
 
 // how much of the moon there is at this pixel, from 0 to 1. the lit part of it is a disc with another
@@ -270,7 +301,9 @@ float4 MainPS(float2 uv : TEXCOORD0) : COLOR0
 	float reach = saturate(1.0 - (px.y / Size.y) * 1.05);
 	ray = bands(saturate(ray * reach * (0.55 + 1.3 * Mood) * (1.0 + 0.3 * cloud)), 10.0, px);
 	float night = saturate(Tide.y);
-	color += lerp(RayColor * 0.2, MoonRay * 0.11, night) * ray;
+	// THE JUICE: the shafts carry the band of the rainbow that the plankton has (Juice.y)
+	float3 rayDay = lerp(RayColor, rainbowOf(px.x * 0.0045 + px.y * 0.0030 - Time * 0.12) * 1.1, saturate(Juice.y));
+	color += lerp(rayDay * 0.2, MoonRay * 0.11, night) * ray;
 
 	// THE NIGHT. little lights drift up through the water, and twinkle. see fish_headers_tide.
 	float2 grain = floor((px + float2(sin(Drift * 0.2 + px.y * 0.02) * 6.0, Drift * 5.0)) / 2.0);
@@ -349,6 +382,9 @@ float4 MainPS(float2 uv : TEXCOORD0) : COLOR0
 	float grit = step(0.86, hash(float2(nearX, px.y))) * 0.02;
 	float3 nearColor = nearFog + 0.05 * step(px.y, nearTop + 0.5) + grit;
 	color = lerp(color, nearColor, nearRock);
+
+	// THE JUICE: the whole sea turns round the wheel of hues with the note that the bar has climbed to (Juice.z)
+	color = lerp(color, saturate(hueTurn(color, Juice.z)), juiceFront(px.y / Size.y, Juice.w) / 0.85);
 
 	// when the ancient one comes, all of that fades away, and the stars are there in place of it
 	color = lerp(color, stars(px), saturate(Void));

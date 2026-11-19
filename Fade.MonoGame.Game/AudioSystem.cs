@@ -30,6 +30,9 @@ public static class AudioSystem
 
     public static void Reset()
     {
+#if !BROWSER
+        SoLoudAudio.ResetClips();
+#endif
         sfxClips.Clear();
         _clipMap.Clear();
         highestClipId = 0;
@@ -55,6 +58,20 @@ public static class AudioSystem
     
     public static void LoadSfxFromContent(int audioId, string path)
     {
+#if !BROWSER
+        if (SoLoudAudio.On)
+        {
+            // THE SOLOUD BACKEND (SoLoudAudio): the clip is SoLoud's. It is written down here as well,
+            // with no SoundEffect, so the clip lists and recordings still see it.
+            if (!SoLoudAudio.LoadClip(audioId, path)) return;
+            Console.WriteLine($"[fade] sfx loaded: '{path}' duration={SoLoudAudio.ClipSeconds(audioId) * 1000:F0}ms (SoLoud)");
+            GetAudioEffectIndex(audioId, out var soLoudIndex, out var soLoudClip);
+            soLoudClip.source = null;
+            soLoudClip.path = path;
+            sfxClips[soLoudIndex] = soLoudClip;
+            return;
+        }
+#endif
         SoundEffect clip;
         try
         {
@@ -98,7 +115,9 @@ public static class AudioInstanceSystem
     
     public static void Reset()
     {
-
+#if !BROWSER
+        SoLoudAudio.ResetVoices();
+#endif
         foreach (var audio in audioEffects)
         {
             audio.instance?.Dispose();
@@ -117,6 +136,9 @@ public static class AudioInstanceSystem
     // Stop button. Hitting it twice is a no-op.
     public static void StopAll()
     {
+#if !BROWSER
+        SoLoudAudio.StopAll();
+#endif
         foreach (var audio in audioEffects)
         {
             try { audio.instance?.Stop(); } catch { /* best-effort */ }
@@ -143,6 +165,13 @@ public static class AudioInstanceSystem
 
     public static void HandleAudio()
     {
+#if !BROWSER
+        if (SoLoudAudio.On)
+        {
+            SoLoudAudio.Step(currentTime);
+            return;
+        }
+#endif
         // foreach (var sfx in audioEffects)
         for (var i = 0 ; i < audioEffects.Count; i ++)
         {

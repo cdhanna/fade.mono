@@ -136,6 +136,10 @@ public sealed class FadeContentManager : ContentManager
                           $"in {sw.ElapsedMilliseconds} ms. cache: {cacheDir ?? "none"}");
     }
 
+    /// <summary>The bytes of an asset, as Load would read them (its .xnb, an .xnb.br inflated, or an
+    /// .ogg sound made back into its XNB). The SoLoud backend reads sounds this way (SoLoudAudio).</summary>
+    public Stream OpenAsset(string assetName) => OpenStream(assetName);
+
     protected override Stream OpenStream(string assetName)
     {
         var name = Normalize(assetName);

@@ -359,6 +359,17 @@ public partial class FadeMonoGameCommands
 #if BROWSER
         BrowserAudioBridge.CreateInstance(sfxId, clipId);
 #else
+        if (SoLoudAudio.On)
+        {
+            // THE SOLOUD BACKEND (SoLoudAudio in Fade.MonoGame.Game)
+            AudioInstanceSystem.GetAudioEffectIndex(sfxId, out var soIndex, out var soSfx);
+            soSfx.clipId = clipId;
+            AudioInstanceSystem.audioEffects[soIndex] = soSfx;
+            if (!SoLoudAudio.Create(sfxId, clipId))
+                System.Console.Error.WriteLine($"[fade] sfx: clip {clipId} has no loaded source; did `load sfx clip {clipId}` succeed?");
+            AudioMixSystem.OnInstanceCreated(sfxId);
+            return;
+        }
         AudioInstanceSystem.GetAudioEffectIndex(sfxId, out var index, out var sfx);
         AudioSystem.GetAudioEffectIndex(clipId, out _, out var clip);
         if (clip.source == null)
@@ -445,6 +456,7 @@ public partial class FadeMonoGameCommands
 #if BROWSER
         BrowserAudioBridge.Pause(sfxId);
 #else
+        if (SoLoudAudio.On) { SoLoudAudio.Pause(sfxId); return; }
         AudioInstanceSystem.GetAudioEffectIndex(sfxId, out var index, out var sfx);
         AudioInstanceSystem.audioEffects[index].instance.Pause();
 #endif
@@ -510,6 +522,7 @@ public partial class FadeMonoGameCommands
 #if BROWSER
         BrowserAudioBridge.Resume(sfxId);
 #else
+        if (SoLoudAudio.On) { SoLoudAudio.Resume(sfxId); return; }
         AudioInstanceSystem.GetAudioEffectIndex(sfxId, out var index, out var sfx);
         AudioInstanceSystem.audioEffects[index].instance.Resume();
 #endif
@@ -595,6 +608,14 @@ public partial class FadeMonoGameCommands
 #if BROWSER
         BrowserAudioBridge.Play(sfxId);
 #else
+        if (SoLoudAudio.On)
+        {
+            var soStart = System.Diagnostics.Stopwatch.GetTimestamp();
+            if (SoLoudAudio.Play(sfxId)) RecordSystem.LogSound(sfxId);
+            AudioInstanceSystem.perfTicks += System.Diagnostics.Stopwatch.GetTimestamp() - soStart;
+            AudioInstanceSystem.perfPlays++;
+            return;
+        }
         AudioInstanceSystem.GetAudioEffectIndex(sfxId, out var index, out var sfx);
         var instance = AudioInstanceSystem.audioEffects[index].instance;
         if (instance == null)
@@ -695,6 +716,7 @@ public partial class FadeMonoGameCommands
 #if BROWSER
         BrowserAudioBridge.PlayWithDelay(sfxId, delayMs);
 #else
+        if (SoLoudAudio.On) { SoLoudAudio.PlayLater(sfxId, AudioInstanceSystem.currentTime + delayMs); return; }
         AudioInstanceSystem.GetAudioEffectIndex(sfxId, out var index, out var sfx);
         AudioInstanceSystem.audioEffects[index].instance.Stop();
         sfx.playingDelayedUntil = AudioInstanceSystem.currentTime + delayMs;
@@ -1174,6 +1196,7 @@ public partial class FadeMonoGameCommands
 #if BROWSER
         BrowserAudioBridge.SetLoop(sfxId, isLooped);
 #else
+        if (SoLoudAudio.On) { SoLoudAudio.SetLoop(sfxId, isLooped); return; }
         AudioInstanceSystem.GetAudioEffectIndex(sfxId, out var index, out var sfx);
         AudioInstanceSystem.audioEffects[index].instance.IsLooped = isLooped;
 #endif
@@ -1273,6 +1296,7 @@ public partial class FadeMonoGameCommands
 #if BROWSER
         return BrowserAudioBridge.IsDone(sfxId);
 #else
+        if (SoLoudAudio.On) return SoLoudAudio.IsDone(sfxId);
         AudioInstanceSystem.GetAudioEffectIndex(sfxId, out var index, out var sfx);
         return AudioInstanceSystem.audioEffects[index].instance.State == SoundState.Stopped;
 #endif

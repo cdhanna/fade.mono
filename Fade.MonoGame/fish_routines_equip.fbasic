@@ -72,6 +72,31 @@ setup_move_equip:
         hide text equipSetup.noteTextId
 
         EQUIP_ROWS(i) = equipSetup
+
+        ` THE INVENTORY AS BUBBLES: the bubble, the deeper water inside it, and the art of the move. the effects are
+        ` the upgrade screen's (card_bubble_make), which this makes sure of when the page comes up.
+        reserve sprite id(EQB_SOCKET(i))
+        sprite EQB_SOCKET(i), 0, 0, TEX_PIXEL
+        set sprite offset EQB_SOCKET(i), .5, .5
+        order sprite EQB_SOCKET(i), ORDER_ABILITY_CARD
+        hide sprite EQB_SOCKET(i)
+        reserve sprite id(EQB_BACK(i))
+        sprite EQB_BACK(i), 0, 0, TEX_PIXEL
+        set sprite offset EQB_BACK(i), .5, .5
+        order sprite EQB_BACK(i), ORDER_ABILITY_CARD
+        hide sprite EQB_BACK(i)
+        reserve sprite id(EQB_ART(i))
+        sprite EQB_ART(i), 0, 0, TEX_PIXEL
+        set sprite offset EQB_ART(i), .5, .5
+        order sprite EQB_ART(i), ORDER_ABILITY_ART
+        hide sprite EQB_ART(i)
+        reserve sprite id(EQB_SPRITE(i))
+        sprite EQB_SPRITE(i), 0, 0, TEX_PIXEL
+        set sprite offset EQB_SPRITE(i), .5, .5
+        order sprite EQB_SPRITE(i), ORDER_ABILITY_TEXT
+        hide sprite EQB_SPRITE(i)
+        EQB_SEED#(i) = i * 2.3 + .7
+        EQB_LIFT#(i) = 0
     next
 
     ` what the highlighted move does, above the rows, so that the player does not have to remember the cards
@@ -301,6 +326,11 @@ equip_build_rows:
     EQUIP_ROWS(EQUIP_ROW_COUNT).slotIndex = -1
     EQUIP_ROW_COUNT = EQUIP_ROW_COUNT + 1
 
+    if EQUIP_BUBBLES
+        gosub equip_build_bubbles
+        return
+    endif
+
     for equipN = 0 to EQUIP_ROW_COUNT - 1
         equipPlace = EQUIP_ROWS(equipN)
         equipPlaceY = getEquipRowY(equipN)
@@ -332,6 +362,66 @@ equip_build_rows:
     EQUIP_CONFIRM_YES = 0
     show text EQUIP_DESC_TEXT_ID
 
+return
+
+
+` THE INVENTORY AS BUBBLES, in fish_headers: every row but "done" is a bubble in a row across the page, with its key
+` and its name under it, and "done" is a row of its own under them all
+equip_build_bubbles:
+    gosub card_bubble_make `the effects of the bubbles are the upgrade screen's
+    for equipN = 0 to EQUIP_ROW_COUNT - 1
+        equipPlace = EQUIP_ROWS(equipN)
+        if equipPlace.kind = EQUIP_ROW_DONE
+            equipDoneX = WORLD_WIDTH / 2 - EQB_DONE_W / 2
+            position sprite equipPlace.panelSpriteId, equipDoneX, EQB_DONE_Y
+            size sprite equipPlace.panelSpriteId, EQB_DONE_W, EQUIP_ROW_HEIGHT
+            layoutInfoBorder(equipPlace.border, equipDoneX, EQB_DONE_Y, EQB_DONE_W, EQUIP_ROW_HEIGHT)
+            set text offset equipPlace.nameTextId, .5, 0
+            set text position equipPlace.nameTextId, WORLD_WIDTH / 2, EQB_DONE_Y + 1
+            show sprite equipPlace.panelSpriteId
+            showInfoBorder(equipPlace.border, 1)
+            show text equipPlace.nameTextId
+            hide text equipPlace.keyTextId
+            hide text equipPlace.noteTextId
+        else
+            equipBX = equipBubbleX(equipN)
+            EQB_AT_X#(equipN) = equipBX
+            EQB_AT_Y#(equipN) = EQB_Y
+            set text position equipPlace.keyTextId, equipBX, EQB_Y + EQB_D / 2 + 9
+            set text offset equipPlace.nameTextId, .5, 0
+            set text position equipPlace.nameTextId, equipBX, EQB_Y + EQB_D / 2 + 18
+            set text offset equipPlace.noteTextId, .5, 0
+            set text position equipPlace.noteTextId, equipBX, EQB_Y + EQB_D / 2 + 33
+            size text y equipPlace.noteTextId, 11
+            hide sprite equipPlace.panelSpriteId
+            showInfoBorder(equipPlace.border, 0)
+            show text equipPlace.keyTextId
+            show text equipPlace.nameTextId
+            show text equipPlace.noteTextId
+        endif
+    next
+    ` the answers to "are you sure" go to the right of "done"
+    EQUIP_NO_X = WORLD_WIDTH / 2 + EQB_DONE_W / 2 + 10 + EQUIP_OPTION_WIDTH / 2
+    EQUIP_YES_X = EQUIP_NO_X + EQUIP_OPTION_WIDTH + 8
+    set text position EQUIP_NO_TEXT_ID, EQUIP_NO_X, EQB_DONE_Y + 1
+    set text position EQUIP_YES_TEXT_ID, EQUIP_YES_X, EQB_DONE_Y + 1
+
+    ` the labels go over the bubbles that they are about: "available" over the new move, "inventory" over the slots
+    set text offset EQUIP_INVENTORY_TEXT_ID, .5, 1
+    set text offset EQUIP_AVAILABLE_TEXT_ID, .5, 1
+    equipFirstSlot = 0
+    if EQUIP_MODE = EQUIP_MODE_UPGRADE
+        equipFirstSlot = 1
+        set text position EQUIP_AVAILABLE_TEXT_ID, equipBubbleX(0), EQB_Y - EQB_D / 2 - 6
+        show text EQUIP_AVAILABLE_TEXT_ID
+    endif
+    equipSlotsMid = (equipBubbleX(equipFirstSlot) + equipBubbleX(EQUIP_ROW_COUNT - 2)) / 2
+    set text position EQUIP_INVENTORY_TEXT_ID, equipSlotsMid, EQB_Y - EQB_D / 2 - 6
+    show text EQUIP_INVENTORY_TEXT_ID
+
+    EQUIP_CONFIRMING = 0
+    EQUIP_CONFIRM_YES = 0
+    show text EQUIP_DESC_TEXT_ID
 return
 
 
@@ -374,7 +464,16 @@ equip_refresh:
 
         set text equipFill.nameTextId, equipFillName$
         size text x equipFill.nameTextId, 120, .1, .3 `fit the name to the row, the same as the list at the side of the board
+        if EQUIP_BUBBLES
+            if equipFill.kind <> EQUIP_ROW_DONE
+                size text max equipFill.nameTextId, EQB_STEP - 6, 14 `under a bubble, as narrow as the room between them
+            endif
+        endif
         set text equipFill.noteTextId, equipFillNote$
+        if EQUIP_BUBBLES
+            size text y equipFill.noteTextId, 11
+            size text max equipFill.noteTextId, EQB_STEP - 24, 11 `under a bubble, no wider than the room between them
+        endif
     next
 
     ` the line above the rows is about the highlighted row
@@ -431,21 +530,59 @@ equip_run:
                 equipMsX = EQUIP_NO_X
                 if equipMsI = 1 then equipMsX = EQUIP_YES_X
                 equipMsX = equipMsX - EQUIP_OPTION_WIDTH / 2
-                equipMsY = getEquipRowY(EQUIP_SELECTED) - 2
+                equipMsY = equipAnswerRowY() - 2
                 equipMsOn = mouseHover(equipMsX, equipMsY, EQUIP_OPTION_WIDTH, EQUIP_ROW_HEIGHT + 4)
                 equipMsHit = mouseClick(equipMsX, equipMsY, EQUIP_OPTION_WIDTH, EQUIP_ROW_HEIGHT + 4)
                 if equipMsOn + equipMsHit > 0 then equipMsAnswer = equipMsI
                 if equipMsHit then equipPressConfirm = 1
             next
         else
-            equipMsLast = EQUIP_ROW_COUNT - 1
-            for equipMsI = 0 to equipMsLast
-                equipMsY = getEquipRowY(equipMsI)
-                equipMsOn = mouseHover(EQUIP_ROW_X, equipMsY, EQUIP_ROW_WIDTH, EQUIP_ROW_HEIGHT)
-                equipMsHit = mouseClick(EQUIP_ROW_X, equipMsY, EQUIP_ROW_WIDTH, EQUIP_ROW_HEIGHT)
-                if equipMsOn + equipMsHit > 0 then equipDir = equipMsI - EQUIP_SELECTED
-                if equipMsHit then equipPressConfirm = 1
-            next
+            if EQUIP_BUBBLES
+                ` THE INVENTORY AS BUBBLES: left and right go along the bubbles, round and round, and up and down
+                ` go to "done" and back to the bubble that was last highlighted
+                equipLastBubble = EQUIP_ROW_COUNT - 2
+                equipGoTo = -1
+                if EQUIP_ROWS(EQUIP_SELECTED).kind = EQUIP_ROW_DONE
+                    if equipDir < 0 then equipGoTo = EQB_LAST
+                    if equipSide <> 0 then equipGoTo = EQB_LAST
+                else
+                    if equipSide <> 0
+                        equipGoTo = EQUIP_SELECTED + equipSide
+                        if equipGoTo < 0 then equipGoTo = equipLastBubble
+                        if equipGoTo > equipLastBubble then equipGoTo = 0
+                    endif
+                    if equipDir > 0 then equipGoTo = EQUIP_ROW_COUNT - 1
+                endif
+                ` the mouse: over a bubble, or over "done"
+                for equipMsI = 0 to EQUIP_ROW_COUNT - 1
+                    if EQUIP_ROWS(equipMsI).kind = EQUIP_ROW_DONE
+                        equipMsX = WORLD_WIDTH / 2 - EQB_DONE_W / 2
+                        equipMsOn = mouseHover(equipMsX, EQB_DONE_Y, EQB_DONE_W, EQUIP_ROW_HEIGHT)
+                        equipMsHit = mouseClick(equipMsX, EQB_DONE_Y, EQB_DONE_W, EQUIP_ROW_HEIGHT)
+                    else
+                        equipMsX = equipBubbleX(equipMsI) - EQB_D / 2
+                        equipMsOn = mouseHover(equipMsX, EQB_Y - EQB_D / 2, EQB_D, EQB_D + 30)
+                        equipMsHit = mouseClick(equipMsX, EQB_Y - EQB_D / 2, EQB_D, EQB_D + 30)
+                    endif
+                    if equipMsOn + equipMsHit > 0
+                        if equipMsI <> EQUIP_SELECTED then equipGoTo = equipMsI
+                    endif
+                    if equipMsHit then equipPressConfirm = 1
+                next
+                equipDir = 0
+                if equipGoTo >= 0
+                    if equipGoTo <> EQUIP_SELECTED then equipDir = equipGoTo - EQUIP_SELECTED
+                endif
+            else
+                equipMsLast = EQUIP_ROW_COUNT - 1
+                for equipMsI = 0 to equipMsLast
+                    equipMsY = getEquipRowY(equipMsI)
+                    equipMsOn = mouseHover(EQUIP_ROW_X, equipMsY, EQUIP_ROW_WIDTH, EQUIP_ROW_HEIGHT)
+                    equipMsHit = mouseClick(EQUIP_ROW_X, equipMsY, EQUIP_ROW_WIDTH, EQUIP_ROW_HEIGHT)
+                    if equipMsOn + equipMsHit > 0 then equipDir = equipMsI - EQUIP_SELECTED
+                    if equipMsHit then equipPressConfirm = 1
+                next
+            endif
         endif
 
         if EQUIP_CONFIRMING
@@ -473,17 +610,33 @@ equip_run:
                     hide text EQUIP_NO_TEXT_ID
                     hide text EQUIP_YES_TEXT_ID
                     show text EQUIP_DESC_TEXT_ID
+                    if EQUIP_BUBBLES
+                        equipDoneRow = EQUIP_ROWS(EQUIP_ROW_COUNT - 1)
+                        show sprite equipDoneRow.panelSpriteId
+                        showInfoBorder(equipDoneRow.border, 1)
+                        show text equipDoneRow.nameTextId
+                    endif
                     gosub equip_refresh
                 endif
             endif
         else
             if equipDir <> 0
                 ` the outline leaves some bubbles behind on the row that it was around
-                spawnWakeBubbles(EQUIP_ROW_X, tweenVal(EQUIP_CURSOR_TWEEN_ID), EQUIP_ROW_WIDTH, EQUIP_ROW_HEIGHT, 8, rgb(255, 255, 255), ORDER_OVERLAY_BUBBLES)
+                if EQUIP_BUBBLES = 0
+                    spawnWakeBubbles(EQUIP_ROW_X, tweenVal(EQUIP_CURSOR_TWEEN_ID), EQUIP_ROW_WIDTH, EQUIP_ROW_HEIGHT, 8, rgb(255, 255, 255), ORDER_OVERLAY_BUBBLES)
+                else
+                    if EQUIP_ROWS(EQUIP_SELECTED).kind <> EQUIP_ROW_DONE then EQB_LAST = EQUIP_SELECTED
+                endif
 
                 EQUIP_SELECTED = EQUIP_SELECTED + equipDir
                 if EQUIP_SELECTED < 0 then EQUIP_SELECTED = EQUIP_ROW_COUNT - 1
                 if EQUIP_SELECTED >= EQUIP_ROW_COUNT then EQUIP_SELECTED = 0
+                ` a little note, as the bubbles of the upgrade screen have, up D minor along them
+                if EQUIP_BUBBLES
+                    if EQUIP_ROWS(EQUIP_SELECTED).kind <> EQUIP_ROW_DONE
+                        cbSoundNote(0, cbCardNote(EQUIP_SELECTED), .55)
+                    endif
+                endif
 
                 create basic tween EQUIP_CURSOR_TWEEN_ID, tweenVal(EQUIP_CURSOR_TWEEN_ID), getEquipRowY(EQUIP_SELECTED), 120, 0
                 gosub equip_refresh
@@ -516,6 +669,7 @@ equip_run:
                             if EQUIP_ROWS(EQUIP_SELECTED).kind = EQUIP_ROW_SPARE then equipUsedSpare = 1
 
                             swapEquipRows(EQUIP_HELD, EQUIP_SELECTED)
+                            if EQUIP_BUBBLES then equipSwapBubbles(EQUIP_HELD, EQUIP_SELECTED)
 
                             ` once the new move has a button, the next thing to do is most likely to finish
                             if equipUsedSpare
@@ -537,7 +691,16 @@ equip_run:
                     EQUIP_CONFIRM_YES = 0 `start on "no", so that leaning on the button does not lose a move
 
                     set text EQUIP_PROMPT_TEXT_ID, loc$("equip.prompt.leave", "name", CARDS(EQUIP_SPARE).name$)
-                    equipAnswerY = getEquipRowY(EQUIP_SELECTED) + 1
+                    if EQUIP_BUBBLES
+                        ` in bubbles, "no" and "yes" take the place of "done", side by side under the sockets
+                        EQUIP_NO_X = WORLD_WIDTH / 2 - EQUIP_OPTION_WIDTH / 2 - 6
+                        EQUIP_YES_X = WORLD_WIDTH / 2 + EQUIP_OPTION_WIDTH / 2 + 6
+                        equipDoneRow = EQUIP_ROWS(EQUIP_ROW_COUNT - 1)
+                        hide sprite equipDoneRow.panelSpriteId
+                        showInfoBorder(equipDoneRow.border, 0)
+                        hide text equipDoneRow.nameTextId
+                    endif
+                    equipAnswerY = equipAnswerRowY() + 1
                     set text position EQUIP_NO_TEXT_ID, EQUIP_NO_X, equipAnswerY
                     set text position EQUIP_YES_TEXT_ID, EQUIP_YES_X, equipAnswerY
 
@@ -569,6 +732,10 @@ return
 
 equip_hide_rows:
     for equipN = 0 to EQUIP_ROW_MAX - 1
+        hide sprite EQB_SPRITE(equipN)
+        hide sprite EQB_SOCKET(equipN)
+        hide sprite EQB_BACK(equipN)
+        hide sprite EQB_ART(equipN)
         hide sprite EQUIP_ROWS(equipN).panelSpriteId
         hide text EQUIP_ROWS(equipN).keyTextId
         hide text EQUIP_ROWS(equipN).nameTextId
@@ -636,8 +803,17 @@ frame_move_equip:
 
     set text alpha EQUIP_DESC_TEXT_ID, 255 * equipFade#
     set text alpha EQUIP_PROMPT_TEXT_ID, 255 * equipFade#
-    set text alpha EQUIP_INVENTORY_TEXT_ID, 255 * equipFade#
-    set text alpha EQUIP_AVAILABLE_TEXT_ID, 255 * equipFade#
+    equipLabelA# = 255 * equipFade#
+    if EQUIP_BUBBLES
+        if EQUIP_CONFIRMING then equipLabelA# = 0 `the question runs over where they are
+        if EQUIP_HELD >= 0 then equipLabelA# = 0 `and a bubble that is picked up floats up over them
+    endif
+    set text alpha EQUIP_INVENTORY_TEXT_ID, equipLabelA#
+    set text alpha EQUIP_AVAILABLE_TEXT_ID, equipLabelA#
+
+    if EQUIP_BUBBLES
+        gosub frame_equip_bubbles
+    endif
 
     ` the bright outline is around the highlighted row, or around the highlighted answer
     if EQUIP_ROW_COUNT > 0
@@ -655,12 +831,172 @@ frame_move_equip:
             color text EQUIP_YES_TEXT_ID, rgb(equipYesTone, equipYesTone, equipYesTone)
             set text alpha EQUIP_YES_TEXT_ID, 255 * equipFade#
 
-            layoutInfoBorder(ABILITY_CURSOR, equipOptionX - EQUIP_OPTION_WIDTH / 2, getEquipRowY(EQUIP_SELECTED) - 2, EQUIP_OPTION_WIDTH, EQUIP_ROW_HEIGHT + 4)
+            layoutInfoBorder(ABILITY_CURSOR, equipOptionX - EQUIP_OPTION_WIDTH / 2, equipAnswerRowY() - 2, EQUIP_OPTION_WIDTH, EQUIP_ROW_HEIGHT + 4)
         else
-            layoutInfoBorder(ABILITY_CURSOR, EQUIP_ROW_X - 2, tweenVal(EQUIP_CURSOR_TWEEN_ID) - 2, EQUIP_ROW_WIDTH + 4, EQUIP_ROW_HEIGHT + 4)
+            if EQUIP_BUBBLES
+                ` a bubble shows that it is highlighted by swelling. only "done" has the outline.
+                if EQUIP_ROWS(EQUIP_SELECTED).kind = EQUIP_ROW_DONE
+                    layoutInfoBorder(ABILITY_CURSOR, WORLD_WIDTH / 2 - EQB_DONE_W / 2 - 2, EQB_DONE_Y - 2, EQB_DONE_W + 4, EQUIP_ROW_HEIGHT + 4)
+                else
+                    layoutInfoBorder(ABILITY_CURSOR, -200, -200, 1, 1)
+                endif
+            else
+                layoutInfoBorder(ABILITY_CURSOR, EQUIP_ROW_X - 2, tweenVal(EQUIP_CURSOR_TWEEN_ID) - 2, EQUIP_ROW_WIDTH + 4, EQUIP_ROW_HEIGHT + 4)
+            endif
         endif
     endif
 
+return
+
+
+` THE INVENTORY AS BUBBLES, on this frame. every button is a socket that stays put, with its key under it. the bubble
+` of each move floats in its socket, bobbing; the highlighted one swells. one that is picked up lifts out, with a blue
+` rim, and floats over whichever socket is highlighted, and the bubble in that socket leans out of its way. see THE
+` SOCKETS in fish_headers.
+frame_equip_bubbles:
+    eqbNow = game ms()
+    eqbT# = eqbNow
+    eqbT# = eqbT# * .001
+    eqbFade# = tweenVal(EQUIP_FADE_TWEEN_ID)
+    for eqbI = 0 to EQUIP_ROW_MAX - 1
+        eqbShow = 0
+        if eqbI < EQUIP_ROW_COUNT
+            if EQUIP_ROWS(eqbI).kind <> EQUIP_ROW_DONE then eqbShow = 1
+        endif
+        if eqbShow = 0
+            hide sprite EQB_SPRITE(eqbI)
+            hide sprite EQB_SOCKET(eqbI)
+            hide sprite EQB_BACK(eqbI)
+            hide sprite EQB_ART(eqbI)
+        else
+            eqbSocketX = equipBubbleX(eqbI)
+            eqbMove = getEquipRowMove(eqbI)
+            eqbHeld = 0
+            if eqbI = EQUIP_HELD then eqbHeld = 1
+            eqbOver = 0 `the socket the held bubble is over
+            if EQUIP_HELD >= 0
+                if eqbI = EQUIP_SELECTED then eqbOver = 1
+            endif
+            eqbEmph# = 0
+            if EQUIP_HELD < 0
+                if eqbI = EQUIP_SELECTED then eqbEmph# = 1
+            endif
+            if eqbHeld then eqbEmph# = 1
+
+            ` the socket: a dim ring, brighter where the cursor is
+            eqbSocketA = 28
+            if eqbI = EQUIP_SELECTED then eqbSocketA = 60
+            eqbSocketD# = EQB_D * 1.08
+            set sprite effect EQB_SOCKET(eqbI), BUBBLE_FX_ID
+            position sprite EQB_SOCKET(eqbI), eqbSocketX, EQB_Y
+            size sprite EQB_SOCKET(eqbI), eqbSocketD#, eqbSocketD#
+            set sprite all texcoord1 EQB_SOCKET(eqbI), eqbSocketD#, 1, 0, 0
+            eqbA = eqbSocketA * eqbFade#
+            color sprite EQB_SOCKET(eqbI), rgb(90, 120, 190, eqbA)
+            show sprite EQB_SOCKET(eqbI)
+            set text position EQUIP_ROWS(eqbI).keyTextId, eqbSocketX, EQB_Y + EQB_D / 2 + 9
+
+            ` where the bubble wants to be: in its socket; picked up, lifted over the highlighted socket; and in the
+            ` socket that a bubble is held over, leaning toward the socket that it would go to
+            eqbWantX# = eqbSocketX
+            eqbWantY# = EQB_Y
+            if eqbHeld
+                eqbWantX# = equipBubbleX(EQUIP_SELECTED)
+                eqbWantY# = EQB_Y - 16
+            else
+                if eqbOver
+                    eqbLean# = equipBubbleX(EQUIP_HELD) - eqbSocketX
+                    eqbWantX# = eqbSocketX + eqbLean# * .12
+                    eqbWantY# = EQB_Y + 6
+                endif
+            endif
+            EQB_AT_X#(eqbI) = EQB_AT_X#(eqbI) + (eqbWantX# - EQB_AT_X#(eqbI)) * .25
+            EQB_AT_Y#(eqbI) = EQB_AT_Y#(eqbI) + (eqbWantY# - EQB_AT_Y#(eqbI)) * .25
+
+            if eqbMove < 0
+                ` an empty socket has no bubble, only its ring and "empty"
+                hide sprite EQB_SPRITE(eqbI)
+                hide sprite EQB_BACK(eqbI)
+                hide sprite EQB_ART(eqbI)
+                set text position EQUIP_ROWS(eqbI).nameTextId, eqbSocketX, EQB_Y + EQB_D / 2 + 18
+                set text position EQUIP_ROWS(eqbI).noteTextId, eqbSocketX, EQB_Y + EQB_D / 2 + 33
+            else
+                eqbSeed# = EQB_SEED#(eqbI)
+                eqbX# = EQB_AT_X#(eqbI) + sin(eqbT# * .9 + eqbSeed#) * 2
+                eqbY# = EQB_AT_Y#(eqbI) + sin(eqbT# * 1.3 + eqbSeed# * 2) * 3
+                eqbScale# = 1 + .14 * eqbEmph#
+                if eqbOver
+                    eqbScale# = .9
+                endif
+
+                ` a picked-up bubble is drawn over the rest
+                eqbOrder = 0
+                if eqbHeld then eqbOrder = 4
+                order sprite EQB_BACK(eqbI), ORDER_ABILITY_CARD + eqbOrder
+                order sprite EQB_ART(eqbI), ORDER_ABILITY_ART + eqbOrder
+                order sprite EQB_SPRITE(eqbI), ORDER_ABILITY_TEXT + eqbOrder
+
+                ` the rim: the color of a move, paled, or blue when it is picked up
+                cbTintKind = ABILITY_TYPE_MOVE
+                gosub card_bubble_tint
+                eqbRimR = (cbR + 255) / 2
+                eqbRimG = (cbG + 255) / 2
+                eqbRimB = (cbB + 255) / 2
+                if eqbHeld
+                    eqbRimR = 110
+                    eqbRimG = 180
+                    eqbRimB = 255
+                endif
+                eqbDim# = .6 + .4 * eqbEmph#
+                eqbBodyD# = EQB_D
+                eqbSize# = eqbBodyD# / CB_BODY_FRAC#
+                eqbSize# = eqbSize# * eqbScale#
+                eqbA = 255 * eqbFade# * eqbDim#
+                position sprite EQB_SPRITE(eqbI), eqbX#, eqbY#
+                size sprite EQB_SPRITE(eqbI), eqbSize#, eqbSize#
+                set sprite effect EQB_SPRITE(eqbI), CB_FX_ID
+                set sprite all texcoord1 EQB_SPRITE(eqbI), eqbSize#, 1.4 + .8 * eqbEmph#, eqbT# + eqbSeed#, CB_BODY_FRAC#
+                eqbShineTurn# = sin(eqbSeed# * 3.1) * .6 + sin(eqbT# * .4 + eqbSeed#) * .25
+                eqbShineLen# = sin(eqbSeed# * 5.3) * .35
+                set sprite all texcoord2 EQB_SPRITE(eqbI), 1 + .3 * eqbEmph# + .5 * eqbHeld, 0, eqbShineTurn#, eqbShineLen#
+                color sprite EQB_SPRITE(eqbI), rgb(eqbRimR, eqbRimG, eqbRimB, eqbA)
+                show sprite EQB_SPRITE(eqbI)
+
+                ` the deeper water inside it
+                eqbBackD# = eqbBodyD# * eqbScale# * .93
+                set sprite effect EQB_BACK(eqbI), BUBBLE_FX_ID
+                position sprite EQB_BACK(eqbI), eqbX#, eqbY#
+                size sprite EQB_BACK(eqbI), eqbBackD#, eqbBackD#
+                set sprite all texcoord1 EQB_BACK(eqbI), eqbBackD#, 1, 0, 0
+                eqbA = 205 * eqbFade#
+                color sprite EQB_BACK(eqbI), rgb(8, 12, 30, eqbA)
+                show sprite EQB_BACK(eqbI)
+
+                ` the art of the move, floating inside it
+                set sprite texture EQB_ART(eqbI), CARDS(eqbMove).artTexId
+                eqbArtPx# = 40 * eqbScale#
+                position sprite EQB_ART(eqbI), eqbX# + sin(eqbT# * 1.7 + eqbSeed#) * 1.5, eqbY# + cos(eqbT# * 1.1 + eqbSeed#) * 1.5
+                size sprite EQB_ART(eqbI), eqbArtPx#, eqbArtPx#
+                eqbA = 255 * eqbFade# * (.72 + .28 * eqbEmph#)
+                if CARD_ART_COLOR
+                    color sprite EQB_ART(eqbI), rgb(255, 255, 255, eqbA)
+                else
+                    color sprite EQB_ART(eqbI), rgb(cbR, cbG, cbB, eqbA)
+                endif
+                show sprite EQB_ART(eqbI)
+
+                ` the name and the note go with the bubble, under the key of its socket. picked up, they are put away,
+                ` so as not to sit on the names of the socket under it
+                if eqbHeld
+                    set text position EQUIP_ROWS(eqbI).nameTextId, -400, -400
+                    set text position EQUIP_ROWS(eqbI).noteTextId, -400, -400
+                else
+                    set text position EQUIP_ROWS(eqbI).nameTextId, EQB_AT_X#(eqbI), EQB_Y + EQB_D / 2 + 18
+                    set text position EQUIP_ROWS(eqbI).noteTextId, EQB_AT_X#(eqbI), EQB_Y + EQB_D / 2 + 33
+                endif
+            endif
+        endif
+    next
 return
 
 
@@ -729,3 +1065,36 @@ function swapEquipRows(rowA, rowB)
     setEquipRowMove(rowA, moveB, coolB)
     setEquipRowMove(rowB, moveA, coolA)
 endfunction
+
+
+` THE INVENTORY AS BUBBLES: the middle of the bubble of a row, across. they are a row, in the middle of the page, and
+` the bubble of the new move, when there is one (row 0), is a little apart from the slots.
+function equipBubbleX(eqbxRow)
+    eqbxCount = EQUIP_ROW_COUNT - 1 `every row but "done"
+    eqbxGap = 0
+    if EQUIP_MODE = EQUIP_MODE_UPGRADE then eqbxGap = EQB_GAP
+    eqbxWide = (eqbxCount - 1) * EQB_STEP + eqbxGap
+    eqbxAt = WORLD_WIDTH / 2 - eqbxWide / 2 + eqbxRow * EQB_STEP
+    if eqbxRow > 0 then eqbxAt = eqbxAt + eqbxGap
+endfunction eqbxAt
+
+
+` THE SOCKETS: two rows traded moves, so their bubbles trade places too. each then glides from where its move was
+` drawn to its new socket.
+function equipSwapBubbles(eqsA, eqsB)
+    eqsX# = EQB_AT_X#(eqsA)
+    eqsY# = EQB_AT_Y#(eqsA)
+    eqsSeed# = EQB_SEED#(eqsA)
+    EQB_AT_X#(eqsA) = EQB_AT_X#(eqsB)
+    EQB_AT_Y#(eqsA) = EQB_AT_Y#(eqsB)
+    EQB_SEED#(eqsA) = EQB_SEED#(eqsB)
+    EQB_AT_X#(eqsB) = eqsX#
+    EQB_AT_Y#(eqsB) = eqsY#
+    EQB_SEED#(eqsB) = eqsSeed#
+endfunction
+
+` the height of the answers to "are you sure": in bubbles they are where "done" is, and in rows, on the row of "done"
+function equipAnswerRowY()
+    eqaY = getEquipRowY(EQUIP_SELECTED)
+    if EQUIP_BUBBLES then eqaY = EQB_DONE_Y
+endfunction eqaY

@@ -49,6 +49,9 @@ public static class AudioMixSystem
 
     public static void Reset()
     {
+#if !BROWSER
+        SoLoudAudio.ResetBuses();
+#endif
         _groups.Clear();
         _sounds.Clear();
     }
@@ -128,6 +131,11 @@ public static class AudioMixSystem
         BrowserAudioBridge.SetPitch(sfxId, pitch);
         BrowserAudioBridge.SetPan(sfxId, pan);
 #else
+        if (SoLoudAudio.On)
+        {
+            SoLoudAudio.Apply(sfxId, volume, pitch, pan, sound.group);
+            return;
+        }
         AudioInstanceSystem.GetAudioEffectIndex(sfxId, out var index, out _);
         var instance = AudioInstanceSystem.audioEffects[index].instance;
 

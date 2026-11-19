@@ -1557,6 +1557,9 @@ public static class DebugUISystem
             var inst = AudioInstanceSystem.audioEffects[i];
             _idScratch.Add(inst.id);
             var state = inst.instance != null ? inst.instance.State.ToString() : "no instance";
+#if !BROWSER
+            if (SoLoudAudio.On) state = SoLoudAudio.StateOf(inst.id);
+#endif
             _idLabelScratch.Add(inst.id + " - " + state);
         }
 

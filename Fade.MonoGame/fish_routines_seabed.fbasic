@@ -191,6 +191,28 @@ function updateSeabed()
     set effect param float SEABED_FX_ID, "Drift", SEABED_DRIFT_CLOCK#
     set effect param float2 SEABED_FX_ID, "Size", WORLD_WIDTH, WORLD_HEIGHT
     set effect param float SEABED_FX_ID, "Mood", SEABED_MOOD#
+    ` THE JUICE, in fish_headers: the gradient, the rainbow in the shafts, and the hue that follows the note
+    juiceStep()
+    ` it rises from the bottom of the sea, and a short run only warms the deep
+    juiceGlowWant# = SEABED_MOOD# * SEABED_MOOD#
+    juiceGlowStep# = seabedElapsed# * JUICE_GLOW_UP#
+    if juiceGlowWant# < JUICE_GLOW#
+        juiceGlowStep# = seabedElapsed# * JUICE_GLOW_DOWN#
+    endif
+    JUICE_GLOW# = JUICE_GLOW# + (juiceGlowWant# - JUICE_GLOW#) * juiceGlowStep#
+    juiceGradient# = 0
+    if JUICE_GRADIENT
+        juiceGradient# = JUICE_GLOW#
+    endif
+    juiceRays# = 0
+    if JUICE_RAINBOW_RAYS
+        juiceRays# = SEABED_RAINBOW# * .6
+    endif
+    juiceHue# = 0
+    if JUICE_HUE_NOTE
+        juiceHue# = JUICE_HUE# * JUICE_HUE_RANGE#
+    endif
+    set effect param float4 SEABED_FX_ID, "Juice", juiceGradient#, juiceRays#, juiceHue#, JUICE_GLOW#
     set effect param float SEABED_FX_ID, "Void", SEABED_VOID# `the stars, for when the ancient one comes. see THE TWO ENDINGS in fish_headers.
 
     ` the specks behind the fish, and the hint that makes some of them glow. see THE HINTS in fish_headers.
@@ -227,4 +249,202 @@ function updateSeabed()
 
     ` where the surface of the water is, the moon, and the night. see fish_headers_tide.
     stepTide()
+endfunction
+
+
+` THE JUICE, in fish_headers. the pitch of the pops of the group that is this many groups into a run: up the scale of
+` D minor from the A under the pop's own note, round again after eight steps
+function juicePopPitch(juiceStepN)
+    juiceStepAt = juiceStepN mod 8
+    juiceSemis = -5 `A
+    if juiceStepAt = 1 then juiceSemis = -4 `Bb
+    if juiceStepAt = 2 then juiceSemis = -2 `C
+    if juiceStepAt = 3 then juiceSemis = 0 `D
+    if juiceStepAt = 4 then juiceSemis = 2 `E
+    if juiceStepAt = 5 then juiceSemis = 3 `F
+    if juiceStepAt = 6 then juiceSemis = 5 `G
+    if juiceStepAt = 7 then juiceSemis = 7 `A
+    juicePitch# = juiceSemis
+    juicePitch# = juicePitch# / 12
+endfunction juicePitch#
+
+` the pitch of the nth pop of the multiplier going up: D, F, A and D, and on up an octave
+function juiceMultPitch(juiceMultN)
+    juiceMultAt = juiceMultN mod 4
+    juiceMultUp# = .15 + (juiceMultN / 4)
+    if juiceMultAt = 1
+        juiceMultUp# = juiceMultUp# + .25
+    endif
+    if juiceMultAt = 2
+        juiceMultUp# = juiceMultUp# + .5833
+    endif
+    if juiceMultAt = 3
+        juiceMultUp# = juiceMultUp# + 1
+    endif
+endfunction juiceMultUp#
+
+` the bar is full: the music dips, and the boom waits a breath
+function juiceDipStart()
+    JUICE_DIP_BOOM_AT = game ms() + JUICE_DIP_MS
+    JUICE_DIP_BACK_AT = 0
+    set sfx group volume SFX_GROUP_MUSIC, MUSIC_VOLUME# * OPTION_MUSIC * .1 * JUICE_DIP_TO#
+endfunction
+
+` every frame: the boom that waits, the music coming back after it, and the hue chasing the note
+function juiceStep()
+    juiceNow = game ms()
+    if JUICE_DIP_BOOM_AT > 0
+        if juiceNow >= JUICE_DIP_BOOM_AT
+            JUICE_DIP_BOOM_AT = 0
+            JUICE_DIP_BACK_AT = juiceNow
+            tidePlaySound(CHARGE_SFX_BOOM, CHARGE_BOOM_VOL#, 0)
+            afxBoom()
+        endif
+    endif
+    if JUICE_DIP_BACK_AT > 0
+        juiceBack# = juiceNow - JUICE_DIP_BACK_AT
+        juiceBack# = juiceBack# / JUICE_DIP_BACK_MS
+        if juiceBack# >= 1
+            JUICE_DIP_BACK_AT = 0
+            applyMusicVolume()
+        else
+            juiceLevel# = JUICE_DIP_TO# + (1 - JUICE_DIP_TO#) * juiceBack#
+            set sfx group volume SFX_GROUP_MUSIC, MUSIC_VOLUME# * OPTION_MUSIC * .1 * juiceLevel#
+        endif
+    endif
+    ` the hue goes a seventh of the way along for every note that the bar has climbed. it never wraps round, since
+    ` only a part of the wheel is used (JUICE_HUE_RANGE#), and a wrap would jump the sea back to blue in one frame.
+    ` when the notes start over, it slides back down instead.
+    juiceHueWant# = CHARGE_CUE_STEP mod CHARGE_CUE_STEPS
+    juiceHueWant# = juiceHueWant# / CHARGE_CUE_STEPS
+    JUICE_HUE# = JUICE_HUE# + (juiceHueWant# - JUICE_HUE#) * .02
+    afxStep()
+endfunction
+
+` the window of the debug panel that turns each of them on and off
+function juiceDebug()
+    juiceChanged = debug toggle("pops climb the scale (pop ladder)", JUICE_POP_LADDER)
+    juiceChanged = debug toggle("multiplier pops in key (D F A D)", JUICE_MULT_KEY)
+    juiceChanged = debug toggle("water gradient warms with the run", JUICE_GRADIENT)
+    juiceChanged = debug toggle("rainbow in the light shafts", JUICE_RAINBOW_RAYS)
+    juiceChanged = debug toggle("water hue follows the bar's note", JUICE_HUE_NOTE)
+    juiceChanged = debug toggle("breath before the bar's boom", JUICE_DIP)
+    debug separator
+    debug text "the water's sound (" + sfx backend$() + ")"
+    uAfx = 0
+    uAfx = uAfx + debug toggle("all of it", AUDIO_FX)
+    uAfx = uAfx + debug toggle("  music through the water, pops in a small room", AFX_WATER)
+    uAfx = uAfx + debug toggle("  night darkens it", AFX_NIGHT)
+    uAfx = uAfx + debug toggle("  a hot run clears the music", AFX_MOOD)
+    uAfx = uAfx + debug toggle("  pause / upgrade sink the music under", AFX_UNDER)
+    uAfx = uAfx + debug toggle("  the boom rings (echo)", AFX_BOOM_ECHO)
+    uAfx = uAfx + debug float slider("music muffle hz", AFX_MUSIC_HZ#, 800, 20000)
+    uAfx = uAfx + debug float slider("music room", AFX_MUSIC_REV#, 0, .8)
+    uAfx = uAfx + debug float slider("pops room", AFX_SFX_REV#, 0, .8)
+    uAfx = uAfx + debug float slider("under hz", AFX_UNDER_HZ#, 200, 3000)
+    if uAfx > 0 then AFX_KEY = -1
+    if sfx effects on() = 0 then debug text "  (not heard: MonoGame's sound. FADE_AUDIO=soloud, or a Debug build)"
+    debug separator
+    debug text "streak bonus text comes from:"
+    if debug button("the chevron (as it was)") = 1 then SPURT_FROM = SPURT_FROM_CHEVRON
+    if debug button("bursts out of the combo") = 1 then SPURT_FROM = SPURT_FROM_COMBO
+    if debug button("merged into the combo number") = 1 then SPURT_FROM = SPURT_FROM_MERGED
+    if SPURT_FROM = SPURT_FROM_CHEVRON then debug text "  now: the chevron"
+    if SPURT_FROM = SPURT_FROM_COMBO then debug text "  now: bursts out of the combo"
+    if SPURT_FROM = SPURT_FROM_MERGED then debug text "  now: merged into the combo number"
+    debug text "mood " + str$(SEABED_MOOD#) + ", rainbow " + str$(SEABED_RAINBOW#) + ", note " + str$(CHARGE_CUE_STEP mod CHARGE_CUE_STEPS) + ", hue " + str$(JUICE_HUE#)
+    if debug button("all on") = 1
+        JUICE_POP_LADDER = 1
+        JUICE_MULT_KEY = 1
+        JUICE_GRADIENT = 1
+        JUICE_RAINBOW_RAYS = 1
+        JUICE_HUE_NOTE = 1
+        JUICE_DIP = 1
+    endif
+    if debug button("all off") = 1
+        JUICE_POP_LADDER = 0
+        JUICE_MULT_KEY = 0
+        JUICE_GRADIENT = 0
+        JUICE_RAINBOW_RAYS = 0
+        JUICE_HUE_NOTE = 0
+        JUICE_DIP = 0
+    endif
+endfunction
+
+
+` THE WATER'S SOUND (fish_headers), on this frame: where every effect should be, set only when that has changed
+function afxStep()
+    if sfx effects on() = 0 then exitfunction
+    afxNow = game ms()
+    if AFX_ECHO_OFF_AT > 0
+        if afxNow >= AFX_ECHO_OFF_AT
+            AFX_ECHO_OFF_AT = 0
+            set sfx group echo SFX_GROUP_SFX, 0, .27, .45, .5, .8
+        endif
+    endif
+    if AUDIO_FX = 0
+        if AFX_ON_NOW
+            AFX_ON_NOW = 0
+            AFX_KEY = -1
+            set sfx group dry SFX_GROUP_MUSIC, .5
+            set sfx group dry SFX_GROUP_SFX, .5
+        endif
+        exitfunction
+    endif
+    AFX_ON_NOW = 1
+
+    afxNight# = 0
+    if AFX_NIGHT then afxNight# = TIDE_NIGHT_SHOWN#
+    afxMood# = 0
+    if AFX_MOOD then afxMood# = SEABED_MOOD#
+    afxUnder# = 0
+    if AFX_UNDER
+        if MENU_MODE = MENU_MODE_PAUSE then afxUnder# = 1
+        if REQUEST_ABILITY_SELECTION then afxUnder# = 1
+    endif
+
+    ` the music
+    afxHz# = 20000
+    afxRev# = 0
+    afxWob# = 0
+    if AFX_WATER
+        afxHz# = AFX_MUSIC_HZ#
+        afxRev# = AFX_MUSIC_REV#
+        afxWob# = .1
+    endif
+    afxHz# = afxHz# * (1 - .45 * afxNight#)
+    afxHz# = afxHz# + (16000 - afxHz#) * afxMood# * .6
+    afxHz# = afxHz# + (AFX_UNDER_HZ# - afxHz#) * afxUnder#
+    afxRev# = afxRev# + .14 * afxNight# + .1 * afxUnder#
+    afxRoom# = .6 + .25 * afxNight#
+    afxWob# = afxWob# + .12 * afxNight#
+
+    ` the pops
+    afxPopHz# = 20000 - 9000 * afxNight#
+    afxPopRev# = 0
+    if AFX_WATER then afxPopRev# = AFX_SFX_REV#
+    afxPopRev# = afxPopRev# + .12 * afxNight#
+    afxPopRoom# = .45 + .3 * afxNight#
+
+    ` set again only when something has moved enough to be heard
+    afxKey = afxHz# / 100
+    afxKey = afxKey * 7 + afxPopHz# / 500
+    afxKey = afxKey * 31 + afxRev# * 30
+    afxKey = afxKey * 31 + afxPopRev# * 30
+    afxKey = afxKey * 31 + afxWob# * 30
+    if afxKey = AFX_KEY then exitfunction
+    AFX_KEY = afxKey
+    set sfx group muffle SFX_GROUP_MUSIC, afxHz#, .8, AFX_EASE#
+    set sfx group reverb SFX_GROUP_MUSIC, afxRev#, afxRoom#, .6, 1, AFX_EASE#
+    set sfx group wobble SFX_GROUP_MUSIC, afxWob#, .004, .12, AFX_EASE#
+    set sfx group muffle SFX_GROUP_SFX, afxPopHz#, .7, AFX_EASE#
+    set sfx group reverb SFX_GROUP_SFX, afxPopRev#, afxPopRoom#, .55, 1, AFX_EASE#
+endfunction
+
+` the bar's boom: for a moment the pops ring in the water
+function afxBoom()
+    if sfx effects on() = 0 then exitfunction
+    if AUDIO_FX = 0 or AFX_BOOM_ECHO = 0 then exitfunction
+    set sfx group echo SFX_GROUP_SFX, .3, .27, .45, .5, 0
+    AFX_ECHO_OFF_AT = game ms() + 1400
 endfunction

@@ -685,6 +685,7 @@ function spawnScoreTextScaled(pos as vec, score$, delay, life, textScale#)
     SCORE_TEXTS(i).falls = 0
     SCORE_TEXTS(i).glides = 0
     SCORE_TEXTS(i).spillX# = 0
+    SCORE_TEXTS(i).swoop = 0
     SCORE_TEXTS(i).spillY# = 0
 
     ` everything about the text is this many times as big: its letters, its shadow, and how far it moves
@@ -772,6 +773,10 @@ function spawnPointsText(pos as vec, points, delay, life, textScale#)
     SCORE_TEXTS(pointsSlot).tilt# = pointsTilt#
     SCORE_TEXTS(pointsSlot).aimX# = rnd(21) - 14
     SCORE_TEXTS(pointsSlot).aimY# = rnd(5) - 2
+    ` WHERE THE SPURT COMES FROM, in fish_headers: queueScore looks for this, right after
+    LAST_POINTS_SLOT = pointsSlot
+    LAST_POINTS_AT = delay
+    LAST_POINTS_N = points
 endfunction pointsTxt
 
 ` the same, for points that the multiplier had nothing to do with, so they only ever pop once
@@ -903,6 +908,16 @@ function stepFlyingScore(flyI)
         flyAwayY# = flyGoY# - SCORE_TEXTS(flyI).flyY#
         flyX# = SCORE_TEXTS(flyI).flyX# + flyAwayX# * flyAlongX#
         flyY# = SCORE_TEXTS(flyI).flyY# + flyAwayY# * flyAlongY#
+        ` a swooping one goes on a curve that bends down and to the right first, under the label of the round bar, and
+        ` is sucked up into the bar, faster and faster. see THE SWOOP in fish_headers_hot.
+        if SCORE_TEXTS(flyI).swoop
+            flySwT# = flyGoP# * flyGoP#
+            flySwU# = 1 - flySwT#
+            flySwBendX# = SCORE_TEXTS(flyI).flyX# + SCORE_SWOOP_RIGHT
+            flySwBendY# = SCORE_TEXTS(flyI).flyY# + SCORE_SWOOP_DOWN
+            flyX# = flySwU# * flySwU# * SCORE_TEXTS(flyI).flyX# + 2 * flySwU# * flySwT# * flySwBendX# + flySwT# * flySwT# * flyGoX#
+            flyY# = flySwU# * flySwU# * SCORE_TEXTS(flyI).flyY# + 2 * flySwU# * flySwT# * flySwBendY# + flySwT# * flySwT# * flyGoY#
+        endif
         flySize# = 1 - .6 * flyGoP#
         if flyGoP# > .7 then flyAlpha = 255 * (1 - flyGoP#) / .3
         ` one that started faint comes up to all of it as it comes forward to the bar
@@ -960,10 +975,18 @@ function queueScore(points, delay)
         SCORE_SHOWN = SCORE_SHOWN + points
         if QUEUE_SCORE_HOT then SCORE_SHOWN_HOT = SCORE_SHOWN_HOT + points
     endif
+
+    ` and everything that scores pays the streak bonus on top, but the bonus itself. see WHAT IT PAYS in fish_headers_hot.
+    if QUEUE_SCORE_HOT = 0
+        if QUEUE_SCORE_PLAIN = 0
+            hotScoreTwin(points, delay)
+        endif
+    endif
 endfunction
 
 ` move the points that are due onto the bar. frame_score calls this on every frame.
 function stepScoreTicks()
+    LAST_POINTS_SLOT = -1 `a points text that no score asked for by now is not the text of the next one. see WHERE THE SPURT COMES FROM.
     if SCORE_TICK_COUNT > 0
         tickNow = game ms()
         tickGot = 0
@@ -1174,14 +1197,27 @@ endfunction GAME_ROUND_CAP - CURRENT_ROUND
 ` write how many rounds are left onto the screen. a game that was won, and is being carried on with,
 ` says how many rounds past the end it is. see KEEP PLAYING in fish_headers.
 function showRoundsLeft()
-    ` the Steam demo counts down to its own end. see THE STEAM DEMO in fish_headers_steamdemo.
-    roundsLeftNow = getRoundsLeft()
-    roundsLeftNow = steamDemoRoundsLeft(roundsLeftNow)
-    roundsWords$ = str$(roundsLeftNow)
+    ` the round that this is, of how many, and a bar of how far through them the game is (THE LAYOUT, in
+    ` fish_headers). the Steam demo has fewer. see THE STEAM DEMO in fish_headers_steamdemo.
+    roundsOf = GAME_ROUND_CAP
+    if STEAM_DEMO and DEMO_MODE = 0
+        if STEAM_DEMO_ROUNDS < roundsOf then roundsOf = STEAM_DEMO_ROUNDS
+    endif
+    if roundsOf < 1 then roundsOf = 1
+    roundsNow = CURRENT_ROUND + 1
+    if roundsNow > roundsOf then roundsNow = roundsOf
+    roundsWords$ = str$(roundsNow) + "/" + str$(roundsOf)
+    roundsFill# = CURRENT_ROUND
+    roundsFill# = roundsFill# / roundsOf
     if GAME_ENDLESS
         roundsWords$ = "+" + str$(CURRENT_ROUND - GAME_ROUND_CAP)
+        roundsFill# = 1
     endif
+    if roundsFill# > 1 then roundsFill# = 1
     set text ROUND_COUNT_TEXT_ID, roundsWords$
+    if ROUNDS_BAR_FILL_SPRITE > 0
+        size sprite ROUNDS_BAR_FILL_SPRITE, (ROUNDS_BAR_W - 2) * roundsFill#, 2
+    endif
 endfunction
 
 ` how many rounds a game of the given length has. the length is one of the GAME_LENGTH constants.
@@ -1191,11 +1227,32 @@ function getGameLengthRounds(length)
     if length = GAME_LENGTH_LONG then rounds = 60
 endfunction rounds
 
+` THE SHADOW OF A BAR, in fish_headers: one of its two strips, black, made before the bar so that it is drawn under it
+function makeBarShadow()
+    shadowMadeId = 0
+    reserve sprite id(shadowMadeId)
+    sprite shadowMadeId, 0, 0, TEX_PIXEL
+    size sprite shadowMadeId, 0, 0
+    set sprite offset shadowMadeId, 0, 0
+    color sprite shadowMadeId, rgb(0, 0, 0, 110) `a see-through grey over the water
+endfunction shadowMadeId
+
+` and where they go, for a bar at this spot and this size, as it is drawn now
+function barShadowDraw(shadowLeft, shadowBottom, shadowX#, shadowY#, shadowW#, shadowH#)
+    size sprite shadowLeft, BAR_SHADOW, shadowH#
+    position sprite shadowLeft, shadowX# - BAR_SHADOW, shadowY# + BAR_SHADOW
+    size sprite shadowBottom, shadowW#, BAR_SHADOW
+    position sprite shadowBottom, shadowX# - BAR_SHADOW, shadowY# + shadowH#
+endfunction
+
 function createProgressBar(pos as vec, size as vec)
     bar as progressBar 
     bar.pos = pos
     bar.size = size
 
+    bar.shadowLeftId = makeBarShadow()
+    bar.shadowBottomId = makeBarShadow()
+    barShadowDraw(bar.shadowLeftId, bar.shadowBottomId, pos.x, pos.y, size.x, size.y)
     reserve sprite id(bar.backgroundSpriteId)
     reserve sprite id(bar.foregroundSpriteId)
 
@@ -1213,7 +1270,7 @@ function createProgressBar(pos as vec, size as vec)
     color sprite bar.foregroundSpriteId, rgb(64, 128, 255, 200)
 
     reserve text id(bar.textNumId)
-    text bar.textNumId, pos.x + size.x, pos.y+2, SCORE_FONT, "0/100"
+    text bar.textNumId, pos.x + size.x, pos.y + size.y - 2, SCORE_FONT, "0/100"
     order text bar.textNumId, ORDER_HUD_TEXT
     size text y bar.textNumId, 15
     set text offset bar.textNumId, 1, 0
@@ -1729,6 +1786,9 @@ function doShift(start as vec, dir as vec)
         updateBubbles()
         sync
     endwhile
+    ` the punch of the cursor can outlast the move, so it is put back to the size of a cell, and the punch stopped
+    create basic tween SELECTION_TWEEN_PUNCH_ID, CELL_SIZE, CELL_SIZE, 1, 0
+    scale sprite SELECTION_SPRITE, CELL_SIZE, CELL_SIZE
 
     ` actually update the map
 
@@ -1879,15 +1939,13 @@ function startLiveMove(dirX, dirY, wantSwap)
     ` the pickup of a quest is beside the board, and the cursor can step out onto it, and back. this
     ` is for a move that is made while fish are popping. see questCursorBumped in fish_routines_quests.
     ` and so can the ladder of the kinds that are extinct, on the left. see THE LADDER in fish_headers_extinct.
-    ` a step off of the board, or along it, is not a pop swap, so it puts out the fire. see THE FIRE in fish_headers_hot.
+    ` a step out onto them, and back, keeps the streak bonus (Chris, 2026-11-19). see WHAT KEEPS IT in fish_headers_hot.
     extinctTook = extinctCursorBumped(dirX, dirY, wantSwap)
     if extinctTook
-        hotCursorStep()
         exitfunction 0
     endif
     questTook = questCursorBumped(dirX, dirY, wantSwap)
     if questTook
-        hotCursorStep()
         exitfunction 0
     endif
 
@@ -2181,7 +2239,7 @@ function stepLiveMove()
 
                     ` the multiplier wants to know if this swap pops anything
                     multiplierSwapMade()
-                    hotSwapMade() `and so does a run of hot swaps. see fish_headers_hot.
+                    hotSwapMade() `and so does the streak bonus. see fish_headers_hot.
                     CORAL_SWAP_A = LIVE_MOVE_A
                     CORAL_SWAP_B = LIVE_MOVE_B
 
@@ -2210,8 +2268,11 @@ function stepLiveMove()
                 ` and it sends out a shockwave from where it started, headed the way that it went
                 spawnShockwaveToward(LIVE_MOVE_FROM_X, LIVE_MOVE_FROM_Y, LIVE_MOVE_DIR_X, LIVE_MOVE_DIR_Y, SHOCK_SWAP_STRENGTH#, 0, SHOCK_LIFE)
             else
-                ` a step of the cursor on its own puts out the fire of a run of hot swaps. see THE FIRE in fish_headers_hot.
-                hotCursorStep()
+                ` a step of the cursor on its own may be the start of a walk, which breaks the streak bonus, unless it
+                ` is onto coral. see WHAT BREAKS IT in fish_headers_hot.
+                liveStepCoral = 0
+                if CORAL_CELLS(LIVE_MOVE_TO_X + LIVE_MOVE_TO_Y * CELL_COLUMN_COUNT) > 0 then liveStepCoral = 1
+                hotCursorStep(liveStepCoral)
 
                 ` the cursor moved on its own, which may be a step of a hidden pattern. see CORAL in fish_headers.
                 coralCursorStepped(LIVE_MOVE_FROM_X, LIVE_MOVE_FROM_Y, LIVE_MOVE_DIR_X, LIVE_MOVE_DIR_Y)

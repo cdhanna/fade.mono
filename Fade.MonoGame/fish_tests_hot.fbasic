@@ -1,10 +1,11 @@
 remstart
-    THE TESTS OF HOT SWAPS. see fish_headers_hot.
-    most of them tell the run what happened, in the order that the game does: a swap is made (hotSwapMade), and
-    then a look at the board finds it popped (hotLookPops) or found nothing (hotJudgeLook with no groups).
+    THE TESTS OF THE STREAK BONUS. see fish_headers_hot.
+    most of them tell it what happened, in the order that the game does: a swap is made (hotSwapMade), and then a
+    look at the board finds it popped (hotLookPops) or found nothing (hotJudgeLook with no groups). the bonus is in
+    tenths: 15 is +1.5.
 remend
 
-` a swap that is made, and pops, and the look of it is over
+` a swap that is made, and pops
 function tHotPop()
     hotSwapMade()
     hotLookPops()
@@ -17,128 +18,137 @@ function tHotMiss()
     hotJudgeLook(0)
 endfunction
 
-test hot_two_pops_in_a_row_are_hot from fishBoard
+test hot_pop_swaps_grow_the_bonus from fishBoard
     hotReset()
     tHotPop()
-    assert HOT_STREAK = 1, "one pop swap is a run of one"
-    assert HOT_CHAIN_QUARTERS = 4, "which pays nothing more"
+    assert HOT_PAY = 0, "the first pop swap pays nothing more"
+    assert HOT_BONUS = 5, "and starts the streak at +0.5"
     tHotPop()
-    assert HOT_STREAK = 2, "the second in a row is hot"
-    assert HOT_CHAIN_QUARTERS = 6, "and pays 1.5 times"
-    assert HOT_TAG mod 100 = 2, "its points are tagged x2"
+    assert HOT_PAY = 5, "the second pays +0.5"
+    assert HOT_BONUS = 10, "and it grows to +1.0"
     tHotPop()
-    assert HOT_CHAIN_QUARTERS = 8, "the third pays 2 times"
+    assert HOT_PAY = 10, "the third pays +1.0"
+    assert HOT_BONUS = 15, "and it is +1.5"
     end
 endtest
 
-test hot_a_step_puts_the_run_out from fishBoard
-    hotReset()
-    tHotPop()
-    tHotPop()
-    hotCursorStep()
-    assert HOT_STREAK = 0, "a step of the cursor ends the run"
-    assert HOT_FIRES = 0, "its one fire is out"
-    tHotPop()
-    assert HOT_STREAK = 1, "the next pop swap starts a new one"
-    assert HOT_CHAIN_QUARTERS = 4, "which is not hot yet"
+test hot_halving_rounds_a_half_up from fishBoard
+    assert hotHalf(15) = 8, "1.5 halves to 0.8"
+    assert hotHalf(25) = 13, "2.5 to 1.3"
+    assert hotHalf(10) = 5, "1.0 to 0.5"
+    assert hotHalf(5) = 3, "0.5 to 0.3"
+    assert hotHalf(3) = 2, "0.3 to 0.2"
+    assert hotHalf(2) = 1, "0.2 to 0.1"
+    assert hotHalf(1) = 0, "and 0.1 to nothing, so that it does not stay"
+    assert hotHalf(0) = 0, "nothing stays nothing"
     end
 endtest
 
-test hot_a_miss_puts_the_run_out from fishBoard
+test hot_a_walk_halves_it_once from fishBoard
+    hotReset()
+    tHotPop()
+    tHotPop()
+    tHotPop()
+    assert HOT_BONUS = 15, "+1.5"
+    hotCursorStep(0)
+    assert HOT_BONUS = 8, "the first step of a walk halves it"
+    hotCursorStep(0)
+    hotCursorStep(0)
+    assert HOT_BONUS = 8, "and the rest of the walk is free"
+    tHotPop()
+    assert HOT_PAY = 8, "the next pop swap pays what is left"
+    assert HOT_BONUS = 13, "and grows it"
+    hotCursorStep(0)
+    assert HOT_BONUS = 7, "a swap ended the walk, so the next one halves it again"
+    end
+endtest
+
+test hot_a_step_onto_coral_is_free from fishBoard
+    hotReset()
+    tHotPop()
+    tHotPop()
+    hotCursorStep(1)
+    hotCursorStep(1)
+    assert HOT_BONUS = 10, "steps onto coral are not a walk"
+    hotCursorStep(0)
+    assert HOT_BONUS = 5, "a step off of it is"
+    hotCursorStep(1)
+    hotCursorStep(0)
+    assert HOT_BONUS = 5, "and it is still the one walk"
+    end
+endtest
+
+test hot_a_dud_halves_it from fishBoard
     hotReset()
     tHotPop()
     tHotPop()
     tHotMiss()
-    assert HOT_STREAK = 0, "a swap that pops nothing ends the run"
-    assert HOT_CHAIN_QUARTERS = 4, "and the chain pays nothing more"
+    assert HOT_BONUS = 5, "a swap that pops nothing halves it"
+    tHotMiss()
+    assert HOT_BONUS = 3, "and so does the next"
     end
 endtest
 
-test hot_extra_hot_cools_in_place_of_going_out from fishBoard
-    hotReset()
-    grantPassive(ABILITY_INDEX_EXTRA_HOT)
-    tHotPop()
-    assert hotNextQuarters() = 6, "armed, the next hot swap pays 1.5"
-    hotCursorStep()
-    assert HOT_FIRES = 1, "a step only cools the fire"
-    assert hotNextQuarters() = 5, "and the next hot swap pays 1.25"
-    tHotPop()
-    assert HOT_STREAK = 2, "the run goes on"
-    assert HOT_CHAIN_QUARTERS = 5, "and this hot swap pays 1.25"
-    assert hotNextQuarters() = 8, "it lights the fire afresh: the next would pay 2.0"
-    ` the cooling was the run's one: the hot swap does not give it back
-    hotCursorStep()
-    assert HOT_STREAK = 0, "so the next step puts it out"
-    assert HOT_FIRES = 0, "fire and all"
-    ` a new run has it again
-    tHotPop()
-    hotCursorStep()
-    assert HOT_FIRES = 1, "a new run is let off one step again"
-    end
-endtest
-
-` step, swap, step, swap: with the cooling given back on every hot swap, this went on for ever
-test hot_extra_hot_lets_off_one_step_a_run from fishBoard
-    hotReset()
-    grantPassive(ABILITY_INDEX_EXTRA_HOT)
-    tHotPop()
-    tHotPop()
-    hotCursorStep()
-    tHotPop()
-    assert HOT_STREAK = 3, "the first step of the run only cooled it"
-    hotCursorStep()
-    tHotPop()
-    assert HOT_STREAK = 1, "the second step put it out, and this pop swap starts a new run"
-    end
-endtest
-
-test hot_without_extra_hot_a_step_puts_it_out from fishBoard
+test hot_a_let_off_dud_does_nothing from fishBoard
     hotReset()
     tHotPop()
-    hotCursorStep()
-    assert HOT_STREAK = 0, "without the card, a step ends the run"
-    end
-endtest
-
-test hot_a_step_before_the_judging_comes_after_it from fishBoard
-    hotReset()
-    tHotPop()
-    hotSwapMade()
-    hotCursorStep() `the cursor steps before the board is looked at
-    assert HOT_STREAK = 1, "the step waits for the swap"
-    hotLookPops()
-    assert HOT_CHAIN_QUARTERS = 6, "the swap was hot, and pays"
-    assert HOT_STREAK = 0, "and then the step put the run out"
-    end
-endtest
-
-test hot_a_let_off_swap_does_nothing from fishBoard
-    hotReset()
     tHotPop()
     hotSwapMade()
     TIDE_NIGHT = 1
     hotJudgeLook(0)
     TIDE_NIGHT = 0
-    assert HOT_FIRES = 1, "a swap of the night that pops nothing puts out no fire"
-    tHotPop()
-    assert HOT_STREAK = 2, "and the run goes on"
+    assert HOT_BONUS = 10, "a swap of the night that pops nothing leaves it"
     end
 endtest
 
-test hot_specials_do_not_count from fishBoard
+test hot_a_walk_while_a_swap_waits_comes_after_it from fishBoard
     hotReset()
     tHotPop()
-    ` the swap of "free move" and a swap of a bubble never call hotSwapMade, and neither does a special move.
-    ` a special move that moves the cursor does not step it either. so between two pop swaps they leave no trace.
-    tHotPop()
-    assert HOT_STREAK = 2, "two pop swaps are hot, whatever specials came between"
+    hotSwapMade()
+    hotCursorStep(0) `the cursor steps before the board is looked at
+    assert HOT_BONUS = 5, "the walk waits for the swap"
+    hotLookPops()
+    assert HOT_PAY = 5, "the swap paid what it found"
+    assert HOT_BONUS = 5, "grew it to +1.0, and then the walk halved it"
     end
 endtest
 
-test hot_swap_pays_its_points_twice from fishBoard
+test hot_a_special_keeps_it_and_its_pops_pay from fishBoard
     hotReset()
-    HOT_STREAK = 1
-    HOT_FIRES = 1
+    tHotPop()
+    tHotPop()
+    ` a special move never calls hotSwapMade, and moving the cursor with one is not a step. its pops are a look
+    ` with no swap waiting.
+    hotLookPops()
+    hotJudgeLook(1)
+    assert HOT_BONUS = 10, "it neither grows nor breaks it"
+    assert hotPayNow() = 10, "and what it pops pays the bonus as it is"
+    hotJudgeLook(0)
+    assert HOT_BONUS = 10, "a look that finds nothing, with no swap waiting, is no dud"
+    end
+endtest
+
+test hot_everything_that_scores_pays_it from fishBoard
+    hotReset()
+    HOT_BONUS = 10
+    tHotBefore = CURRENT_SCORE
+    queueScore(100, 0)
+    assert CURRENT_SCORE - tHotBefore = 200, "100 points, and +1.0 of them on top"
+    tHotBefore = CURRENT_SCORE
+    QUEUE_SCORE_PLAIN = 1
+    queueScore(100, 0)
+    QUEUE_SCORE_PLAIN = 0
+    assert CURRENT_SCORE - tHotBefore = 100, "but not what a quest gives"
+    HOT_BONUS = 0
+    tHotBefore = CURRENT_SCORE
+    queueScore(100, 0)
+    assert CURRENT_SCORE - tHotBefore = 100, "and nothing while there is no streak"
+    end
+endtest
+
+test hot_swap_pays_its_points from fishBoard
+    hotReset()
+    HOT_BONUS = 5
     HOT_PENDING = 1 `a swap is waiting, and this look pops it
     testPut(0, 0, 6)
     testPut(1, 0, 6)
@@ -148,50 +158,18 @@ test hot_swap_pays_its_points_twice from fishBoard
     tHotBefore = CURRENT_SCORE
     REQUEST_COMBO_CHECK = 1
     runto _combos_judged
-    assert HOT_STREAK = 2, "the swap was hot"
+    assert HOT_PAY = 5, "the swap paid +0.5"
     ` three fish score 10, 20 and 30, and the bonus is half of that again
     assert CURRENT_SCORE - tHotBefore = 90, "60 for the fish, and 30 on top"
+    assert HOT_BONUS = 10, "and it grew"
     end
 endtest
 
-test hot_off_on_a_puzzle from fishBoard
+test hot_every_group_of_the_look_pays from fishBoard
     hotReset()
-    PUZZLE_ON = 1
-    tHotPop()
-    tHotPop()
-    PUZZLE_ON = 0
-    assert HOT_STREAK = 0, "a puzzle has no hot swaps"
-    end
-endtest
-
-test hot_a_new_game_starts_over from fishBoard
-    hotReset()
-    tHotPop()
-    tHotPop()
-    resetMultiplier()
-    assert HOT_STREAK = 0, "the run goes with the game"
-    assert HOT_CHAIN_QUARTERS = 4, "and nothing pays more"
-    end
-endtest
-
-test hot_a_pop_while_the_last_is_still_scoring_is_hot from fishBoard
-    hotReset()
-    hotSwapMade()
-    hotLookPops()
-    assert HOT_FIRES = 1, "the fire is lit as soon as the swap is seen to pop"
-    REQUEST_COMBO_CHECK = 1 `its fish are still falling
-    tHotPop()
-    assert HOT_STREAK = 2, "a pop swap made meanwhile is hot"
-    REQUEST_COMBO_CHECK = 0
-    end
-endtest
-
-test hot_only_its_own_groups_pay_in_its_first_look from fishBoard
-    hotReset()
-    HOT_STREAK = 1
-    HOT_FIRES = 1
-    HOT_PENDING = 1 `a swap is waiting, and this look pops it
-    ` the swap made the 6s. the 7s are falling from the swap before, and pop in the same look.
+    HOT_BONUS = 5
+    HOT_PENDING = 1
+    ` the swap made the 6s. the 7s are falling from the swap before, and pop in the same look. both pay.
     testPut(0, 0, 6)
     testPut(1, 0, 6)
     testPut(2, 0, 6)
@@ -203,51 +181,137 @@ test hot_only_its_own_groups_pay_in_its_first_look from fishBoard
     tHotBefore = CURRENT_SCORE
     REQUEST_COMBO_CHECK = 1
     runto _combos_judged
-    assert HOT_STREAK = 2, "the swap was hot"
-    ` each group scores 60 (10, 20 and 30), and only the 6s get half of that again
-    assert CURRENT_SCORE - tHotBefore = 150, "60 and 30 for the 6s, and 60 for the 7s"
+    assert CURRENT_SCORE - tHotBefore = 180, "60 and 30 for the 6s, and 60 and 30 for the 7s"
+    end
+endtest
+
+test hot_a_school_cashed_in_grows_it_first from fishBoard
+    hotReset()
+    hotSchoolPopped(3)
+    assert HOT_BONUS = 10, "three fish of a school are +1"
+    hotSchoolPopped(4)
+    assert HOT_BONUS = 30, "four are +2: rounded up"
+    hotSchoolPopped(7)
+    assert HOT_BONUS = 60, "seven are +3"
+    HOT_PAY = 10
+    HOT_PAY_HELD = 1 `a pop swap's chain is paying
+    hotSchoolPopped(3)
+    assert HOT_PAY = 20, "it goes onto what the chain pays too, so the school's own fish pay it"
+    end
+endtest
+
+test hot_a_quest_gift_waits_for_the_next_pop_swap from fishBoard
+    hotReset()
+    tHotPop()
+    hotGiveNext(20)
+    hotGiveNext(10)
+    assert HOT_WAITING = 30, "two gifts add up"
+    hotCursorStep(0)
+    tHotMiss()
+    assert HOT_WAITING = 30, "a walk and a dud leave it"
+    assert HOT_BONUS = 2, "though they halve the bonus: 0.5 to 0.3, and to 0.2"
+    tHotPop()
+    assert HOT_WAITING = 0, "the next pop swap takes it"
+    assert HOT_PAY = 32, "and pays it at once"
+    assert HOT_BONUS = 37, "and then grows"
+    end
+endtest
+
+test hot_a_quest_board_keeps_it_as_it_is from fishBoard
+    hotReset()
+    tHotPop()
+    tHotPop()
+    tHotPop()
+    hotGiveNext(10)
+    QB_ON = 1
+    stepHot()
+    hotCursorStep(0)
+    tHotPop()
+    tHotMiss()
+    tHotBefore = CURRENT_SCORE
+    queueScore(100, 0)
+    QB_ON = 0
+    assert HOT_BONUS = 15, "on a quest's board it can not grow or break"
+    assert HOT_WAITING = 10, "and what waits waits"
+    assert CURRENT_SCORE - tHotBefore = 0, "and nothing there scores for the game, nor pays it"
+    stepHot()
+    assert HOT_BONUS = 15, "and it is all there when the game's board comes back"
+    end
+endtest
+
+test hot_off_on_a_puzzle from fishBoard
+    hotReset()
+    tHotPop()
+    tHotPop()
+    PUZZLE_ON = 1
+    stepHot()
+    tHotPop()
+    PUZZLE_ON = 0
+    assert HOT_BONUS = 0, "a puzzle has no streak bonus, and ends one"
+    end
+endtest
+
+test hot_streaker_adds_more from fishBoard
+    hotReset()
+    grantPassive(ABILITY_INDEX_EXTRA_HOT)
+    tHotPop()
+    assert HOT_BONUS = 6, "with streaker a pop swap adds 0.6"
+    tHotPop()
+    assert HOT_BONUS = 12, "every time"
+    end
+endtest
+
+test hot_is_saved_and_loaded from fishBoard
+    hotReset()
+    hotLoadFrom(14, 20, 0, 0)
+    assert HOT_BONUS = 13, "the bonus comes back"
+    assert HOT_WAITING = 20, "and what was waiting"
+    hotLoadFrom(1, 0, 0, 0)
+    assert HOT_BONUS = 0, "a game saved with no streak has none"
+    end
+endtest
+
+test hot_an_old_save_turns_its_run_into_a_bonus from fishBoard
+    hotLoadFrom(0, 0, 4, 1) `a run of 3 pop swaps, lit, as rules 35 kept it
+    assert HOT_BONUS = 15, "its next hot swap would have paid 2.5 times, which is +1.5"
+    hotLoadFrom(0, 0, 4, 0)
+    assert HOT_BONUS = 0, "a run that had gone out is nothing"
+    hotLoadFrom(0, 0, 0, 0)
+    assert HOT_BONUS = 0, "and a game saved before there were hot swaps has none"
+    end
+endtest
+
+test hot_a_new_game_starts_over from fishBoard
+    hotReset()
+    tHotPop()
+    tHotPop()
+    hotGiveNext(10)
+    resetMultiplier()
+    assert HOT_BONUS = 0, "the streak goes with the game"
+    assert HOT_WAITING = 0, "and what was waiting"
+    end
+endtest
+
+test hot_a_pop_while_the_last_is_still_scoring_is_paid from fishBoard
+    hotReset()
+    hotSwapMade()
+    hotLookPops()
+    assert HOT_BONUS = 5, "the bonus grows as soon as the swap is seen to pop"
+    REQUEST_COMBO_CHECK = 1 `its fish are still falling
+    tHotPop()
+    assert HOT_PAY = 5, "a pop swap made meanwhile pays it"
+    REQUEST_COMBO_CHECK = 0
     end
 endtest
 
 test hot_carries_over_the_round_break from fishBoard
     hotReset()
     tHotPop()
+    tHotPop()
     ROUND_CUE_ON = 1
-    tHotStreak = HOT_STREAK
     comboLabelClear() `what the end of a round clears
-    assert HOT_STREAK = tHotStreak, "the run is still on after the round"
-    assert HOT_FIRES = 1, "and its fire is still lit"
+    assert HOT_BONUS = 10, "the bonus is still there after the round"
     ROUND_CUE_ON = 0
-    end
-endtest
-
-test hot_is_saved_and_loaded from fishBoard
-    hotReset()
-    grantPassive(ABILITY_INDEX_EXTRA_HOT)
-    tHotPop()
-    tHotPop()
-    hotCursorStep() `cooled
-    tHotStreak = HOT_STREAK
-    tHotNext = hotNextQuarters()
-    ` the prefs are mocked in the tests, so this keeps the two numbers that hotSave would
-    tHotRun = HOT_STREAK + 1
-    tHotFire = hotFirePacked()
-    hotReset()
-    assert HOT_STREAK = 0, "gone before it is loaded"
-    hotLoadFrom(tHotRun, tHotFire)
-    assert HOT_STREAK = tHotStreak, "the run comes back"
-    assert HOT_FIRES = 1, "with the fire lit"
-    assert hotNextQuarters() = tHotNext, "and cooled as it was"
-    hotCursorStep()
-    assert HOT_STREAK = 0, "it has no cooling left, so the next step puts it out"
-    end
-endtest
-
-test hot_an_old_save_loads_no_run from fishBoard
-    tHotPop()
-    hotLoadFrom(0, 0) `what a game saved before there were hot swaps reads
-    assert HOT_STREAK = 0, "no run was saved, so none is loaded"
-    assert HOT_FIRES = 0, "and no fire"
     end
 endtest
 
@@ -259,21 +323,22 @@ test hot_label_says_it_once_as_its_bonus_lands from fishBoard
     assert CL_SAY_URGENT = 0, "nothing is said as the swap is made"
     tHotTag = HOT_TAG
     hotBonusLanded(tHotTag)
-    assert CL_SAY_URGENT = CL_SAY_HOT, "the label says Hot Swap as its first bonus point lands"
-    assert HOT_SAY_N = 2, "x2"
+    assert CL_SAY_URGENT = CL_SAY_HOT, "the label says Streak Bonus as its first bonus point lands"
+    assert HOT_SAY_TENTHS = 5, "+0.5"
     CL_SAY_URGENT = 0
     hotBonusLanded(tHotTag)
     assert CL_SAY_URGENT = 0, "and not again for the rest of its points"
+    hotBonusLanded(1)
+    assert CL_SAY_URGENT = 0, "nor for a bonus that was not a pop swap's"
     tHotPop()
     hotBonusLanded(HOT_TAG)
-    assert HOT_SAY_N = 3, "the next hot swap says x3 when its points land"
+    assert HOT_SAY_TENTHS = 10, "the next pop swap says +1.0 when its points land"
     end
 endtest
 
 test hot_boom_comes_from_the_popped_group from fishBoard
     hotReset()
-    HOT_STREAK = 1
-    HOT_FIRES = 1
+    HOT_BONUS = 5
     HOT_PENDING = 1
     ` the cursor carried a fish to (0, 3), which makes nothing. the fish that it swapped with went to (1, 3), and is
     ` part of a group of five 6s: (1, 3), (1, 4), (2, 4), (3, 4) and (1, 5), whose middle is (1.6, 4.0).
@@ -286,7 +351,7 @@ test hot_boom_comes_from_the_popped_group from fishBoard
     CORAL_SWAP_A = testIndex(1, 3)
     REQUEST_COMBO_CHECK = 1
     runto _combos_judged
-    assert HOT_STREAK = 2, "the swap was hot"
+    assert HOT_PAY = 5, "the swap paid"
     tHotX = HOT_FROM_X# * 100
     tHotY = HOT_FROM_Y# * 100
     assert tHotX = 160, "the boom is from the middle of the group, across"
@@ -294,10 +359,185 @@ test hot_boom_comes_from_the_popped_group from fishBoard
     end
 endtest
 
-test extra_hot_is_a_dealt_passive_taken_once from fishBoard
-    assert ABILITY_INDEX_EXTRA_HOT = 41, "extra hot comes after moonlight, and before the five more cards"
+test streaker_is_a_dealt_passive_taken_once from fishBoard
+    assert ABILITY_INDEX_EXTRA_HOT = 41, "streaker is card 41, where extra hot was"
     assert CARDS(ABILITY_INDEX_EXTRA_HOT).abilityType = ABILITY_TYPE_PASSIVE, "it is a passive"
     assert CARDS(ABILITY_INDEX_EXTRA_HOT).stackable = 0, "taken once"
     assert len(CARDS(ABILITY_INDEX_EXTRA_HOT).name$) > 0, "and it has a name"
+    end
+endtest
+
+test quest_streak_rewards_give_the_next_streak from fishBoard
+    hotReset()
+    assert qsRewardStreak(QB_REWARD_STREAK1) = 1, "a small quest gives +1"
+    assert qsRewardStreak(QB_REWARD_STREAK2) = 2, "a middle one +2"
+    assert qsRewardStreak(QB_REWARD_STREAK3) = 3, "a hard one +3"
+    qsGiveReward(QB_REWARD_STREAK2, 0, 100, 100)
+    assert HOT_WAITING = 20, "it waits for the next streak"
+    assert HOT_BONUS = 0, "and is not on the bonus yet"
+    assert len(qsRewardTag(QB_REWARD_STREAK3, 0)) > 0, "it has words for its box"
+    assert len(qsRewardSay(QB_REWARD_STREAK3, 0)) > 0, "and for the talk"
+    end
+endtest
+
+test hot_ava_says_how_it_grows_once_in_her_last_words from fishBoard
+    hotReset()
+    GUIDE_ON = 1
+    GUIDE_END_TALK = 1
+    GUIDE_LEAVING = 0
+    GUIDE_STREAK_SAID = 0
+    GUIDE_QUEUED = 2
+    GUIDE_QUEUE$(0) = "a"
+    GUIDE_QUEUE$(1) = "b"
+    tHotPop()
+    assert GUIDE_QUEUED = 3, "the first match that starts the streak gives her one more line"
+    assert GUIDE_QUEUE$(0) = loc$("intro.tut.streak"), "at the front"
+    assert GUIDE_QUEUE$(1) = "a", "and the rest wait behind it"
+    assert GUIDE_STREAK_QUEUED = 1, "and the count of the seven leaves it out"
+    tHotPop()
+    hotCursorStep(0)
+    hotCursorStep(0)
+    hotCursorStep(0)
+    tHotMiss()
+    tHotMiss()
+    tHotPop()
+    assert GUIDE_QUEUED = 3, "she says it once"
+    GUIDE_QUEUED = 0
+    GUIDE_STREAK_QUEUED = 0
+    GUIDE_END_TALK = 0
+    GUIDE_ON = 0
+    end
+endtest
+
+test hot_what_grows_it_flies_in_and_is_counted_up_as_it_lands from fishBoard
+    hotReset()
+    tHotPop()
+    assert HOT_BONUS = 5, "the bonus is what it is at once, and pays it"
+    assert HOT_IN_FLIGHT = 5, "but a +5 is on its way in"
+    stepHot()
+    assert HOT_SHOWN = 0, "and what shows waits for it"
+    tHotWait = game ms() + HOT_FLY_POP_MS + HOT_FLY_SIT_MS + HOT_FLY_GO_MS + HOT_TICK_MS * 8 + 200
+    while game ms() < tHotWait
+        runto update_frame
+    endwhile
+    assert HOT_IN_FLIGHT = 0, "it has landed"
+    assert HOT_SHOWN = 5, "and been counted up, a tenth at a time"
+    hotBreak()
+    assert HOT_SHOWN = 3, "a break halves what shows too"
+    assert HOT_SPLIT_AT > 0, "and splits it in two"
+    end
+endtest
+
+test hot_the_night_keeps_it from fishBoard
+    hotReset()
+    tHotPop()
+    tHotPop()
+    TIDE_NIGHT = 1
+    hotCursorStep(0)
+    hotCursorStep(0)
+    TIDE_NIGHT = 0
+    assert HOT_BONUS = 10, "a walk at night does not break it"
+    hotCursorStep(0)
+    assert HOT_BONUS = 5, "a walk by day does"
+    end
+endtest
+
+test hot_the_cheer_climbs_while_it_grows_and_moves_around_when_not from fishBoard
+    hotReset()
+    HOT_CHEER_NOTE = 0
+    HOT_CHEER_LAST_NOTE = -1
+    tHotPop() `pays nothing, and does not cheer
+    tHotPop()
+    assert HOT_CHEER_NOTE = 1, "a growing streak climbs a note"
+    tHotPop()
+    assert HOT_CHEER_NOTE = 2, "and another"
+    hotCursorStep(0) `a walk breaks it
+    tHotPop()
+    assert HOT_CHEER_NOTE <> 2, "after a break it is not the note that played last"
+    tHotNear = 0
+    if HOT_CHEER_NOTE = 1 or HOT_CHEER_NOTE = 3 then tHotNear = 1
+    assert tHotNear = 1, "but one beside it"
+    end
+endtest
+
+test hot_a_break_sags_from_the_cheer_note from fishBoard
+    hotReset()
+    HOT_CHEER_NOTE = 3
+    HOT_BREAK_LAST_NOTE = -1
+    HOT_BREAK_SOUND_AT = 0
+    tHotPop()
+    tHotPop()
+    HOT_CHEER_NOTE = 3
+    hotCursorStep(0)
+    tHotOk = 0
+    if HOT_BREAK_LAST_NOTE = 3 or HOT_BREAK_LAST_NOTE = 2 then tHotOk = 1
+    assert tHotOk = 1, "a break plays the cheer's note, or the one under it"
+    tHotWas = HOT_BREAK_LAST_NOTE
+    HOT_BREAK_SOUND_AT = 0
+    tHotPop()
+    HOT_CHEER_NOTE = 3
+    hotCursorStep(0)
+    assert HOT_BREAK_LAST_NOTE <> tHotWas, "and not the note that the last break played"
+    tHotStep = HOT_BREAK_SOUND_AT
+    hotBreak() `a second break at once is the same sound
+    assert HOT_BREAK_SOUND_AT = tHotStep, "two breaks at once make one sound"
+    end
+endtest
+
+test hot_a_move_cards_swap_that_pops_nothing_costs_nothing from fishBoard
+    hotReset()
+    tHotPop()
+    tHotPop()
+    SCORE_MULTIPLIER = 3
+    MULT_PROGRESS = 0
+    hotSwapMade()
+    multiplierSwapMade()
+    MOVE_CARD_SWAP = 1 `the swap of flipper, high stakes or hopper
+    hotJudgeLook(0)
+    judgeMultiplierSwaps(0)
+    assert SCORE_MULTIPLIER = 3, "a move card's swap that pops nothing takes nothing off of the multiplier"
+    assert HOT_BONUS = 10, "nor off of the streak"
+    assert MOVE_CARD_SWAP = 0, "and it is forgotten once it has been judged"
+    end
+endtest
+
+
+` WHERE THE SPURT COMES FROM (fish_headers), each of the three ways: out of the chevron, out of the points of the
+` fish, or no text of its own, added to the points of the fish. (it once matched no text at all, as game ms() has a
+` fraction, and every way looked like the chevron.)
+test hot_the_spurt_comes_from_where_it_is_told from fishBoard
+    hotReset()
+    HOT_BONUS = 10
+    tSpPos as vec = {
+        x = 300,
+        y = 200
+    }
+
+    SPURT_FROM = SPURT_FROM_COMBO
+    tSpText = spawnPointsText(tSpPos, 100, 0, 800, 1)
+    tSpOwn = SCORE_TEXT_NUM - 1
+    queueScore(100, 0)
+    tSpTwin = SCORE_TEXT_NUM - 1
+    assert tSpTwin <> tSpOwn, "out of the combo, the bonus has a text of its own"
+    tSpAt# = SCORE_TEXTS(tSpTwin).fromX#
+    assert tSpAt# = 300, "that starts where the points of the fish are"
+
+    SPURT_FROM = SPURT_FROM_MERGED
+    tSpBefore = CURRENT_SCORE
+    tSpText = spawnPointsText(tSpPos, 100, 0, 800, 1)
+    tSpOwn = SCORE_TEXT_NUM - 1
+    queueScore(100, 0)
+    assert SCORE_TEXT_NUM - 1 = tSpOwn, "merged, there is no text for the bonus"
+    assert SCORE_TEXTS(tSpOwn).points = 200, "the points of the fish say all of it"
+    assert CURRENT_SCORE - tSpBefore = 200, "and all of it is scored"
+
+    SPURT_FROM = SPURT_FROM_CHEVRON
+    tSpText = spawnPointsText(tSpPos, 100, 0, 800, 1)
+    queueScore(100, 0)
+    tSpTwin = SCORE_TEXT_NUM - 1
+    tSpAt# = SCORE_TEXTS(tSpTwin).fromX#
+    tSpFar = 0
+    if tSpAt# < 250 then tSpFar = 1
+    assert tSpFar = 1, "from the chevron, it starts over at the streak"
     end
 endtest

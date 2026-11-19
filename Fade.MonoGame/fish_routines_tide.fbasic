@@ -23,10 +23,21 @@ remend
 ` info mode, and it is not there until the first cycle of a game is done. see THE MOON IN INFO MODE
 ` in fish_headers_tide.
 setup_tide:
-    INFO_INDEX_TIDE = allocateInfoBlob(TIDE_MOON_X - TIDE_INFO_LEFT, TIDE_MOON_Y - TIDE_INFO_UP, TIDE_INFO_LEFT * 2, TIDE_INFO_TALL, loc$("tide.moon"), loc$("tide.moon.desc"))
+    ` THE NIGHT CLOCK, in fish_headers_tide: its bars, in the column of the bar of the rounds, and its spot in info mode
+    NC_X = ROUNDS_BAR_X
+    NC_W = ROUNDS_BAR_W
+    NC_LABEL_Y = ROUNDS_BAR_Y + 16 + NC_SPACE `under the numbers of the bar of the game
+    NC_TIDE_Y = NC_LABEL_Y + 14
+    NC_NIGHT_Y = NC_TIDE_Y + 6
+    if NIGHT_CLOCK_ON
+        INFO_INDEX_TIDE = allocateInfoBlob(NC_X - 22, NC_LABEL_Y - 2, NC_W + 26, NC_NIGHT_Y + NC_NIGHT_TALL + 4 - NC_LABEL_Y, loc$("hud.nightclock"), loc$("info.nightclock.desc"))
+    else
+        INFO_INDEX_TIDE = allocateInfoBlob(TIDE_MOON_X - TIDE_INFO_LEFT, TIDE_MOON_Y - TIDE_INFO_UP, TIDE_INFO_LEFT * 2, TIDE_INFO_TALL, loc$("tide.moon"), loc$("tide.moon.desc"))
+    endif
+    nightClockMake()
     setInfoBlobEnabled(INFO_INDEX_TIDE, 0)
     TIDE_INFO_STATE = 0
-    TIDE_ROUNDS_TALL = INFOS(INFO_INDEX_ROUNDS).size.y
+    TIDE_ROUNDS_TALL = INFOS(INFO_INDEX_MOVE_COUNT).size.y `the count of moves has the place that the rounds had (THE LAYOUT, in fish_headers)
 
     ` THE SOUNDS OF THE TIDE. see fish_headers_tide. the two loops play all of the time, with their
     ` volume at 0, the way that the layers of the music do.
@@ -314,6 +325,7 @@ function tidePaysAhead(tidePayAt)
     TIDE_PAY_WAIT = 0
     TIDE_PAID = 0
     if TIDE_PAYS_ON = 0 then exitfunction
+    if TUTORIAL_BOARD then exitfunction `not on the little boards of the first dive, before the whole board is there
     if TIDE_NIGHT then exitfunction
     if MULT_PENDING_SWAPS <= 0 then exitfunction
     if CORAL_SWAP_A < 0 then exitfunction
@@ -387,7 +399,10 @@ function tidePaysAhead(tidePayAt)
     endif
 
     spawnBubbles(tidePayPos.x, tidePayPos.y, CELL_SIZE / 3, 8, tidePayAt, tidePayColor)
+    QUEUE_SCORE_TINTED = 1 `the streak bonus on top is the same color. see THE SPLIT in fish_headers_hot.
+    QUEUE_SCORE_TINT = tidePayColor
     queueScore(tidePayPoints, tidePayAt)
+    QUEUE_SCORE_TINTED = 0
 
     ` and the label says so as these points land, before the count of the pops that come after them, so that it
     ` can be seen what they were for. see A SAYING THAT RIDES ITS POINTS in fish_headers_combolabel.
@@ -699,28 +714,22 @@ function tideInfoRefresh()
             if tideInfoWant = 2
                 tideInfoBlob.desc$ = loc$("tide.moon.night")
             endif
+            if NIGHT_CLOCK_ON
+                tideInfoBlob.title$ = loc$("hud.nightclock")
+                tideInfoBlob.desc$ = loc$("info.nightclock.desc")
+                if tideInfoWant = 2
+                    tideInfoBlob.desc$ = loc$("info.nightclock.night")
+                endif
+            endif
             INFOS(INFO_INDEX_TIDE) = tideInfoBlob
 
-            ` the spot of the count of the rounds makes room for it. it is cut back to what is over the
-            ` spot of the moon, with a leg down the right of it, two pixels clear of the moon's.
-            tideRoundsBlob = INFOS(INFO_INDEX_ROUNDS)
+            ` the moon is up beside the label of the moves now, and its spot is beside theirs: neither cuts into the other
             if tideInfoWant > 0
                 setInfoBlobEnabled(INFO_INDEX_TIDE, 1)
-
-                tideRoundsTop = TIDE_MOON_Y - TIDE_INFO_UP
-                tideRoundsTop = tideRoundsTop - 2
-                tideRoundsLeg = tideRoundsBlob.topLeft.x + tideRoundsBlob.size.x
-                tideRoundsEdge = TIDE_MOON_X + TIDE_INFO_LEFT + 2
-                INFO_L2_W = tideRoundsLeg - tideRoundsEdge
-                tideRoundsBlob.size.y = tideRoundsTop - tideRoundsBlob.topLeft.y
-                INFO_L2_H = TIDE_ROUNDS_TALL - tideRoundsBlob.size.y
-                INFO_L2_INDEX = INFO_INDEX_ROUNDS
             else
                 setInfoBlobEnabled(INFO_INDEX_TIDE, 0)
-                tideRoundsBlob.size.y = TIDE_ROUNDS_TALL
-                INFO_L2_INDEX = -1
             endif
-            INFOS(INFO_INDEX_ROUNDS) = tideRoundsBlob
+            INFO_L2_INDEX = -1
         endif
     endif
 endfunction
@@ -969,6 +978,11 @@ function stepTide()
     ` the moon and the marks fade away with the rest of the hud when the game is won. see THE FISH GO HOME in fish_headers.
     ` and they come in with the rest of it when a game starts. see THE MOON COMES IN in fish_headers_tide.
     tideShowAll# = tideMoonShow()
+    ` THE NIGHT CLOCK is in place of the moon and the marks, and fades the way that they did
+    nightClockStep(tideShowAll#)
+    if NIGHT_CLOCK_ON
+        tideShowAll# = 0
+    endif
     set effect param float4 SEABED_FX_ID, "TideShow", tideShowAll#, TIDE_MOON_LIFT#, TIDE_MARKS_IN#, 0
     set effect param float2 FISH_FX_ID, "Night", tideDark#, tideTime#
     set effect param float CORAL_FX_ID, "Night", tideDark#
@@ -1066,4 +1080,148 @@ function tideLoad()
     tideNightMusic(TIDE_NIGHT)
     tideSnap()
     squidLoad()
+endfunction
+
+
+` THE NIGHT CLOCK, in fish_headers_tide: its label, and its two bars with their shadows, the shadows made first so that
+` they are drawn under the bars
+function nightClockMake()
+    reserve text id(NC_LABEL_TEXT)
+    text loc NC_LABEL_TEXT, NC_X + NC_W, NC_LABEL_Y, SCORE_FONT, "hud.nightclock"
+    order text NC_LABEL_TEXT, ORDER_HUD_TEXT
+    size text max NC_LABEL_TEXT, NC_W + 22, HUD_SMALL_TALL#
+    set text offset NC_LABEL_TEXT, 1, 0
+    color text NC_LABEL_TEXT, rgb(64, 128, 255, 200)
+    enable text drop shadow NC_LABEL_TEXT, 1, -1, rgb(0, 0, 0)
+    set text alpha NC_LABEL_TEXT, 0
+
+    NC_TIDE_SHADOW_L = makeBarShadow()
+    NC_TIDE_SHADOW_B = makeBarShadow()
+    NC_NIGHT_SHADOW_L = makeBarShadow()
+    NC_NIGHT_SHADOW_B = makeBarShadow()
+    barShadowDraw(NC_TIDE_SHADOW_L, NC_TIDE_SHADOW_B, NC_X, NC_TIDE_Y, NC_W, NC_TIDE_TALL)
+    barShadowDraw(NC_NIGHT_SHADOW_L, NC_NIGHT_SHADOW_B, NC_X, NC_NIGHT_Y, NC_W, NC_NIGHT_TALL)
+    NC_TIDE_BACK = nightClockSprite(NC_X, NC_TIDE_Y, NC_W, NC_TIDE_TALL, rgb(32, 64, 128, 128))
+    NC_TIDE_FILL = nightClockSprite(NC_X + 1, NC_TIDE_Y + 1, 0, NC_TIDE_TALL - 2, rgb(90, 175, 235, 220))
+    NC_NIGHT_BACK = nightClockSprite(NC_X, NC_NIGHT_Y, NC_W, NC_NIGHT_TALL, rgb(32, 64, 128, 128))
+    NC_NIGHT_FILL = nightClockSprite(NC_X + 1, NC_NIGHT_Y + 1, 0, NC_NIGHT_TALL - 2, rgb(190, 200, 255, 220))
+    ` the marks between the steps, over the fills
+    for ncMarkI = 0 to NC_MARK_ROOM - 1
+        if ncMarkI < 2
+            ncMarkX = NC_X + 1 + ((NC_W - 2) * (ncMarkI + 1)) / 3
+            NC_MARKS(ncMarkI) = nightClockSprite(ncMarkX, NC_TIDE_Y + 1, 1, NC_TIDE_TALL - 2, rgb(10, 20, 45, 200))
+        else
+            ncMarkX = NC_X + 1 + ((NC_W - 2) * (ncMarkI - 1)) / 6
+            NC_MARKS(ncMarkI) = nightClockSprite(ncMarkX, NC_NIGHT_Y + 1, 1, NC_NIGHT_TALL - 2, rgb(10, 20, 45, 200))
+        endif
+    next
+    nightClockShow(0)
+endfunction
+
+function nightClockSprite(ncsX, ncsY, ncsW, ncsH, ncsColor)
+    ncsId = 0
+    reserve sprite id(ncsId)
+    sprite ncsId, ncsX, ncsY, TEX_PIXEL
+    size sprite ncsId, ncsW, ncsH
+    set sprite offset ncsId, 0, 0
+    color sprite ncsId, ncsColor
+    order sprite ncsId, ORDER_HUD_TEXT
+endfunction ncsId
+
+` how much of all of it shows, from 0 to 1
+function nightClockShow(ncShow#)
+    set text alpha NC_LABEL_TEXT, 200 * ncShow#
+    set sprite alpha NC_TIDE_SHADOW_L, 110 * ncShow#
+    set sprite alpha NC_TIDE_SHADOW_B, 110 * ncShow#
+    set sprite alpha NC_NIGHT_SHADOW_L, 110 * ncShow#
+    set sprite alpha NC_NIGHT_SHADOW_B, 110 * ncShow#
+    set sprite alpha NC_TIDE_BACK, 128 * ncShow#
+    set sprite alpha NC_NIGHT_BACK, 128 * ncShow#
+    set sprite alpha NC_TIDE_FILL, 220 * ncShow#
+    set sprite alpha NC_NIGHT_FILL, 220 * ncShow#
+    for ncShowM = 0 to NC_MARK_ROOM - 1
+        set sprite alpha NC_MARKS(ncShowM), 200 * ncShow#
+    next
+endfunction
+
+` THE NIGHT CLOCK on this frame: what each bar wants, the shimmer of a cycle that is done, and the third that it then
+` gives the night. it shows as much as the moon would have (tideMoonShow).
+function nightClockStep(ncShow#)
+    if NIGHT_CLOCK_ON = 0
+        nightClockShow(0)
+        exitfunction
+    endif
+    ncNow = game ms()
+
+    ` the tide, in thirds: the pulls while the water goes out, and then the pushes while it comes back in. nothing moves
+    ` at night.
+    ncRange# = TIDE_RANGE
+    ncLevel# = TIDE_LEVEL
+    ncTideWant# = (ncRange# - ncLevel#) / ncRange#
+    if TIDE_EBBED
+        ncTideWant# = ncLevel# / ncRange#
+    endif
+    if TIDE_NIGHT
+        ncTideWant# = 0
+    endif
+
+    ` the night, in sixths: a tick every time that the tide has filled, out and in. at night, what is left of it.
+    ncTicks = TIDE_CYCLES * 2 + TIDE_EBBED
+    ncTurn# = TIDE_CYCLES_TO_TURN * 2
+    ncTicks# = ncTicks
+    ncNightWant# = ncTicks# / ncTurn#
+    if TIDE_NIGHT
+        ncLeft# = TIDE_NIGHT_LEFT
+        ncMoves# = TIDE_NIGHT_MOVES
+        ncNightWant# = ncLeft# / ncMoves#
+    endif
+    if ncNightWant# > 1
+        ncNightWant# = 1
+    endif
+
+    ` the tide has filled, out or in: its bar shimmers, full, and only then does the night take its tick
+    if ncTicks < NC_CYCLES_SEEN then NC_CYCLES_SEEN = ncTicks `a new game, or day broke
+    if ncTicks > NC_CYCLES_SEEN
+        NC_CYCLES_SEEN = ncTicks
+        NC_FULL_AT = ncNow
+        NC_NIGHT_HOLD# = NC_NIGHT_SHOWN#
+    endif
+    ncShimmer# = 0
+    if NC_FULL_AT > 0
+        ncFullAge = ncNow - NC_FULL_AT
+        if ncFullAge < NC_SHIMMER_MS
+            ncShimmer# = ncFullAge
+            ncShimmer# = 1 - ncShimmer# / NC_SHIMMER_MS
+            ncTideWant# = 1
+            NC_TIDE_SHOWN# = 1
+            ncNightWant# = NC_NIGHT_HOLD#
+            ` bubbles come off of it, along it, every so often
+            if ncNow >= NC_BUBBLE_AT
+                NC_BUBBLE_AT = ncNow + 60
+                if ncShow# > .1
+                    spawnBubblesOnLayer(NC_X + rnd(NC_W), NC_TIDE_Y, 2, 2, 0, rgb(170, 225, 255), ORDER_FLOAT_BUBBLES, 0, 230, 1) `it is on the hud, not the board
+                endif
+            endif
+        else
+            NC_FULL_AT = 0
+        endif
+    endif
+
+    NC_TIDE_SHOWN# = NC_TIDE_SHOWN# + (ncTideWant# - NC_TIDE_SHOWN#) * .15
+    NC_NIGHT_SHOWN# = NC_NIGHT_SHOWN# + (ncNightWant# - NC_NIGHT_SHOWN#) * .12
+    size sprite NC_TIDE_FILL, (NC_W - 2) * NC_TIDE_SHOWN#, NC_TIDE_TALL - 2
+    size sprite NC_NIGHT_FILL, (NC_W - 2) * NC_NIGHT_SHOWN#, NC_NIGHT_TALL - 2
+
+    ` the shimmer: the tide's bar flickers toward white
+    ncFlick# = ncShimmer# * (.5 + .5 * sin(ncNow * .04))
+    ncTideR = 90 + 165 * ncFlick#
+    ncTideG = 175 + 80 * ncFlick#
+    color sprite NC_TIDE_FILL, rgb(ncTideR, ncTideG, 235 + 20 * ncFlick#)
+    ` the night's bar is the color of moonlight by day, and deep at night
+    if TIDE_NIGHT
+        color sprite NC_NIGHT_FILL, rgb(120, 110, 230)
+    else
+        color sprite NC_NIGHT_FILL, rgb(190, 200, 255)
+    endif
+    nightClockShow(ncShow#)
 endfunction
