@@ -91,6 +91,9 @@ public static class PrefsSystem
         _sandboxed = false;
         _sandboxValues = Array.Empty<int>();
         _sandboxTaken = Array.Empty<bool>();
+
+        // Snapshots are the old program's. The new one says again which sets it wants. See PrefShots.
+        PrefShots.Reset();
     }
 
     /// <summary>
@@ -105,6 +108,7 @@ public static class PrefsSystem
         _sandboxValues = (int[])_values.Clone();
         _sandboxTaken = (bool[])_taken.Clone();
         _sandboxed = true;
+        PrefShots.BeginSandbox();
     }
 
     /// <summary>Throw away every change made since <see cref="BeginSandbox"/>.</summary>
@@ -119,6 +123,9 @@ public static class PrefsSystem
 
         // a batch that was ended inside the sandbox has nothing left to write
         _batchDirty = false;
+
+        // and the snapshots go back to how they were too
+        PrefShots.EndSandbox();
     }
 
     public static bool IsValidIndex(int index) => index >= 0 && index <= MAX_INDEX;
@@ -215,6 +222,22 @@ public static class PrefsSystem
             Report($"could not delete {FILE_NAME}: {ex.Message}");
         }
 #endif
+
+        // the snapshots are copies of preferences that are gone now
+        PrefShots.ForgetEverything();
+    }
+
+    /// <summary>
+    /// Forget one preference, so that it reads as never set, and write the file (or leave it to
+    /// the batch). For <see cref="PrefShots"/>, which puts back a copy that did not have it.
+    /// </summary>
+    internal static void Unset(int index)
+    {
+        EnsureLoaded();
+        if (index < 0 || index >= _taken.Length || !_taken[index]) return;
+        _taken[index] = false;
+        _values[index] = 0;
+        Save();
     }
 
     private static void EnsureLoaded()

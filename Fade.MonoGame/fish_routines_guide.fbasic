@@ -138,9 +138,31 @@ frame_guide:
     if GUIDE_ON = 0 then return
     if GUIDE_SHOP then return `the upgrade screen has its own. see frame_shop.
 
+    ` the column under her fades while she talks from beside the board, all but what she is visiting. info mode
+    ` explains them, so they are all there in it. see THE COLUMN UNDER HER in fish_headers_guide.
+    gKeepRounds# = 1
+    gKeepNc# = 1
+    if GUIDE_SIDE and INFO_MODE = 0 and GUIDE_LEAVING = 0
+        gKeepRounds# = 0
+        gKeepNc# = 0
+        if GUIDE_VISITING
+            if GUIDE_VISIT_BLOB = INFO_INDEX_ROUNDS then gKeepRounds# = 1
+            if GUIDE_VISIT_BLOB = INFO_INDEX_TIDE then gKeepNc# = 1
+        endif
+    endif
+    gKeepNow = game ms()
+    gKeepStep# = gKeepNow - GUIDE_KEEP_LAST_MS
+    GUIDE_KEEP_LAST_MS = gKeepNow
+    if gKeepStep# > 50 then gKeepStep# = 50
+    if gKeepStep# < 0 then gKeepStep# = 0
+    gKeepStep# = gKeepStep# / GUIDE_KEEP_MS#
+    GUIDE_ROUNDS_KEEP# = guideChase(GUIDE_ROUNDS_KEEP#, gKeepRounds#, gKeepStep#)
+    GUIDE_NC_KEEP# = guideChase(GUIDE_NC_KEEP#, gKeepNc#, gKeepStep#)
+
     ` the undo key of a puzzle counts, whatever the fish are doing. see UNDO in fish_headers_puzzle.
     if PUZZLE_ON
         if new action down(ACT_ABILITY(0)) then PUZZLE_UNDO_WANT = PUZZLE_UNDO_WANT + 1
+        if new action down(ACT_UNDO) then PUZZLE_UNDO_WANT = PUZZLE_UNDO_WANT + 1 `and so does the game's own. see UNDO in fish_headers_undo.
         gosub frame_puzzle_swim
         return
     endif
@@ -237,11 +259,26 @@ frame_guide:
         colorInfoBorder(TUTORIAL_BAR_BORDER, rgb(255, 222, 96, 255 * gPulse# * gVisit#))
     endif
 
+    ` the streak board: the streak is outlined in its place, the whole time. see THE STREAK AND UNDO BOARDS in
+    ` fish_headers_guide.
+    ` it only comes once the streak itself can be seen, and fades in with it (Chris, 2026-11-20: "the box appears around
+    ` the streak modifier before it becomes visible"). HOT_A# is how much of the streak shows.
+    if TUTORIAL_HOT
+        if GUIDE_VISITING = 0
+            layoutInfoBorder(TUTORIAL_BAR_BORDER, HUD_LEFT_RIGHT - 46, MULT_POS.y + HUD_NUM_DY - HUD_NUM_TALL# - 2, 50, HUD_NUM_TALL# + 14)
+            gStreakSeen = 0
+            if HOT_A# > .05 then gStreakSeen = 1
+            showInfoBorder(TUTORIAL_BAR_BORDER, gStreakSeen)
+            gPulse# = .75 + sin(game ms() * .006) * .25
+            colorInfoBorder(TUTORIAL_BAR_BORDER, rgb(255, 222, 96, 255 * gPulse# * HOT_A#))
+        endif
+    endif
+
     ` what it talks about on its way out. the words about the bar are the first two of the seven, so
     ` the bar has its outline until the third, and the last four have the question marks.
     if GUIDE_END_TALK
         gBarOn = 0
-        gEndLeft = GUIDE_QUEUED - GUIDE_STREAK_QUEUED `the line about the streak bonus is not one of the seven
+        gEndLeft = GUIDE_QUEUED - GUIDE_STREAK_QUEUED `the lines about the streak bonus are not of the seven
         if gEndLeft >= 5 then gBarOn = 1
         ` while it says how the streak grows, the streak is outlined in its place (Chris, 2026-11-19)
         if GUIDE_STREAK_SAYING
@@ -250,10 +287,16 @@ frame_guide:
         else
             layoutInfoBorder(TUTORIAL_BAR_BORDER, GUIDE_BAR_BORDER_X, GUIDE_BAR_BORDER_Y, GUIDE_BAR_BORDER_W, GUIDE_BAR_BORDER_H)
         endif
+        ` the streak's outline waits for the streak to be seen, the same as on the streak board
+        gBarSeen# = 1
+        if GUIDE_STREAK_SAYING
+            gBarSeen# = HOT_A#
+            if HOT_A# <= .05 then gBarOn = 0
+        endif
         showInfoBorder(TUTORIAL_BAR_BORDER, gBarOn)
         if gBarOn
             gPulse# = .75 + sin(game ms() * .006) * .25
-            colorInfoBorder(TUTORIAL_BAR_BORDER, rgb(255, 222, 96, 255 * gPulse#))
+            colorInfoBorder(TUTORIAL_BAR_BORDER, rgb(255, 222, 96, 255 * gPulse# * gBarSeen#))
         endif
         if gEndLeft <= 3
             if GUIDE_LEAVING = 0
@@ -277,6 +320,19 @@ return
 
 
 routines_guide_exit:
+
+
+` a number that goes toward where it should be, by no more than `chaseStep#`
+function guideChase(chaseAt#, chaseWant#, chaseStep#)
+    if chaseAt# < chaseWant#
+        chaseAt# = chaseAt# + chaseStep#
+        if chaseAt# > chaseWant# then chaseAt# = chaseWant#
+    endif
+    if chaseAt# > chaseWant#
+        chaseAt# = chaseAt# - chaseStep#
+        if chaseAt# < chaseWant# then chaseAt# = chaseWant#
+    endif
+endfunction chaseAt#
 
 
 ` put the angler up, down in the deep, with nothing to see yet
@@ -369,10 +425,20 @@ function guideQueueStep()
 
     anglerSay(GUIDE_QUEUE$(0))
     GUIDE_NEXT_MS = 0
-    ` the streak's line is always at the front, so this was it, if it was waiting, and the streak is outlined while it
-    ` is said. the next line puts the outline back.
-    GUIDE_STREAK_SAYING = GUIDE_STREAK_QUEUED
-    GUIDE_STREAK_QUEUED = 0
+    ` the words about the Codex: she goes beside it, so that she is not in front of it (Chris, 2026-11-19)
+    if GUIDE_CODEX_WORDS$ <> ""
+        if GUIDE_QUEUE$(0) = GUIDE_CODEX_WORDS$
+            GUIDE_CODEX_WORDS$ = ""
+            if INFO_INDEX_CODEC >= 0 then guideVisitBeside(INFO_INDEX_CODEC)
+        endif
+    endif
+    ` the streak's lines are always at the front, so this was one, if they were waiting, and the streak is outlined
+    ` while they are said. the next line puts the outline back.
+    GUIDE_STREAK_SAYING = 0
+    if GUIDE_STREAK_QUEUED > 0
+        GUIDE_STREAK_SAYING = 1
+        GUIDE_STREAK_QUEUED = GUIDE_STREAK_QUEUED - 1
+    endif
     GUIDE_QUEUED = GUIDE_QUEUED - 1
     guideMove = 0
     while guideMove < GUIDE_QUEUED
@@ -401,16 +467,18 @@ function guideStreakStarted()
     if GUIDE_ON = 0 then exitfunction
     if GUIDE_LEAVING then exitfunction
     if GUIDE_STREAK_SAID then exitfunction
-    if GUIDE_QUEUED >= GUIDE_QUEUE_ROOM then exitfunction
+    if GUIDE_QUEUED > GUIDE_QUEUE_ROOM - 2 then exitfunction
     GUIDE_STREAK_SAID = 1
-    gssI = GUIDE_QUEUED
-    while gssI > 0
-        GUIDE_QUEUE$(gssI) = GUIDE_QUEUE$(gssI - 1)
+    gssI = GUIDE_QUEUED + 1
+    while gssI > 1
+        GUIDE_QUEUE$(gssI) = GUIDE_QUEUE$(gssI - 2)
         gssI = gssI - 1
     endwhile
+    ` how it grows, and then what a walk does to it (Chris, 2026-11-20: half, once, and it comes back quickly)
     GUIDE_QUEUE$(0) = loc$("intro.tut.streak")
-    GUIDE_QUEUED = GUIDE_QUEUED + 1
-    GUIDE_STREAK_QUEUED = 1
+    GUIDE_QUEUE$(1) = loc$("intro.tut.streak.walk")
+    GUIDE_QUEUED = GUIDE_QUEUED + 2
+    GUIDE_STREAK_QUEUED = 2
     ` and with nothing to finish, she says it now
     if ANGLER_SPEAKING = 0
         GUIDE_NEXT_MS = 1
@@ -451,11 +519,19 @@ endfunction
 
 ` it swims up to this info blob, and puts an outline around it. see tutorial_visit.
 function guideVisit(guideBlob)
-    guideBlobX = INFOS(guideBlob).topLeft.x
-    guideBlobY = INFOS(guideBlob).topLeft.y
-    guideBlobW = INFOS(guideBlob).size.x
-    guideBlobH = INFOS(guideBlob).size.y
+    gvBlobX = INFOS(guideBlob).topLeft.x
+    gvBlobY = INFOS(guideBlob).topLeft.y
+    gvBlobW = INFOS(guideBlob).size.x
+    gvBlobH = INFOS(guideBlob).size.y
+    guideVisitRect(gvBlobX, gvBlobY, gvBlobW, gvBlobH)
+    GUIDE_VISIT_BLOB = guideBlob
+endfunction
+
+
+` the same, for a place that is not an info blob of its own: a part of one, like the number of the multiplier, or its bar
+function guideVisitRect(guideBlobX, guideBlobY, guideBlobW, guideBlobH)
     GUIDE_VISITING = 1
+    GUIDE_VISIT_BLOB = -1
     GUIDE_VISIT_X = guideVisitXFor(guideBlobX, guideBlobW)
     GUIDE_VISIT_Y = guideBlobY
     if GUIDE_SIDE
@@ -473,13 +549,21 @@ endfunction
 ` it is up at one thing already, and it swims straight on to the next one, without going back first.
 ` the outline goes with it. GUIDE_VISIT_TWEEN_ID stays at 1, and GUIDE_HOP_TWEEN_ID says how far it has got.
 function guideVisitNext(gvnBlob)
+    gvnBlobX = INFOS(gvnBlob).topLeft.x
+    gvnBlobY = INFOS(gvnBlob).topLeft.y
+    gvnBlobW = INFOS(gvnBlob).size.x
+    gvnBlobH = INFOS(gvnBlob).size.y
+    guideVisitNextRect(gvnBlobX, gvnBlobY, gvnBlobW, gvnBlobH)
+    GUIDE_VISIT_BLOB = gvnBlob
+endfunction
+
+
+` the same, on to a place that is not an info blob of its own
+function guideVisitNextRect(gvnX, gvnY, gvnW, gvnH)
     GUIDE_HOP_FROM_X = GUIDE_VISIT_X
     GUIDE_HOP_FROM_Y = GUIDE_VISIT_Y
-    gvnX = INFOS(gvnBlob).topLeft.x
-    gvnY = INFOS(gvnBlob).topLeft.y
-    gvnW = INFOS(gvnBlob).size.x
-    gvnH = INFOS(gvnBlob).size.y
     GUIDE_VISITING = 1
+    GUIDE_VISIT_BLOB = -1
     GUIDE_VISIT_X = guideVisitXFor(gvnX, gvnW)
     GUIDE_VISIT_Y = gvnY
     if GUIDE_SIDE
@@ -491,9 +575,20 @@ function guideVisitNext(gvnBlob)
 endfunction
 
 
+` the same, but beside the thing even when the box is beside the board, where guideVisit would put it under the thing,
+` which is where the box is. for the Codex spot, in info mode, which she would otherwise sit in front of, and for the
+` night clock, which she would sit on (Chris, 2026-11-20: "when she explains the night clock, she is in the way of it").
+function guideVisitBeside(gvbBlob)
+    guideVisit(gvbBlob)
+    GUIDE_VISIT_X = guideVisitXFor(INFOS(gvbBlob).topLeft.x, INFOS(gvbBlob).size.x)
+    GUIDE_VISIT_Y = INFOS(gvbBlob).topLeft.y
+endfunction
+
+
 ` and it swims back
 function guideVisitEnd()
     GUIDE_VISITING = 0
+    GUIDE_VISIT_BLOB = -1
     showInfoBorder(TUTORIAL_BAR_BORDER, 0)
     create basic tween GUIDE_VISIT_TWEEN_ID, tweenVal(GUIDE_VISIT_TWEEN_ID), 0, GUIDE_VISIT_MS, 0
 endfunction
@@ -544,6 +639,11 @@ function guideOff()
     GUIDE_NEXT_MS = 0
     GUIDE_SIDE = 0
     GUIDE_VISITING = 0
+    GUIDE_VISIT_BLOB = -1
+    ` the column that was under her is all there again. see THE COLUMN UNDER HER in fish_headers_guide.
+    GUIDE_ROUNDS_KEEP# = 1
+    GUIDE_NC_KEEP# = 1
+    GUIDE_KEEP_DIRTY = 1 `update_frame puts them back. applyHudFade is in a later file.
     create basic tween GUIDE_VISIT_TWEEN_ID, 0, 0, 1, 0
     GUIDE_QUIET_MS = 0
     GUIDE_END_TALK = 0

@@ -30,6 +30,22 @@ public class ContentWatcher
     private Dictionary<string, Timer> pathToTimer = new Dictionary<string, Timer>();
     private string _rootDirectory;
 
+    // TryRefreshAsset runs for every texture and effect on every frame. Building each one's full path there made
+    // about 7 MB of strings a second, which kept .NET's garbage collector busy. The paths are kept here instead,
+    // and until the watcher has seen a file change at all there is nothing to look up.
+    private readonly Dictionary<string, string> _assetNameToPath = new Dictionary<string, string>();
+    private volatile bool _anyChanged;
+
+    private string AssetPath(string assetName)
+    {
+        if (!_assetNameToPath.TryGetValue(assetName, out var path))
+        {
+            path = (Path.Combine(_rootDirectory, assetName) + ".xnb").Replace("\\", "/");
+            _assetNameToPath[assetName] = path;
+        }
+        return path;
+    }
+
     public ContentWatcher(ContentManager manager)
     {
         _manager = manager;
@@ -76,17 +92,23 @@ public class ContentWatcher
 
             pathToTimer[e.FullPath] = new Timer(_ =>
             {
-                assetFullPathToUpdatedAt[e.FullPath.Replace("\\", "/")] = DateTimeOffset.Now;
+                lock (assetFullPathToUpdatedAt)
+                {
+                    assetFullPathToUpdatedAt[e.FullPath.Replace("\\", "/")] = DateTimeOffset.Now;
+                    _anyChanged = true;
+                }
             }, null, 300, Timeout.Infinite);
         }
     }
 
     public bool TryRefreshAsset<T>(ref WatchedAsset<T> current)
     {
-        var assetPath = (Path.Combine(_rootDirectory, current.assetName) + ".xnb").Replace("\\", "/");
+        // nothing has changed on disk since the game started: every asset is as it was loaded
+        if (!_anyChanged) return false;
 
         lock (assetFullPathToUpdatedAt)
         {
+            var assetPath = AssetPath(current.assetName);
             if (assetFullPathToUpdatedAt.TryGetValue(assetPath, out var existing))
             {
                 if (existing > current.UpdatedAt)
@@ -112,7 +134,7 @@ public class ContentWatcher
         lock (assetFullPathToUpdatedAt)
         {
             var now = DateTimeOffset.Now;
-            var assetPath = (Path.Combine(_rootDirectory, assetName) + ".xnb").Replace("\\", "/");
+            var assetPath = AssetPath(assetName);
 
             assetFullPathToUpdatedAt[assetPath] = now;
             var asset = _manager.Load<T>(assetName);

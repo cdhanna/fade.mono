@@ -1,0 +1,1710 @@
+goto routines_undo_exit
+
+` UNDO. see fish_headers_undo.
+
+` the copies cover the preferences of the saved game. setup_undo says which those are, once. and the flash, and the
+` click of the shutter. see THE PICTURE.
+setup_undo:
+    pref snapshot range "undo", UNDO_RANGE_A_FIRST, UNDO_RANGE_A_LAST
+    pref snapshot range "undo", UNDO_RANGE_B_FIRST, UNDO_RANGE_B_LAST
+    pref snapshot range "undo", UNDO_RANGE_C_FIRST, UNDO_RANGE_C_LAST
+    ` the fish out in the background swim about on their own, and are saved where they are. they go back with a
+    ` copy, but moving is not a change to the game. see NOTHING CHANGES ON ITS OWN in fish_headers_undo.
+    pref snapshot ignore "undo", SCHOOL_PREF_FLOCK, UNDO_FLOCK_LAST
+    ` and the song being walked is kept with a copy, but a step of the cursor is not a change to the game either
+    ` (coralSave). a copy from before a move is taken again, with the song as it is (undoCapture).
+    undoTrailFirst = SAVE_PREF_CORAL + CORAL_TRAIL_PREF
+    undoTrailLast = undoTrailFirst + 3 + CORAL_STEP_MAX
+    pref snapshot ignore "undo", undoTrailFirst, undoTrailLast
+    ` and what a copy keeps for itself, the cursor and the cheer's note, is not a change to the game
+    pref snapshot ignore "undo", UNDO_STASH, UNDO_STASH_LAST
+    ` the copies are kept in files of their own, so they are still there after a restart. the ones from the last run
+    ` come back now, and Resume says if they are of the game it loads (undoResume). see KEPT OVER A RESTART.
+    pref snapshots keep "undo", 1
+
+    reserve sprite id(UNDO_FLASH_SPRITE)
+    sprite UNDO_FLASH_SPRITE, 0, 0, TEX_PIXEL
+    size sprite UNDO_FLASH_SPRITE, WORLD_WIDTH, WORLD_HEIGHT
+    set sprite offset UNDO_FLASH_SPRITE, 0, 0
+    color sprite UNDO_FLASH_SPRITE, rgb(255, 255, 255, 255)
+    order sprite UNDO_FLASH_SPRITE, ORDER_UNDO_FLASH
+    set sprite alpha UNDO_FLASH_SPRITE, 0
+    hide sprite UNDO_FLASH_SPRITE
+    reserve tween id(UNDO_FLASH_TWEEN)
+    create basic tween UNDO_FLASH_TWEEN, 0, 0, 1, 0
+
+    undoClip = 0
+    reserve sfx clip id(undoClip)
+    load sfx clip undoClip, "Fish/Audio/undo-shutter"
+    ` the white fish and the pips. see THE WHITE FISH and THE PIPS in fish_headers_undo.
+    reserve effect id(UNDO_FISH_FX)
+    effect UNDO_FISH_FX, "Fish/Shaders/UndoFishEffect"
+    for undoMakeI = 0 to UNDO_FISH_MAX - 1
+        reserve sprite id(UNDO_FISH_SPRITE(undoMakeI))
+        sprite UNDO_FISH_SPRITE(undoMakeI), -100, -100, TEX_PIXEL
+        set sprite offset UNDO_FISH_SPRITE(undoMakeI), .5, .5
+        set sprite effect UNDO_FISH_SPRITE(undoMakeI), UNDO_FISH_FX
+        order sprite UNDO_FISH_SPRITE(undoMakeI), ORDER_UNDO_FISH
+        hide sprite UNDO_FISH_SPRITE(undoMakeI)
+        UNDO_FISH_STATE(undoMakeI) = 0
+    next
+    for undoMakeI = 0 to UNDO_PIP_DRAW - 1
+        UNDO_PIP_SPRITE(undoMakeI) = undoPipMake(rgb(255, 255, 255))
+        REDO_PIP_SPRITE(undoMakeI) = undoPipMake(rgb(255, 255, 255))
+    next
+    for undoMakeI = 0 to UNDO_PIP_DRAW - 1
+        INFO_PIP_SPRITE(undoMakeI) = undoPipMake(rgb(255, 214, 110))
+    next
+    for undoMakeI = 0 to UNDO_SPARK_MAX - 1
+        UNDO_SPARK_SPRITE(undoMakeI) = undoPipMake(rgb(255, 255, 255))
+        size sprite UNDO_SPARK_SPRITE(undoMakeI), 1, 1
+        order sprite UNDO_SPARK_SPRITE(undoMakeI), ORDER_UNDO_FISH
+        UNDO_SPARK_BORN(undoMakeI) = 0
+    next
+    for undoMakeI = 0 to UNDO_JUMP_MAX - 1
+        UNDO_JUMP_SPRITE(undoMakeI) = undoPipMake(rgb(255, 255, 255))
+        UNDO_JUMP_BORN(undoMakeI) = 0
+    next
+    ` a text that is never seen, that the pictures of the keys are measured on. see hintIconWidth.
+    reserve text id(HINT_MEASURE_TEXT)
+    text HINT_MEASURE_TEXT, -400, -400, SCORE_FONT, "x"
+    enable rich text HINT_MEASURE_TEXT
+    size text y HINT_MEASURE_TEXT, HINT_PART_SIZE
+    set text alpha HINT_MEASURE_TEXT, 0
+
+    reserve tween id(UNDO_PUNCH_TWEEN)
+    create basic tween UNDO_PUNCH_TWEEN, 0, 0, 1, 0
+    reserve tween id(REDO_PUNCH_TWEEN)
+    create basic tween REDO_PUNCH_TWEEN, 0, 0, 1, 0
+    reserve tween id(UNDO_PIP_POP_TWEEN)
+    create basic tween UNDO_PIP_POP_TWEEN, 0, 0, 1, 0
+    reserve tween id(REDO_PIP_POP_TWEEN)
+    create basic tween REDO_PIP_POP_TWEEN, 0, 0, 1, 0
+    reserve tween id(INFO_PIP_POP_TWEEN)
+    create basic tween INFO_PIP_POP_TWEEN, 0, 0, 1, 0
+
+    reserve sfx id(UNDO_SFX)
+    sfx UNDO_SFX, undoClip
+    set sfx group UNDO_SFX, SFX_GROUP_SFX
+return
+
+
+` every frame of the game, while no menu is up and info mode is off. see IT CUTS THROUGH in fish_headers_undo.
+frame_undo:
+    if UNDO_ON = 0 then return
+
+    ` Ava's puzzles and the quest's board count the undo key themselves (frame_guide, qbPlayStep)
+    if PUZZLE_ON then return
+    if QB_PHASE > 0 then return
+
+    ` the board is still, so the move that was started is over, and kept. see A MOVE THAT IS NOT KEPT YET.
+    undoBusy = REQUEST_COMBO_CHECK + LIVE_MOVE_ACTIVE + COMBO_PHASE
+    if undoBusy = 0
+        if UNDO_MOVE_OPEN
+            UNDO_MOVE_OPEN = 0
+            UNDO_KEPT_N = UNDO_KEPT_N + 1
+            ` the white fish that waits goes in now, and the hint flashes when it does. without one, it flashes now.
+            undoKeptFish = undoFishKept()
+            if undoKeptFish = 0 then UNDO_KEPT_AT = game ms()
+        endif
+    endif
+
+    ` the loops of handle_combos may have counted the keys on this frame already
+    if UNDO_KEYS_READ
+        UNDO_KEYS_READ = 0
+    else
+        undoKeyHeld = undoKeysRead()
+        UNDO_WANT = UNDO_WANT + undoKeyHeld
+    endif
+    if UNDO_WANT = 0 then return
+
+    undoKeeps = undoKept()
+    if undoKeeps = 0
+        UNDO_WANT = 0
+        return
+    endif
+
+    if ROTATE_ON then return
+    if ENTRANCE_ON then return
+    if REQUEST_GAME_END then return
+
+    ` a round that is won can still be taken back, while the moves that won it play out, while its cue plays, and
+    ` while its upgrade waits (Chris, 2026-11-20: "undo should still be allowed when the round complete label
+    ` appears"). undo_go puts the cue away. see HOW FAR BACK.
+
+    ` a move is playing out: an undo stops it where it is. anything else waits for the board.
+    if undoBusy
+        if UNDO_MOVE_OPEN = 0 then return
+        if UNDO_WANT < 0 then return
+        if UNDO_AT < 0
+            UNDO_WANT = 0
+            return
+        endif
+        gosub undo_cut_now
+        return
+    endif
+
+    ` moves in the queue that have not started are forgotten
+    gosub clear_queued_moves
+
+    ` whatever has changed since the game was last saved is saved now, so that the copy the game is in is the
+    ` newest one
+    gosub save_game
+
+    undoTo = UNDO_AT - UNDO_WANT
+    UNDO_WANT = 0
+    ` past the newest copy, a redo can still make a move that was cut off. see A MOVE THAT WAS CUT OFF.
+    undoReplay = 0
+    if undoTo > UNDO_NEWEST
+        undoReplay = undoVirtualRedo()
+    endif
+    if undoTo < UNDO_OLDEST then undoTo = UNDO_OLDEST
+    if undoTo > UNDO_NEWEST then undoTo = UNDO_NEWEST
+    if UNDO_AT < 0 then undoTo = UNDO_AT
+
+    if undoTo = UNDO_AT and undoReplay = 0
+        ` nothing to take back, or to put back
+        UNDO_NONE = UNDO_NONE + 1
+        return
+    endif
+
+    if undoTo <> UNDO_AT
+        UNDO_GO_TO = undoTo
+        gosub undo_go
+    else
+        ` the picture is taken for a redo that only makes the move again, too
+        UNDO_DONE = UNDO_DONE + 1
+        undoFlash()
+    endif
+    if undoReplay
+        gosub undo_replay
+    endif
+return
+
+
+` a move is about to start. keep the board as it is, before it. process_input comes here for a swap, a special
+` move, or a step onto a fish that is belly up. see WHEN A COPY IS TAKEN in fish_headers_undo.
+undo_before_move:
+    if UNDO_ON = 0 then return
+    if PUZZLE_ON then return
+    if QB_PHASE > 0 then return
+    undoBeforeKept = undoKept()
+    if undoBeforeKept = 0 then return
+    UNDO_MOVE_OPEN = 1
+    ` a new move forgets a move that was cut off, the same as it forgets the redo, and its pip swims away. the same
+    ` move again, from the same place, is that move: its pip just goes. see A MOVE THAT WAS CUT OFF.
+    beforeCut = undoVirtualRedo()
+    if beforeCut
+        beforeSame = 1
+        if UNDO_NEXT_DX <> UNDO_VREDO_DX or UNDO_NEXT_DY <> UNDO_VREDO_DY then beforeSame = 0
+        if UNDO_NEXT_SWAP <> UNDO_VREDO_SWAP or UNDO_NEXT_SLOT <> UNDO_VREDO_SLOT then beforeSame = 0
+        beforeSlot = undoSlot(UNDO_AT)
+        if SELECTION_POS.x <> UNDO_CURSOR_X(beforeSlot) or SELECTION_POS.y <> UNDO_CURSOR_Y(beforeSlot) then beforeSame = 0
+        if beforeSame = 0
+            undoRedoScatter()
+        endif
+    endif
+    UNDO_VREDO_ON = 0
+
+    ` the board is not still while a move of the last swap is still playing out. that move and this one are one.
+    ` see TWO MOVES AT ONCE ARE ONE. two of them could not be made again the way they were, so they are not.
+    if REQUEST_COMBO_CHECK or COMBO_PHASE
+        UNDO_OPEN_ONE = 0
+        return
+    endif
+
+    UNDO_BEFORE = 1
+    gosub save_game
+    UNDO_BEFORE = 0
+
+    ` the move, in case an undo cuts it off and a redo makes it again
+    UNDO_OPEN_ONE = 1
+    UNDO_OPEN_DX = UNDO_NEXT_DX
+    UNDO_OPEN_DY = UNDO_NEXT_DY
+    UNDO_OPEN_SWAP = UNDO_NEXT_SWAP
+    UNDO_OPEN_SLOT = UNDO_NEXT_SLOT
+
+    ` a white fish sets off from the fish that the move starts from. see THE WHITE FISH in fish_headers_undo.
+    undoFishSend(SELECTION_POS.x, SELECTION_POS.y)
+return
+
+
+` stop the move where it is, and put back the copy from before it, or as many more before that as were asked for.
+` frame_undo, and handle_combos (at _combos_stopped), come here.
+undo_cut_now:
+    UNDO_CUT = 0
+    gosub undo_stop_move
+
+    ` a move on its own can be made again by a redo. its white fish goes over to the redo side, as its pip, and the
+    ` copies after the one from before it, of moves that were taken back before it was made, are forgotten. see A
+    ` MOVE THAT WAS CUT OFF in fish_headers_undo.
+    undoCutBase = UNDO_AT
+    undoCutRedo = UNDO_OPEN_ONE
+    if UNDO_AT < 0 then undoCutRedo = 0
+    if undoCutRedo
+        if UNDO_NEWEST > UNDO_AT
+            for undoCutI = UNDO_AT + 1 to UNDO_NEWEST
+                forget pref snapshot "undo", undoSlot(undoCutI)
+            next
+            UNDO_NEWEST = UNDO_AT
+        endif
+        for undoCutI = 0 to UNDO_FISH_MAX - 1
+            undoCutMine = 0
+            if UNDO_FISH_STATE(undoCutI) = 1 and UNDO_FISH_KEPT(undoCutI) = 0 then undoCutMine = 1
+            if undoCutMine
+                undoPipJump(UNDO_FISH_X#(undoCutI), UNDO_FISH_Y#(undoCutI), 1)
+                UNDO_FISH_STATE(undoCutI) = 0
+                hide sprite UNDO_FISH_SPRITE(undoCutI)
+            endif
+        next
+        UNDO_VREDO_DX = UNDO_OPEN_DX
+        UNDO_VREDO_DY = UNDO_OPEN_DY
+        UNDO_VREDO_SWAP = UNDO_OPEN_SWAP
+        UNDO_VREDO_SLOT = UNDO_OPEN_SLOT
+    endif
+
+    ` the newest copy is the one from before the move that was stopped, so one press goes back to it
+    undoTo = UNDO_AT + 1
+    undoTo = undoTo - UNDO_WANT
+    UNDO_WANT = 0
+    if undoTo < UNDO_OLDEST then undoTo = UNDO_OLDEST
+    if undoTo > UNDO_AT then undoTo = UNDO_AT
+    UNDO_MOVE_OPEN = 0
+    UNDO_GO_TO = undoTo
+    gosub undo_go
+    if undoCutRedo
+        UNDO_VREDO_ON = 1
+        UNDO_VREDO_BASE = undoCutBase
+    endif
+    UNDO_OPEN_ONE = 0
+return
+
+
+` a redo of a move that was cut off: the board is back to the copy from before it, so the move is made again, from
+` where it was made. the streams are back where they were too, so it plays out the same (THE SAME FUTURE). its pip on
+` the redo side turns back into its white fish. see A MOVE THAT WAS CUT OFF in fish_headers_undo.
+undo_replay:
+    UNDO_VREDO_ON = 0
+    if REDO_PIPS_SHOWN > 0
+        UNDO_SEND_FROM_PIP = 1
+        UNDO_SEND_X# = undoPipAt(1, REDO_PIPS_SHOWN - 1)
+        UNDO_SEND_Y# = undoPipY()
+        REDO_PIPS_SHOWN = REDO_PIPS_SHOWN - 1
+    endif
+    undoReplaySlot = undoSlot(UNDO_AT)
+    SELECTION_POS.x = UNDO_CURSOR_X(undoReplaySlot)
+    SELECTION_POS.y = UNDO_CURSOR_Y(undoReplaySlot)
+    undoReplayDir as vec = {
+        x = UNDO_VREDO_DX,
+        y = UNDO_VREDO_DY
+    }
+    QUEUED_MOVES(QUEUED_MOVE_NUM) = {
+        dir = undoReplayDir
+        swap = UNDO_VREDO_SWAP,
+        moveBindingIndex = UNDO_VREDO_SLOT
+    }
+    QUEUED_MOVE_NUM = QUEUED_MOVE_NUM + 1
+    UNDO_REPLAYS = UNDO_REPLAYS + 1
+return
+
+
+` everything that a move leaves going, stopped. puzzle_stop_move does the same for a puzzle.
+undo_stop_move:
+    gosub clear_queued_moves
+    LIVE_MOVE_ACTIVE = 0
+    LIVE_MOVE_HOLD = 0
+    COMBO_PHASE = 0
+    REQUEST_COMBO_CHECK = 0
+    SEABED_COMBO = 0
+    TIDE_DAWN_UNTIL = 0
+    MOVE_CARD_SWAP = 0
+    BOTTLE_SWAP_A = -1
+    BOTTLE_SWAP_B = -1
+    for undoStopI = 0 to BUBBLED_MOMENT_MAX - 1
+        BUBBLED_MOMENT_CELL(undoStopI) = 0
+    next
+    set screen shake amount 0
+    set sfx volume SFX_SWAP, 0
+    set sfx volume SFX_DROP, 0
+    scale sprite SELECTION_SPRITE, CELL_SIZE, CELL_SIZE
+return
+
+
+` put the copy UNDO_GO_TO back, and load it, the way that Resume does. the bar of the round slides from
+` where it was to where it goes, instead of filling up again from nothing.
+undo_go:
+    ` the cue of a round that was won goes with it. see HOW FAR BACK.
+    gosub round_cue_end
+
+    undoBarWas# = tweenVal(SCORE_BAR.progressTweenId)
+
+    ` a white fish of a move that is being taken back pops where it is
+    undoFishPopAll()
+
+    ` the big moments that this game has had already are not new again (reset_game starts them over)
+    for undoI = 0 to TEACH_KINDS - 1
+        UNDO_TEACH(undoI) = TEACH_GAME(undoI)
+    next
+
+    undoSlotNow = undoSlot(UNDO_GO_TO)
+    undoPut = restore pref snapshot("undo", undoSlotNow)
+    UNDO_AT = UNDO_GO_TO
+
+    ` the cursor goes back to where it was when the copy was taken. the copy has it (UNDO_STASH), so it is there for
+    ` a copy that was kept over a restart, too. see KEPT OVER A RESTART.
+    undoGoX = get pref(UNDO_STASH, 0)
+    undoGoY = get pref(UNDO_STASH + 1, 0)
+    UNDO_CURSOR_X(undoSlotNow) = undoGoX
+    UNDO_CURSOR_Y(undoSlotNow) = undoGoY
+    undoGoNote = get pref(UNDO_STASH + 2, 0)
+    undoGoLast = get pref(UNDO_STASH + 3, 0)
+    undoGoPaid = get pref(UNDO_STASH + 4, 0)
+    begin pref batch
+    set pref SAVE_PREF + 11, undoGoX
+    set pref SAVE_PREF + 12, undoGoY
+    end pref batch
+
+    gosub reset_game
+    gosub load_game
+
+    for undoI = 0 to TEACH_KINDS - 1
+        TEACH_GAME(undoI) = UNDO_TEACH(undoI)
+    next
+
+    ` and the cheer is back on the note it was on
+    HOT_CHEER_NOTE = undoGoNote
+    HOT_CHEER_LAST_NOTE = undoGoLast
+    HOT_CHEER_LAST_PAID = undoGoPaid
+
+    ` a fish that was in the middle of popping, or falling, when the move was stopped is just there again
+    for undoI = 0 to CELL_COUNT - 1
+        CELLS(undoI).comboDownShift = 0
+        create basic tween CELLS(undoI).scaleWaveTweenId, 1, 1, 1, 0
+        show sprite CELLS(undoI).spriteId
+    next
+
+    ` the lists of the cards were faded in again by load_game. they never went away, so they are just there.
+    for undoI = 0 to PASSIVE_BINDINGS_LENGTH - 1
+        if PASSIVE_BINDINGS(undoI).assigned
+            create basic tween PASSIVE_BINDINGS(undoI).fadeTweenId, 1, 1, 1, 0
+        endif
+    next
+    for undoI = 0 to MOVE_SLOT_COUNT - 1
+        if MOVE_ABILITY_BINDINGS(undoI).assigned
+            create basic tween MOVE_ABILITY_BINDINGS(undoI).fadeTweenId, 1, 1, 1, 0
+        endif
+    next
+
+    if SCORE_BAR_HOLD = 0
+        create basic tween SCORE_BAR.progressTweenId, undoBarWas#, undoBarWas#, 1, 0
+        setProgressTween(SCORE_BAR, CURRENT_SCORE)
+    endif
+
+    ` the label over the board says nothing of a run of scoring that was taken back, and has nothing waiting to say
+    ` (Chris, 2026-11-20: "doing an undo/redo needs to reset the queue label state correctly")
+    comboLabelClear()
+    ` and the points that were floating up off of the fish, or flying to the bar, are gone at once (Chris,
+    ` 2026-11-20: "when we undo mid move resolve, all the floating score texts should instantly vanish")
+    scoreTextsClear()
+    CL_STREAK = 0
+    CL_FRESH = 0
+    CL_SHOWN_AT = 0
+    CL_LAST_LAND_MS = 0
+    CL_LAST_SHOWN = SCORE_SHOWN
+
+    UNDO_DONE = UNDO_DONE + 1
+    undoKeepWhere()
+    undoFlash()
+return
+
+
+` the flash fades. update_frame comes here on every frame, so it fades in the loops of handle_combos too.
+frame_undo_flash:
+    if UNDO_FLASH_SPRITE = 0 then return
+    undoFlashLeft# = tweenVal(UNDO_FLASH_TWEEN)
+    if undoFlashLeft# <= 0
+        hide sprite UNDO_FLASH_SPRITE
+    else
+        show sprite UNDO_FLASH_SPRITE
+        set sprite alpha UNDO_FLASH_SPRITE, undoFlashLeft#
+    endif
+
+    ` the afterburn: the picture hangs on, seen twice, and the two close in on each other as it fades. the screen
+    ` effect is told on every frame, so it is 0 again when it is over. see THE PICTURE in fish_headers_undo.
+    undoBurn# = 0
+    undoBurnApart# = 0
+    if UNDO_BURN_AT > 0
+        undoBurnAge# = game ms() - UNDO_BURN_AT
+        if undoBurnAge# < UNDO_BURN_MS#
+            undoBurnLeft# = 1 - undoBurnAge# / UNDO_BURN_MS#
+            undoBurn# = undoBurnLeft# * undoBurnLeft# * UNDO_BURN_SCALE#
+            undoBurnApart# = UNDO_BURN_APART# * undoBurnLeft# / WORLD_WIDTH
+        else
+            UNDO_BURN_AT = 0
+        endif
+    endif
+    set effect param float4 1, "Afterburn", undoBurn#, undoBurnApart#, undoBurnApart# * .35, 0
+
+    ` the sparks off of the undo hint, when a white fish goes in
+    gosub frame_undo_sparks
+return
+
+
+` the sparks fly out, fall a little, and fade
+frame_undo_sparks:
+    undoSparkNow = game ms()
+    for undoSparkI = 0 to UNDO_SPARK_MAX - 1
+        undoSparkId = UNDO_SPARK_SPRITE(undoSparkI)
+        if UNDO_SPARK_BORN(undoSparkI) > 0
+            undoSparkAge# = undoSparkNow - UNDO_SPARK_BORN(undoSparkI)
+            if undoSparkAge# >= UNDO_SPARK_MS#
+                UNDO_SPARK_BORN(undoSparkI) = 0
+                hide sprite undoSparkId
+            else
+                undoSparkT# = undoSparkAge# / 1000
+                undoSparkX# = UNDO_SPARK_X#(undoSparkI) + UNDO_SPARK_VX#(undoSparkI) * undoSparkT#
+                undoSparkY# = UNDO_SPARK_Y#(undoSparkI) + UNDO_SPARK_VY#(undoSparkI) * undoSparkT# + UNDO_SPARK_FALL# * undoSparkT# * undoSparkT#
+                undoSparkLeft# = 1 - undoSparkAge# / UNDO_SPARK_MS#
+                position sprite undoSparkId, undoSparkX#, undoSparkY#
+                set sprite alpha undoSparkId, 255 * undoSparkLeft#
+                show sprite undoSparkId
+            endif
+        else
+            hide sprite undoSparkId
+        endif
+    next
+return
+
+
+routines_undo_exit:
+
+
+` the picture is taken: the screen flashes white, and the shutter clicks. see THE PICTURE in fish_headers_undo.
+function undoFlash()
+    ` a run of undos close together goes softer, and bluer, each time: the flicker of a lot of them was too much
+    ` (Chris, 2026-11-20). a pause starts it over, white. see THE PICTURE in fish_headers_undo.
+    flashNow = game ms()
+    flashSince = flashNow - UNDO_LAST_FLASH_AT
+    if UNDO_LAST_FLASH_AT > 0 and flashSince < UNDO_RAPID_MS
+        UNDO_RAPID = UNDO_RAPID + 1
+    else
+        UNDO_RAPID = 0
+    endif
+    UNDO_LAST_FLASH_AT = flashNow
+    flashSoft# = UNDO_RAPID
+    flashSoft# = flashSoft# / UNDO_RAPID_STEPS
+    if flashSoft# > 1 then flashSoft# = 1
+    flashR = 255 + (UNDO_RAPID_R - 255) * flashSoft#
+    flashG = 255 + (UNDO_RAPID_G - 255) * flashSoft#
+    flashB = 255 + (UNDO_RAPID_B - 255) * flashSoft#
+    color sprite UNDO_FLASH_SPRITE, rgb(flashR, flashG, flashB, 255)
+    flashPeak# = UNDO_FLASH_PEAK * (1 - UNDO_RAPID_DIM# * flashSoft#)
+    create basic tween UNDO_FLASH_TWEEN, flashPeak#, 0, UNDO_FLASH_MS, 0
+    UNDO_BURN_AT = flashNow
+    UNDO_BURN_SCALE# = 1 - UNDO_RAPID_DIM# * flashSoft#
+    if UNDO_SFX > 0
+        set sfx volume UNDO_SFX, UNDO_SFX_VOL# * (1 - .4 * flashSoft#)
+        play sfx UNDO_SFX
+    endif
+endfunction
+
+
+` is this a game that keeps copies? see WHERE THERE IS NONE in fish_headers_undo.
+function undoKept()
+    kept = 1
+    if UNDO_ON = 0 then kept = 0
+    if DEMO_MODE then kept = 0
+    if TUTORIAL_STAGE > 0 then kept = 0
+    if PUZZLE_ON then kept = 0
+    keptHandsOff = steamDemoHandsOff()
+    if keptHandsOff then kept = 0
+endfunction kept
+
+
+` the loops of handle_combos call this on every frame: count the keys, and say in UNDO_CUT whether to stop where
+` they are, for an undo. see IT CUTS THROUGH in fish_headers_undo.
+function undoPollKeys()
+    UNDO_CUT = 0
+    if UNDO_ON = 0 then exitfunction
+    if PUZZLE_ON then exitfunction
+    if QB_PHASE > 0 then exitfunction
+    UNDO_KEYS_READ = 1
+    pollHeld = undoKeysRead()
+    UNDO_WANT = UNDO_WANT + pollHeld
+    if UNDO_WANT <= 0 then exitfunction
+    if UNDO_MOVE_OPEN = 0 then exitfunction
+    if UNDO_AT < 0 then exitfunction
+    pollKept = undoKept()
+    if pollKept then UNDO_CUT = 1
+endfunction
+
+
+` 1 when the undo key has something to take back: a copy before the one that the game is in, or a move that is
+` playing out. see THE HINT in fish_headers_undo.
+function undoCanUndo()
+    canUndo = 0
+    canUndoKept = undoKept()
+    if canUndoKept
+        if UNDO_AT > UNDO_OLDEST then canUndo = 1
+        if UNDO_MOVE_OPEN and UNDO_AT >= 0 then canUndo = 1
+    endif
+endfunction canUndo
+
+` 1 when the redo key has something to put back
+function undoCanRedo()
+    canRedo = 0
+    canRedoKept = undoKept()
+    if canRedoKept
+        if UNDO_NEWEST > UNDO_AT then canRedo = 1
+        canRedoCut = undoVirtualRedo()
+        if canRedoCut then canRedo = 1
+        if UNDO_MOVE_OPEN then canRedo = 0
+        if REQUEST_ABILITY_SELECTION then canRedo = 0
+    endif
+endfunction canRedo
+
+` the color of the undo hint: warm, and pulsing, while a move is not kept yet, and white for a moment when it
+` is. frame_hints calls this on every frame. see A MOVE THAT IS NOT KEPT YET in fish_headers_undo.
+function undoHintColor()
+    colorText = HINT_PART_TEXTS(5)
+    if colorText = 0 then exitfunction
+    colorR = 64
+    colorG = 128
+    colorB = 255
+    if UNDO_MOVE_OPEN
+        ` a softer glow than it was (Chris, 2026-11-20: "the color is moving a lot while we are mid score resolve"):
+        ` a brighter blue, breathing slowly. the white is for when the fish goes in.
+        colorPulse# = (sin(game ms() * .005) + 1) / 2 `sin takes radians: about one breath a second
+        colorR = 110 + colorPulse# * 30
+        colorG = 170 + colorPulse# * 25
+        colorB = 255
+    else
+        colorSince = game ms() - UNDO_KEPT_AT
+        if UNDO_KEPT_AT > 0 and colorSince < UNDO_KEPT_FLASH_MS
+            colorLeft# = UNDO_KEPT_FLASH_MS - colorSince
+            colorSpan# = UNDO_KEPT_FLASH_MS
+            colorLeft# = colorLeft# / colorSpan#
+            colorR = 64 + colorLeft# * 191
+            colorG = 128 + colorLeft# * 127
+            colorB = 255
+        endif
+    endif
+    color text colorText, rgb(colorR, colorG, colorB, 140)
+endfunction
+
+
+` take a copy into a slot, with what it keeps for itself: where the cursor is, and the cheer's note (UNDO_STASH).
+` see KEPT OVER A RESTART in fish_headers_undo.
+function undoTake(takeSlot)
+    begin pref batch
+    set pref UNDO_STASH, SELECTION_POS.x
+    set pref UNDO_STASH + 1, SELECTION_POS.y
+    set pref UNDO_STASH + 2, HOT_CHEER_NOTE
+    set pref UNDO_STASH + 3, HOT_CHEER_LAST_NOTE
+    set pref UNDO_STASH + 4, HOT_CHEER_LAST_PAID
+    end pref batch
+    take pref snapshot "undo", takeSlot
+    UNDO_CURSOR_X(takeSlot) = SELECTION_POS.x
+    UNDO_CURSOR_Y(takeSlot) = SELECTION_POS.y
+endfunction
+
+
+` where the game is in the copies, kept in the preferences, so that Resume can find its way back into them. see KEPT
+` OVER A RESTART in fish_headers_undo.
+function undoKeepWhere()
+    whereKept = undoKept()
+    if whereKept
+        begin pref batch
+        set pref UNDO_KEPT_PREF, 1 + UNDO_KEPT_VERSION
+        set pref UNDO_KEPT_PREF + 1, UNDO_OLDEST
+        set pref UNDO_KEPT_PREF + 2, UNDO_NEWEST
+        set pref UNDO_KEPT_PREF + 3, UNDO_AT
+        set pref UNDO_KEPT_PREF + 4, UNDO_ROUND
+        set pref UNDO_KEPT_PREF + 5, GAME_RULES_VERSION
+        end pref batch
+    endif
+endfunction
+
+
+` Resume has just loaded the saved game: find the copies that were kept with it, if they are all there, and of the
+` same rules. the saved game is then saved again (menu_resume_game), and undoCapture forgets them if the copy that the
+` game was at is not the game that was loaded. see KEPT OVER A RESTART in fish_headers_undo.
+function undoResume()
+    UNDO_WANT = 0
+    UNDO_MOVE_OPEN = 0
+    UNDO_CUT = 0
+    UNDO_VREDO_ON = 0
+    UNDO_OPEN_ONE = 0
+    resumeOk = undoKept()
+    ` a game that keeps no copies leaves the ones on file alone: they may be the full game's (THE SAVE IS SHARED)
+    if resumeOk = 0
+        UNDO_OLDEST = 0
+        UNDO_NEWEST = -1
+        UNDO_AT = -1
+        UNDO_ROUND = -1
+        exitfunction
+    endif
+
+    resumeMark = get pref(UNDO_KEPT_PREF, 0)
+    resumeRules = get pref(UNDO_KEPT_PREF + 5, 0)
+    if resumeMark <> 1 + UNDO_KEPT_VERSION then resumeOk = 0
+    if resumeRules <> GAME_RULES_VERSION then resumeOk = 0
+    resumeOldest = get pref(UNDO_KEPT_PREF + 1, 0)
+    resumeNewest = get pref(UNDO_KEPT_PREF + 2, -1)
+    resumeAt = get pref(UNDO_KEPT_PREF + 3, -1)
+    resumeRound = get pref(UNDO_KEPT_PREF + 4, -1)
+    if resumeAt < resumeOldest or resumeAt > resumeNewest then resumeOk = 0
+    if resumeOldest < 0 then resumeOk = 0
+    resumeSpan = resumeNewest - resumeOldest
+    if resumeSpan >= UNDO_MAX then resumeOk = 0
+
+    ` a copy that is missing cuts the line there: the ones before it on the undo side, or after it on the redo side,
+    ` cannot be got to. the one that the game is at has to be there.
+    if resumeOk
+        resumeHas = pref snapshot exists("undo", undoSlot(resumeAt))
+        if resumeHas = 0 then resumeOk = 0
+    endif
+    if resumeOk
+        resumeI = resumeAt - 1
+        while resumeI >= resumeOldest
+            resumeHas = pref snapshot exists("undo", undoSlot(resumeI))
+            if resumeHas = 0
+                resumeOldest = resumeI + 1
+                resumeI = -1
+            endif
+            resumeI = resumeI - 1
+        endwhile
+        resumeI = resumeAt + 1
+        while resumeI <= resumeNewest
+            resumeHas = pref snapshot exists("undo", undoSlot(resumeI))
+            if resumeHas = 0
+                resumeNewest = resumeI - 1
+            endif
+            resumeI = resumeI + 1
+        endwhile
+    endif
+
+    if resumeOk
+        UNDO_OLDEST = resumeOldest
+        UNDO_NEWEST = resumeNewest
+        UNDO_AT = resumeAt
+        UNDO_ROUND = resumeRound
+        UNDO_PIPS_SHOWN = 0
+        REDO_PIPS_SHOWN = 0
+    else
+        undoForget()
+        UNDO_ROUND = -1
+    endif
+endfunction
+
+
+` the slot that the copy with a number is kept in
+function undoSlot(undoNumber)
+    slot = undoNumber mod UNDO_MAX
+endfunction slot
+
+
+` forget every copy. the next one taken is the first of the round.
+function undoForget()
+    forget pref snapshots "undo"
+    UNDO_OLDEST = 0
+    UNDO_NEWEST = -1
+    UNDO_AT = -1
+    UNDO_WANT = 0
+    UNDO_MOVE_OPEN = 0
+    UNDO_CUT = 0
+    UNDO_VREDO_ON = 0
+    UNDO_OPEN_ONE = 0
+    undoFishPopAll()
+    undoKeepWhere()
+endfunction
+
+
+` 1 when a redo can make again a move that an undo cut off: it is the move after the newest copy, and the game is
+` at that copy or before it. see A MOVE THAT WAS CUT OFF in fish_headers_undo.
+function undoVirtualRedo()
+    vredoOk = 0
+    if UNDO_VREDO_ON and UNDO_AT >= 0
+        if UNDO_NEWEST = UNDO_VREDO_BASE then vredoOk = 1
+    endif
+    if UNDO_MOVE_OPEN then vredoOk = 0
+    vredoKept = undoKept()
+    if vredoKept = 0 then vredoOk = 0
+endfunction vredoOk
+
+
+` the game has just been saved: keep a copy of it, unless it is the same as the copy that the game is in.
+` save_game calls this. see WHEN A COPY IS TAKEN in fish_headers_undo.
+function undoCapture()
+    if UNDO_ON = 0 then exitfunction
+    captureKept = undoKept()
+    if captureKept = 0 then exitfunction
+
+    ` a new round is a wall: once the upgrade is picked, the moves before it are gone. the round is counted when it
+    ` is won, but while its upgrade waits it is not a wall yet: that copy is kept, so that the upgrade screen can take
+    ` the move that won it back, and a redo can bring the screen up again. see HOW FAR BACK, and THE UPGRADE SCREEN.
+    captureWall = 0
+    if CURRENT_ROUND <> UNDO_ROUND and REQUEST_ABILITY_SELECTION = 0 then captureWall = 1
+    if captureWall
+        undoRedoScatter()
+        undoForget()
+        UNDO_ROUND = CURRENT_ROUND
+    endif
+
+    take pref snapshot "undo", UNDO_SCRATCH
+    if UNDO_AT >= 0
+        captureAtSlot = undoSlot(UNDO_AT)
+        captureSame = pref snapshots same("undo", UNDO_SCRATCH, captureAtSlot)
+        if captureSame
+            ` the same board. if a move is about to start from it, it starts from where the cursor is now.
+            if UNDO_BEFORE
+                ` taken again, so that it has what a copy does not compare: the song being walked (coralSave)
+                undoTake(captureAtSlot)
+            endif
+            ` Resume found the game it loaded in the copies that were kept: they stay. see KEPT OVER A RESTART.
+            if UNDO_RESUMING
+                undoKeepWhere()
+            endif
+            exitfunction
+        endif
+    endif
+
+    ` Resume loaded a game that is not the copy that the kept ones were at, so they are not of it. it starts over.
+    if UNDO_RESUMING
+        undoForget()
+        UNDO_ROUND = CURRENT_ROUND
+    endif
+
+    ` the move that waits on the redo side, made again by hand: it is the redo, and the rest of them stay. see A NEW
+    ` MOVE FORGETS THE REDO.
+    if UNDO_NEWEST > UNDO_AT
+        captureNextSlot = undoSlot(UNDO_AT + 1)
+        captureNext = pref snapshots same("undo", UNDO_SCRATCH, captureNextSlot)
+        if captureNext
+            UNDO_AT = UNDO_AT + 1
+            undoTake(captureNextSlot)
+            undoKeepWhere()
+            exitfunction
+        endif
+    endif
+
+    ` a new move. whatever had been taken back is gone, and so is a move that was cut off. their pips pop back into
+    ` ghosts, and swim away. see A NEW MOVE FORGETS THE REDO.
+    captureScatter = undoVirtualRedo()
+    if UNDO_NEWEST > UNDO_AT then captureScatter = 1
+    if captureScatter
+        undoRedoScatter()
+    endif
+    UNDO_VREDO_ON = 0
+    if UNDO_NEWEST > UNDO_AT
+        for captureI = UNDO_AT + 1 to UNDO_NEWEST
+            forget pref snapshot "undo", undoSlot(captureI)
+        next
+    endif
+    UNDO_AT = UNDO_AT + 1
+    UNDO_NEWEST = UNDO_AT
+    captureNewSlot = undoSlot(UNDO_AT)
+    undoTake(captureNewSlot)
+
+    ` a step that came without a swap, that no white fish is bringing (a walk that broke the streak): one comes for it
+    ` now. see THE WHITE FISH in fish_headers_undo.
+    if UNDO_BEFORE = 0 and UNDO_AT > UNDO_OLDEST
+        captureFishOut = undoFishOut()
+        if captureFishOut = 0
+            undoFishRush(SELECTION_POS.x, SELECTION_POS.y)
+        endif
+    endif
+
+    ` only so many are kept. the oldest goes, to make room.
+    captureSpan = UNDO_NEWEST + 1
+    captureSpan = captureSpan - UNDO_OLDEST
+    if captureSpan > UNDO_MAX
+        UNDO_OLDEST = UNDO_OLDEST + 1
+    endif
+    undoKeepWhere()
+endfunction
+
+
+` THE WHITE FISH, and THE PIPS. see fish_headers_undo.
+
+` a pip, made once, hidden
+function undoPipMake(pipTint)
+    pipMade = 0
+    reserve sprite id(pipMade)
+    sprite pipMade, -100, -100, TEX_PIXEL
+    set sprite offset pipMade, .5, .5
+    size sprite pipMade, UNDO_PIP_SIZE, UNDO_PIP_SIZE
+    color sprite pipMade, pipTint
+    order sprite pipMade, ORDER_HUD_TEXT
+    hide sprite pipMade
+endfunction pipMade
+
+
+` how wide the picture of a key is, with the space after it, at the size of the hints: where the first letter of a
+` hint starts. `measureIcon` is 0 for {undo}, 1 for {redo} and 2 for {info}. frame_hints asks on every frame, since the
+` pictures change with what is being played with. the words are the same in every language, so they are not looked up.
+function hintIconWidth(measureIcon)
+    measureW# = 0
+    if HINT_MEASURE_TEXT > 0
+        if measureIcon = 0 then set text HINT_MEASURE_TEXT, "{undo} x"
+        if measureIcon = 1 then set text HINT_MEASURE_TEXT, "{redo} x"
+        if measureIcon = 2 then set text HINT_MEASURE_TEXT, "{info} x"
+        measureWith# = get text size x(HINT_MEASURE_TEXT)
+        set text HINT_MEASURE_TEXT, "x"
+        measureX# = get text size x(HINT_MEASURE_TEXT)
+        measureW# = measureWith# - measureX#
+    endif
+endfunction measureW#
+
+
+` a move starts from the fish in this cell: a white fish of it sets off for its pip
+function undoFishSend(sendX, sendY)
+    sendSlot = undoFishMake(sendX, sendY)
+    if sendSlot < 0 then exitfunction
+    UNDO_FISH_STATE(sendSlot) = 1
+    UNDO_FISH_PIPS(sendSlot) = undoPipsTarget()
+endfunction
+
+
+` a step was kept that came without a swap (a walk that broke the streak): a white fish of the fish under the cursor
+` goes straight to its pip
+function undoFishRush(rushX, rushY)
+    rushSlot = undoFishMake(rushX, rushY)
+    if rushSlot < 0 then exitfunction
+    UNDO_FISH_STATE(rushSlot) = 2
+    UNDO_FISH_PIPS(rushSlot) = -1
+    UNDO_FISH_DART_MS(rushSlot) = UNDO_FISH_RUSH
+    UNDO_FISH_AT_X#(rushSlot) = UNDO_FISH_X#(rushSlot)
+    UNDO_FISH_AT_Y#(rushSlot) = UNDO_FISH_Y#(rushSlot)
+endfunction
+
+
+` a white fish of the fish in a cell, ready to go. it says the slot, or -1 when there is no fish there.
+function undoFishMake(makeX, makeY)
+    makeSlot = -1
+    makeTex = 0
+    makeOk = 1
+    if UNDO_FISH_FX = 0 then makeOk = 0
+    if makeX < 0 or makeY < 0 then makeOk = 0
+    if makeX >= CELL_COLUMN_COUNT or makeY >= CELL_ROW_COUNT then makeOk = 0
+    if makeOk then makeTex = CELLS(makeY * CELL_COLUMN_COUNT + makeX).value
+    if makeTex <= 0 then makeOk = 0
+    if makeOk
+        ` a slot that is free, or else the first
+        for makeI = 0 to UNDO_FISH_MAX - 1
+            if makeSlot < 0 and UNDO_FISH_STATE(makeI) = 0 then makeSlot = makeI
+        next
+        if makeSlot < 0 then makeSlot = 0
+
+        makeNow = game ms()
+        UNDO_FISH_BORN(makeSlot) = makeNow
+        UNDO_FISH_STATE_AT(makeSlot) = makeNow
+        UNDO_FISH_FROM_X#(makeSlot) = getCellX(makeX)
+        UNDO_FISH_FROM_Y#(makeSlot) = getCellY(makeY)
+        UNDO_FISH_X#(makeSlot) = UNDO_FISH_FROM_X#(makeSlot)
+        UNDO_FISH_Y#(makeSlot) = UNDO_FISH_FROM_Y#(makeSlot)
+        UNDO_FISH_DART_MS(makeSlot) = UNDO_FISH_DART
+        ` it sets off any way at all, and as often as not straight up off of the cursor, before it turns and swims
+        ` down. rnd, not a stream: it is only how it looks.
+        makeAng# = rnd(628) * .01
+        makeUp = rnd(2)
+        if makeUp = 0
+            makeAng# = -1.5708 + (rnd(100) - 50) * .016
+        endif
+        makeLen# = UNDO_FISH_LAUNCH_MIN + rnd(UNDO_FISH_LAUNCH_MORE)
+        UNDO_FISH_LAUNCH_X#(makeSlot) = cos(makeAng#) * makeLen#
+        UNDO_FISH_LAUNCH_Y#(makeSlot) = sin(makeAng#) * makeLen#
+        UNDO_FISH_SWAY_X#(makeSlot) = rnd(UNDO_FISH_SWAY * 2 + 1) - UNDO_FISH_SWAY
+        ` set off away from where it waits (up, mostly), it goes round the cursor, on the side it leans to
+        UNDO_FISH_SIDE(makeSlot) = 0
+        makeToX# = (HINT_LETTER_X#(5) + UNDO_FISH_WAIT_RIGHT) - UNDO_FISH_FROM_X#(makeSlot)
+        makeToY# = HINT_TOP_Y# - UNDO_FISH_FROM_Y#(makeSlot)
+        makeToLen# = sqrt(makeToX# * makeToX# + makeToY# * makeToY#)
+        if makeToLen# > 1
+            makeAlong# = (UNDO_FISH_LAUNCH_X#(makeSlot) * makeToX# + UNDO_FISH_LAUNCH_Y#(makeSlot) * makeToY#) / (makeLen# * makeToLen#)
+            if makeAlong# < .3
+                makeLean# = UNDO_FISH_LAUNCH_Y#(makeSlot) * makeToX# - UNDO_FISH_LAUNCH_X#(makeSlot) * makeToY#
+                UNDO_FISH_SIDE(makeSlot) = 1
+                if makeLean# < 0 then UNDO_FISH_SIDE(makeSlot) = -1
+                makeLeanAbs# = makeLean#
+                if makeLeanAbs# < 0 then makeLeanAbs# = 0 - makeLeanAbs#
+                makeCoin = rnd(2)
+                if makeLeanAbs# < makeLen# * makeToLen# * .1 then UNDO_FISH_SIDE(makeSlot) = makeCoin * 2 - 1
+            endif
+        endif
+
+        UNDO_FISH_KEPT(makeSlot) = 0
+
+        ` a redo of a move that was cut off: the fish comes out of its pip on the redo side, on an arc
+        UNDO_FISH_ARC(makeSlot) = 0
+        if UNDO_SEND_FROM_PIP
+            UNDO_SEND_FROM_PIP = 0
+            UNDO_FISH_ARC(makeSlot) = 1
+            UNDO_FISH_FROM_X#(makeSlot) = UNDO_SEND_X#
+            UNDO_FISH_FROM_Y#(makeSlot) = UNDO_SEND_Y#
+            UNDO_FISH_X#(makeSlot) = UNDO_SEND_X#
+            UNDO_FISH_Y#(makeSlot) = UNDO_SEND_Y#
+        endif
+        UNDO_FISH_HEAD(makeSlot) = 1
+        if UNDO_FISH_FROM_X#(makeSlot) > HINT_LETTER_X#(5) then UNDO_FISH_HEAD(makeSlot) = -1
+        makeSprite = UNDO_FISH_SPRITE(makeSlot)
+        sprite makeSprite, UNDO_FISH_X#(makeSlot), UNDO_FISH_Y#(makeSlot), makeTex
+        set sprite offset makeSprite, .5, .5
+        size sprite makeSprite, 1, 1
+        color sprite makeSprite, rgb(255, 255, 255)
+        set sprite alpha makeSprite, 0
+        rotate sprite makeSprite, 0
+        show sprite makeSprite
+    endif
+endfunction makeSlot
+
+
+` 1 while a white fish is on its way to a pip
+function undoFishOut()
+    fishOut = 0
+    for fishOutI = 0 to UNDO_FISH_MAX - 1
+        if UNDO_FISH_STATE(fishOutI) = 1 or UNDO_FISH_STATE(fishOutI) = 2 then fishOut = 1
+    next
+endfunction fishOut
+
+
+` the move is kept: a fish that waits darts into its pip. 1 when there was one to go.
+function undoFishKept()
+    keptAny = 0
+    keptNow = game ms()
+    for keptI = 0 to UNDO_FISH_MAX - 1
+        ` it finishes its swim first, however soon the move was kept, and then darts in. see undoPipsStep.
+        if UNDO_FISH_STATE(keptI) = 1
+            UNDO_FISH_KEPT(keptI) = 1
+            keptAny = 1
+        endif
+    next
+endfunction keptAny
+
+
+` every white fish that is out pops where it is: its move was taken back, or the round is over
+function undoFishPopAll()
+    if UNDO_FISH_FX = 0 then exitfunction
+    for popAllI = 0 to UNDO_FISH_MAX - 1
+        if UNDO_FISH_STATE(popAllI) = 1 or UNDO_FISH_STATE(popAllI) = 2
+            spawnBubbles(UNDO_FISH_X#(popAllI), UNDO_FISH_Y#(popAllI), 4, 4, 0, rgb(255, 255, 255))
+        endif
+        ` the ones swimming away from the redo side go on swimming
+        if UNDO_FISH_STATE(popAllI) <> 4
+            UNDO_FISH_STATE(popAllI) = 0
+            hide sprite UNDO_FISH_SPRITE(popAllI)
+        endif
+    next
+endfunction
+
+
+` how many pips the undo side should have: the steps that can be taken back
+function undoPipsTarget()
+    pipsWant = 0
+    if UNDO_AT > UNDO_OLDEST then pipsWant = UNDO_AT - UNDO_OLDEST
+    pipsKept = undoKept()
+    if pipsKept = 0 then pipsWant = 0
+endfunction pipsWant
+
+` and the redo side: the steps that can be put back
+function redoPipsTarget()
+    redoWant = 0
+    if UNDO_NEWEST > UNDO_AT and UNDO_AT >= 0 then redoWant = UNDO_NEWEST - UNDO_AT
+    redoCutOff = undoVirtualRedo()
+    redoWant = redoWant + redoCutOff
+    redoKept = undoKept()
+    if redoKept = 0 then redoWant = 0
+endfunction redoWant
+
+
+` how far the line of a side should be scrolled, in pips, when it has this many
+function undoPipOffWant(offCount)
+    offWant = offCount - UNDO_PIP_LINE
+    if offWant < 0 then offWant = 0
+endfunction offWant
+
+
+` where pip number pipN of a side sits, across. its line starts at pipAnchorX# and goes the way of pipDir: the undo
+` side and the lights start over the first letter of their hint and go right (1), and the redo side starts over the
+` last letter of its hint and goes left (-1), so that a pip that comes over has room at its near end. the line has
+` scrolled pipOff# pips along, and is squeezed toward its start by pipSqueeze#, to make room for a pip that is coming.
+function undoPipX(pipAnchorX#, pipN, pipOff#, pipDir, pipSqueeze#)
+    pipHalf# = UNDO_PIP_SIZE
+    pipHalf# = pipHalf# / 2
+    pipGap# = UNDO_PIP_GAP * (1 - pipSqueeze# * UNDO_PIP_SQUEEZE_BY#)
+    pipAlong# = pipHalf# + (pipN - pipOff#) * pipGap#
+    pipXAt# = pipAnchorX# + pipAlong# * pipDir
+endfunction pipXAt#
+
+` where a side's line starts, and which way it goes: 0 undo, 1 redo, 2 the lights
+function undoPipAnchor(anchorSide)
+    anchorX# = HINT_LETTER_X#(5)
+    if anchorSide = 1 then anchorX# = HINT_RIGHT_X#(6)
+    if anchorSide = 2 then anchorX# = HINT_LETTER_X#(2)
+endfunction anchorX#
+
+function undoPipDir(dirSide)
+    dirWay = 1
+    if dirSide = 1 then dirWay = -1
+endfunction dirWay
+
+` where pip number n of a side is drawn now
+function undoPipAt(atSide, atN)
+    atX# = undoPipX(undoPipAnchor(atSide), atN, UNDO_PIP_OFF#(atSide), undoPipDir(atSide), UNDO_PIP_SQUEEZE#(atSide))
+endfunction atX#
+
+` where the next pip of a side will be, once it has one more: the line has scrolled for it, and is not squeezed
+function undoPipLandX(landSide, landN)
+    landOff# = undoPipOffWant(landN + 1)
+    landX# = undoPipX(undoPipAnchor(landSide), landN, landOff#, undoPipDir(landSide), 0)
+endfunction landX#
+
+` and how high: one line, just over the hint
+function undoPipY()
+    pipYAt# = HINT_TOP_Y# - UNDO_PIP_ABOVE
+endfunction pipYAt#
+
+
+` where the next pip of the undo side will land, for the fish to aim at: the end of the line, once it has one more
+function undoPipNextX()
+    nextX# = undoPipLandX(0, UNDO_PIPS_SHOWN)
+endfunction nextX#
+
+
+` a pip jumps from one side to the other: to the redo side for an undo (toRedo 1), and back for a redo
+function undoPipJump(jumpFromX#, jumpFromY#, toRedo)
+    jumpSlot = -1
+    for jumpI = 0 to UNDO_JUMP_MAX - 1
+        if jumpSlot < 0 and UNDO_JUMP_BORN(jumpI) = 0 then jumpSlot = jumpI
+    next
+    if jumpSlot < 0
+        ` too many at once: it is just there
+        if toRedo
+            REDO_PIPS_SHOWN = REDO_PIPS_SHOWN + 1
+        else
+            UNDO_PIPS_SHOWN = UNDO_PIPS_SHOWN + 1
+        endif
+        exitfunction
+    endif
+    UNDO_JUMP_BORN(jumpSlot) = game ms()
+    UNDO_JUMP_FROM_X#(jumpSlot) = jumpFromX#
+    UNDO_JUMP_FROM_Y#(jumpSlot) = jumpFromY#
+    UNDO_JUMP_TO_REDO(jumpSlot) = toRedo
+endfunction
+
+
+` how many pips are jumping to one side
+function undoJumpsTo(jumpsToRedo)
+    jumpsN = 0
+    for jumpsI = 0 to UNDO_JUMP_MAX - 1
+        if UNDO_JUMP_BORN(jumpsI) > 0 and UNDO_JUMP_TO_REDO(jumpsI) = jumpsToRedo then jumpsN = jumpsN + 1
+    next
+endfunction jumpsN
+
+
+` the pip sprite number n of a side: 0 undo, 1 redo, 2 the angler's lights
+function undoPipSprite(pipSide, pipN)
+    pipId = UNDO_PIP_SPRITE(pipN)
+    if pipSide = 1 then pipId = REDO_PIP_SPRITE(pipN)
+    if pipSide = 2 then pipId = INFO_PIP_SPRITE(pipN)
+endfunction pipId
+
+
+` the line of a side scrolls toward where it should be
+function undoPipScroll(scrollSide, scrollCount, scrollStep#)
+    scrollWant# = undoPipOffWant(scrollCount)
+    scrollAt# = UNDO_PIP_OFF#(scrollSide)
+    if scrollAt# < scrollWant#
+        scrollAt# = scrollAt# + scrollStep#
+        if scrollAt# > scrollWant# then scrollAt# = scrollWant#
+    endif
+    if scrollAt# > scrollWant#
+        scrollAt# = scrollAt# - scrollStep#
+        if scrollAt# < scrollWant# then scrollAt# = scrollWant#
+    endif
+    UNDO_PIP_OFF#(scrollSide) = scrollAt#
+endfunction
+
+
+` draw the line of pips of a side. the ones that have scrolled off of the left end fade out, and the oldest few that
+` are still in the line are fainter, to say there are more. the newest bounces, from the hit of its white fish.
+function undoPipsDraw(drawSide, drawCount, drawPopTween, drawSeen#)
+    drawOff# = UNDO_PIP_OFF#(drawSide)
+    drawFirst = drawOff#
+    drawFirst = drawFirst - 1
+    if drawFirst < 0 then drawFirst = 0
+    drawFaint# = drawOff#
+    if drawFaint# > 1 then drawFaint# = 1
+
+    ` the bounce: squashed wide at the hit, then tall, then settling
+    drawPop# = tweenVal(drawPopTween)
+    drawPhase# = 1 - drawPop#
+    drawWobble# = drawPop# * drawPop# * cos(drawPhase# * 9.42)
+    drawPopW# = 1 + drawWobble# * 1.1
+    drawPopH# = 1 - drawWobble# * .55
+
+    for drawI = 0 to UNDO_PIP_DRAW - 1
+        drawId = undoPipSprite(drawSide, drawI)
+        drawN = drawFirst + drawI
+        if drawN < drawCount and drawSeen# > 0
+            drawP# = drawN - drawOff#
+            drawA# = drawP# + 1
+            if drawA# > 1 then drawA# = 1
+            if drawA# < 0 then drawA# = 0
+            drawOld# = (drawP# + 1) / 3
+            if drawOld# > 1 then drawOld# = 1
+            if drawOld# < 0 then drawOld# = 0
+            drawA# = drawA# * ((1 - drawFaint#) + drawFaint# * drawOld#)
+            drawW# = UNDO_PIP_SIZE
+            drawH# = UNDO_PIP_SIZE
+            if drawN = drawCount - 1
+                drawW# = UNDO_PIP_SIZE * drawPopW#
+                drawH# = UNDO_PIP_SIZE * drawPopH#
+            endif
+            ` a - b + c comes out as a - (b + c): the squash sits on the line, so its middle goes down by half of it
+            drawY# = undoPipY()
+            drawSag# = (UNDO_PIP_SIZE - drawH#) / 2
+            position sprite drawId, undoPipAt(drawSide, drawN), drawY# + drawSag#
+            size sprite drawId, drawW#, drawH#
+            set sprite alpha drawId, 230 * drawSeen# * drawA#
+            if drawA# > 0
+                show sprite drawId
+            else
+                hide sprite drawId
+            endif
+        else
+            hide sprite drawId
+        endif
+    next
+endfunction
+
+
+` every frame, from frame_hints, once the hints are laid out: the white fish swim, and the pips are counted and drawn
+function undoPipsStep()
+    if UNDO_FISH_FX = 0 then exitfunction
+    stepNow = game ms()
+    stepElapsed# = stepNow - UNDO_PIP_LAST_MS
+    UNDO_PIP_LAST_MS = stepNow
+    if stepElapsed# > 50 then stepElapsed# = 50
+    if stepElapsed# < 0 then stepElapsed# = 0
+
+    ` the hints fade under the menus, and so do the pips and the fish. a dim hint still shows its pips in full.
+    stepSeen5# = 0
+    stepSeen6# = 0
+    if HINT_PART_ALPHA#(5) > 0 then stepSeen5# = 1
+    if HINT_PART_ALPHA#(6) > 0 then stepSeen6# = 1
+    stepSeen2# = HINT_PART_ALPHA#(2) / HINT_PART_SHOWN_ALPHA
+    if stepSeen2# > 1 then stepSeen2# = 1
+    ` none in the tutorial (Chris, 2026-11-20: "I see pips during 'this is a match 3 game'"), nor while the hints are put away
+    if TUTORIAL_STAGE > 0 then stepSeen2# = 0
+    if HINT_VISIBLE = 0 or HINT_GAME_ON = 0
+        stepSeen2# = 0
+        stepSeen5# = 0
+        stepSeen6# = 0
+    endif
+
+    ` the fish. each one aims at the very spot of the next pip of the undo side, and waits a little over and to the right
+    ` of it, as if waiting to warp in (Chris, 2026-11-20).
+    stepPipX# = undoPipNextX()
+    stepPipY# = undoPipY()
+    stepWaitX# = stepPipX# + UNDO_FISH_WAIT_RIGHT
+    stepWaitY# = stepPipY# - UNDO_FISH_WAIT_ABOVE
+    stepSqueeze0 = 0
+    stepFishArt# = CELL_ART_SIZE * UNDO_FISH_SIZE#
+    stepGlow# = .75 + sin(stepNow * .005) * .25
+    for stepI = 0 to UNDO_FISH_MAX - 1
+        stepState = UNDO_FISH_STATE(stepI)
+        if stepState > 0
+            stepSprite = UNDO_FISH_SPRITE(stepI)
+            stepWas# = UNDO_FISH_X#(stepI)
+            stepWhite# = 0
+            stepW# = stepFishArt#
+            stepH# = stepFishArt#
+            stepAlpha# = 255
+            stepTurn# = 0
+            stepSince# = stepNow - UNDO_FISH_STATE_AT(stepI)
+
+            if stepState = 1
+                ` it takes its time to get where it waits, about a second, gently at both ends, and then waits there,
+                ` swimming on the spot (Chris, 2026-11-20: "maybe the path takes about 1 second")
+                stepAge# = stepNow - UNDO_FISH_BORN(stepI)
+                stepT# = stepAge# / UNDO_FISH_SWIM_MS#
+                if stepT# > 1 then stepT# = 1
+                stepP# = stepT# * stepT# * (3 - 2 * stepT#)
+                stepQ# = 1 - stepP#
+                ` the way is a curve with four points: where it started, where its launch takes it (any way at all, and
+                ` often up off of the cursor first: see undoFishMake), a point over where it waits, and where it waits.
+                ` it is in no hurry: the hint shows the move that is not kept yet (Chris, 2026-11-20).
+                stepC1X# = UNDO_FISH_FROM_X#(stepI) + UNDO_FISH_LAUNCH_X#(stepI)
+                stepC1Y# = UNDO_FISH_FROM_Y#(stepI) + UNDO_FISH_LAUNCH_Y#(stepI)
+                stepC2X# = stepWaitX# + UNDO_FISH_SWAY_X#(stepI)
+                stepC2Y# = stepWaitY# - UNDO_FISH_DROP_IN
+                if UNDO_FISH_ARC(stepI)
+                    stepC1X# = UNDO_FISH_FROM_X#(stepI)
+                    stepC1Y# = UNDO_FISH_FROM_Y#(stepI) - UNDO_JUMP_ARC * 2
+                    stepC2X# = stepWaitX#
+                    stepC2Y# = stepWaitY# - UNDO_JUMP_ARC * 2
+                endif
+                stepA0X# = UNDO_FISH_FROM_X#(stepI)
+                stepA0Y# = UNDO_FISH_FROM_Y#(stepI)
+                stepA3X# = stepWaitX#
+                stepA3Y# = stepWaitY#
+                stepU# = stepP#
+                if UNDO_FISH_SIDE(stepI) <> 0 and UNDO_FISH_ARC(stepI) = 0
+                    ` it set off away from where it waits, so it goes round the cursor: two curves. the first goes from
+                    ` its launch, round to a point out to the side of the cursor, heading for where it waits; the second
+                    ` comes on from there, and down to where it waits. they meet going the same way, at the same speed.
+                    stepToX# = stepWaitX# - stepA0X#
+                    stepToY# = stepWaitY# - stepA0Y#
+                    stepToLen# = sqrt(stepToX# * stepToX# + stepToY# * stepToY#)
+                    if stepToLen# < 1 then stepToLen# = 1
+                    stepDirX# = stepToX# / stepToLen#
+                    stepDirY# = stepToY# / stepToLen#
+                    stepRound# = CELL_SIZE * UNDO_FISH_AROUND#
+                    stepSide# = UNDO_FISH_SIDE(stepI)
+                    stepMidX# = stepA0X# + (0 - stepDirY#) * stepSide# * stepRound# + stepDirX# * stepRound# * .3
+                    stepMidY# = stepA0Y# + stepDirX# * stepSide# * stepRound# + stepDirY# * stepRound# * .3
+                    stepLaunchLen# = sqrt(UNDO_FISH_LAUNCH_X#(stepI) * UNDO_FISH_LAUNCH_X#(stepI) + UNDO_FISH_LAUNCH_Y#(stepI) * UNDO_FISH_LAUNCH_Y#(stepI))
+                    stepLen1# = stepLaunchLen# * 2 + stepRound#
+                    stepRestX# = stepWaitX# - stepMidX#
+                    stepRestY# = stepWaitY# - stepMidY#
+                    stepLen2# = sqrt(stepRestX# * stepRestX# + stepRestY# * stepRestY#)
+                    stepSplit# = stepLen1# / (stepLen1# + stepLen2#)
+                    if stepSplit# < .3 then stepSplit# = .3
+                    if stepSplit# > .6 then stepSplit# = .6
+                    stepPull# = (stepLen1# + stepLen2#) / 3
+                    if stepP# < stepSplit#
+                        stepU# = stepP# / stepSplit#
+                        stepK# = stepPull# * stepSplit#
+                        stepC2X# = stepMidX# - stepDirX# * stepK#
+                        stepC2Y# = stepMidY# - stepDirY# * stepK#
+                        stepA3X# = stepMidX#
+                        stepA3Y# = stepMidY#
+                    else
+                        stepU# = (stepP# - stepSplit#) / (1 - stepSplit#)
+                        stepK# = stepPull# * (1 - stepSplit#)
+                        stepA0X# = stepMidX#
+                        stepA0Y# = stepMidY#
+                        stepC1X# = stepMidX# + stepDirX# * stepK#
+                        stepC1Y# = stepMidY# + stepDirY# * stepK#
+                    endif
+                endif
+                stepUQ# = 1 - stepU#
+                stepQ2# = stepUQ# * stepUQ#
+                stepP2# = stepU# * stepU#
+                stepX# = stepQ2# * stepUQ# * stepA0X# + 3 * stepQ2# * stepU# * stepC1X# + 3 * stepUQ# * stepP2# * stepC2X# + stepP2# * stepU# * stepA3X#
+                stepY# = stepQ2# * stepUQ# * stepA0Y# + 3 * stepQ2# * stepU# * stepC1Y# + 3 * stepUQ# * stepP2# * stepC2Y# + stepP2# * stepU# * stepA3Y#
+                ` swimming on the spot, gently
+                stepX# = stepX# + sin(stepAge# * .004) * 1.5 * stepP#
+                stepY# = stepY# + sin(stepAge# * .007) * 1 * stepP#
+                stepTurn# = sin(stepAge# * .02) * .1
+                stepIn# = stepAge# / 160
+                if stepIn# > 1 then stepIn# = 1
+                stepAlpha# = 255 * stepIn#
+                UNDO_FISH_X#(stepI) = stepX#
+                UNDO_FISH_Y#(stepI) = stepY#
+
+                ` the move is kept, and it has got there: in it goes
+                if UNDO_FISH_KEPT(stepI) and stepT# >= 1
+                    UNDO_FISH_STATE(stepI) = 2
+                    UNDO_FISH_STATE_AT(stepI) = stepNow
+                    UNDO_FISH_AT_X#(stepI) = stepX#
+                    UNDO_FISH_AT_Y#(stepI) = stepY#
+                    stepState = 2
+                    stepSince# = 0
+                endif
+            endif
+
+            if stepState = 2
+                ` the game was saved on the frame that the move was kept, after this. so now it is known whether a
+                ` step was kept. a move that changed nothing lets its fish fade away.
+                if stepSince# > 0 and UNDO_FISH_PIPS(stepI) >= 0
+                    stepTarget = undoPipsTarget()
+                    if stepTarget <= UNDO_FISH_PIPS(stepI)
+                        UNDO_FISH_STATE(stepI) = 3
+                        UNDO_FISH_STATE_AT(stepI) = stepNow
+                        stepState = 3
+                        stepSince# = 0
+                    endif
+                    UNDO_FISH_PIPS(stepI) = -1
+                endif
+            endif
+
+            if stepState = 2
+                ` it darts for its pip, faster and faster, and in the last part it smears into the square
+                stepDart# = UNDO_FISH_DART_MS(stepI)
+                stepS# = stepSince# / stepDart#
+                if stepS# >= 1
+                    ` the hit. the pip is counted, and bounces; the hint punches, and flashes.
+                    UNDO_FISH_STATE(stepI) = 0
+                    hide sprite stepSprite
+                    create basic tween UNDO_PUNCH_TWEEN, 1, 0, 240, 0
+                    create basic tween UNDO_PIP_POP_TWEEN, 1, 0, UNDO_PIP_LAND_MS, 0
+                    UNDO_KEPT_AT = stepNow
+                    undoSparks(HINT_MID_X#(5), HINT_TOP_Y# + HINT_PART_SIZE / 2)
+                    stepHitWant = undoPipsTarget()
+                    if UNDO_PIPS_SHOWN < stepHitWant then UNDO_PIPS_SHOWN = UNDO_PIPS_SHOWN + 1
+                    stepState = 0
+                else
+                    ` a rush comes from the board, on a curve that drops down first; a dart is short, and straight
+                    stepE# = stepS# * stepS#
+                    if UNDO_FISH_DART_MS(stepI) > UNDO_FISH_DART then stepE# = stepS# * stepS# * (3 - 2 * stepS#)
+                    stepDX# = stepPipX# - UNDO_FISH_AT_X#(stepI)
+                    stepDY# = stepPipY# - UNDO_FISH_AT_Y#(stepI)
+                    stepQ# = 1 - stepE#
+                    stepCurveX# = UNDO_FISH_AT_X#(stepI) + stepDX# * stepE#
+                    stepCurveY# = UNDO_FISH_AT_Y#(stepI) + stepDY# * (1 - stepQ# * stepQ#)
+                    UNDO_FISH_X#(stepI) = stepCurveX#
+                    UNDO_FISH_Y#(stepI) = stepCurveY#
+                    if stepDX# > 0 then UNDO_FISH_HEAD(stepI) = 1
+                    if stepDX# < 0 then UNDO_FISH_HEAD(stepI) = -1
+
+                    ` the line squeezes up, to make room for it, just before it lands
+                    if stepS# > .35 then stepSqueeze0 = 1
+
+                    ` the smear is the last few frames, however long the trip was
+                    stepSmearPart# = UNDO_FISH_SMEAR_MS / stepDart#
+                    if stepSmearPart# > .6 then stepSmearPart# = .6
+                    stepSmearFrom# = 1 - stepSmearPart#
+                    if stepS# > stepSmearFrom#
+                        ` the smear: it goes all white, and long and thin along the way it goes, and then down to
+                        ` the size of the pip. the glow is drawn around it, so it is drawn at the size of the fish
+                        ` part, times the room for the glow.
+                        stepM# = (stepS# - stepSmearFrom#) / stepSmearPart#
+                        stepWhite# = stepM#
+                        stepPipTo# = UNDO_PIP_SIZE
+                        stepPipTo# = stepPipTo# / UNDO_FISH_GLOW#
+                        stepBase# = stepFishArt# + (stepPipTo# - stepFishArt#) * stepM#
+                        stepLong# = sin(stepM# * 3.14159)
+                        stepW# = stepBase# * (1 + stepLong# * 1.1)
+                        stepH# = stepBase# * (1 - stepLong# * .45)
+                    endif
+                endif
+            endif
+
+            if stepState = 3
+                stepFade# = stepSince# / UNDO_FISH_FADE_MS
+                if stepFade# >= 1
+                    UNDO_FISH_STATE(stepI) = 0
+                    hide sprite stepSprite
+                    stepState = 0
+                else
+                    stepAlpha# = 255 * (1 - stepFade#)
+                    UNDO_FISH_Y#(stepI) = UNDO_FISH_Y#(stepI) - .3
+                endif
+            endif
+
+            if stepState = 4
+                ` swimming away: it pops out of its pip, grows into its ghost, and swims off of the screen, faster as it
+                ` goes. see A NEW MOVE FORGETS THE REDO in fish_headers_undo.
+                stepFleeAge# = stepNow - UNDO_FISH_BORN(stepI)
+                if stepFleeAge# < 0 then stepFleeAge# = 0
+                stepFleeT# = stepFleeAge# / 1000
+                stepFleeGo# = stepFleeT# + stepFleeT# * stepFleeT# * .9
+                UNDO_FISH_X#(stepI) = UNDO_FISH_AT_X#(stepI) + UNDO_FISH_VX#(stepI) * stepFleeGo# + sin(stepFleeAge# * .012) * 2
+                UNDO_FISH_Y#(stepI) = UNDO_FISH_AT_Y#(stepI) + UNDO_FISH_VY#(stepI) * stepFleeGo#
+                stepFleeG# = stepFleeAge# / UNDO_FLEE_GROW_MS#
+                if stepFleeG# > 1 then stepFleeG# = 1
+                stepFleePip# = UNDO_PIP_SIZE
+                stepFleePip# = stepFleePip# / UNDO_FISH_GLOW#
+                stepW# = stepFleePip# + (stepFishArt# - stepFleePip#) * stepFleeG#
+                stepH# = stepW#
+                stepWhite# = 1 - stepFleeG#
+                stepTurn# = sin(stepFleeAge# * .02) * .1
+                if stepFleeAge# > UNDO_FLEE_FADE_AT#
+                    stepAlpha# = 255 * (1 - (stepFleeAge# - UNDO_FLEE_FADE_AT#) / (UNDO_FLEE_MS# - UNDO_FLEE_FADE_AT#))
+                    if stepAlpha# < 0 then stepAlpha# = 0
+                endif
+                stepFleeGone = 0
+                if stepFleeAge# >= UNDO_FLEE_MS# then stepFleeGone = 1
+                if UNDO_FISH_Y#(stepI) < -20 or UNDO_FISH_Y#(stepI) > WORLD_HEIGHT + 20 then stepFleeGone = 1
+                if UNDO_FISH_X#(stepI) < -20 or UNDO_FISH_X#(stepI) > WORLD_WIDTH + 20 then stepFleeGone = 1
+                if stepFleeGone
+                    UNDO_FISH_STATE(stepI) = 0
+                    hide sprite stepSprite
+                    stepState = 0
+                endif
+            endif
+
+            if stepState > 0
+                ` it faces the way it swims, and once it is nearly there, it turns to face the line
+                if stepState = 1
+                    stepMoved# = UNDO_FISH_X#(stepI) - stepWas#
+                    if stepMoved# > .3 then UNDO_FISH_HEAD(stepI) = 1
+                    if stepMoved# < -.3 then UNDO_FISH_HEAD(stepI) = -1
+                    if stepP# > .85 then UNDO_FISH_HEAD(stepI) = -1
+                endif
+                position sprite stepSprite, UNDO_FISH_X#(stepI), UNDO_FISH_Y#(stepI)
+                size sprite stepSprite, stepW# * UNDO_FISH_GLOW#, stepH# * UNDO_FISH_GLOW#
+                rotate sprite stepSprite, stepTurn#
+                set sprite all texcoord1 stepSprite, UNDO_FISH_HEAD(stepI), stepWhite#, stepGlow#, 0
+                ` a ghost, and all there as it goes white, into or out of a pip
+                stepGhost# = UNDO_FISH_ALPHA# + (1 - UNDO_FISH_ALPHA#) * stepWhite#
+                set sprite alpha stepSprite, stepAlpha# * stepSeen5# * stepGhost#
+                show sprite stepSprite
+            endif
+        endif
+    next
+
+    ` the pips. the undo side waits for a fish that is out to hit it before it counts the step of its move.
+    stepFlying = undoFishOut()
+    stepUndoWant = undoPipsTarget()
+    stepRedoWant = redoPipsTarget()
+    if stepFlying and stepUndoWant > UNDO_PIPS_SHOWN then stepUndoWant = UNDO_PIPS_SHOWN
+
+    ` an undo: a pip comes off of the undo side, and jumps to the redo side, if the redo side wants it
+    while UNDO_PIPS_SHOWN > stepUndoWant
+        UNDO_PIPS_SHOWN = UNDO_PIPS_SHOWN - 1
+        stepToRedo = undoJumpsTo(1)
+        if REDO_PIPS_SHOWN + stepToRedo < stepRedoWant
+            stepFromX# = undoPipAt(0, UNDO_PIPS_SHOWN)
+            undoPipJump(stepFromX#, undoPipY(), 1)
+        endif
+    endwhile
+    ` a redo: the other way
+    while REDO_PIPS_SHOWN > stepRedoWant
+        REDO_PIPS_SHOWN = REDO_PIPS_SHOWN - 1
+        stepToUndo = undoJumpsTo(0)
+        if UNDO_PIPS_SHOWN + stepToUndo < stepUndoWant
+            stepFromX# = undoPipAt(1, REDO_PIPS_SHOWN)
+            undoPipJump(stepFromX#, undoPipY(), 0)
+        endif
+    endwhile
+    ` and a step that is new on a side, that nothing is bringing, just appears
+    stepToUndo = undoJumpsTo(0)
+    if UNDO_PIPS_SHOWN + stepToUndo < stepUndoWant
+        UNDO_PIPS_SHOWN = stepUndoWant - stepToUndo
+        create basic tween UNDO_PIP_POP_TWEEN, .5, 0, 220, 0
+    endif
+    stepToRedo = undoJumpsTo(1)
+    if REDO_PIPS_SHOWN + stepToRedo < stepRedoWant
+        REDO_PIPS_SHOWN = stepRedoWant - stepToRedo
+        create basic tween REDO_PIP_POP_TWEEN, .5, 0, 220, 0
+    endif
+
+    ` the pips that are jumping. they land on the near end of the other side, which squeezes up to make room. a pip
+    ` that goes back to the undo side, for a redo, takes a little longer, so it can be seen going (Chris, 2026-11-20).
+    stepSqueeze1 = 0
+    for stepJ = 0 to UNDO_JUMP_MAX - 1
+        stepJumpSprite = UNDO_JUMP_SPRITE(stepJ)
+        if UNDO_JUMP_BORN(stepJ) > 0
+            stepJumpMs# = UNDO_REDO_JUMP_MS
+            if UNDO_JUMP_TO_REDO(stepJ) then stepJumpMs# = UNDO_JUMP_MS
+            stepJumpT# = (stepNow - UNDO_JUMP_BORN(stepJ)) / stepJumpMs#
+            if UNDO_JUMP_TO_REDO(stepJ)
+                stepJumpToX# = undoPipLandX(1, REDO_PIPS_SHOWN)
+                if stepJumpT# > .3 then stepSqueeze1 = 1
+            else
+                stepJumpToX# = undoPipLandX(0, UNDO_PIPS_SHOWN)
+                if stepJumpT# > .3 then stepSqueeze0 = 1
+            endif
+            stepJumpToY# = undoPipY()
+            if stepJumpT# >= 1
+                UNDO_JUMP_BORN(stepJ) = 0
+                hide sprite stepJumpSprite
+                if UNDO_JUMP_TO_REDO(stepJ)
+                    REDO_PIPS_SHOWN = REDO_PIPS_SHOWN + 1
+                    create basic tween REDO_PIP_POP_TWEEN, .6, 0, 260, 0
+                else
+                    UNDO_PIPS_SHOWN = UNDO_PIPS_SHOWN + 1
+                    create basic tween UNDO_PIP_POP_TWEEN, .6, 0, 260, 0
+                endif
+            else
+                ` a hop: across, and up and over, quick to leave and gentle to land
+                stepJumpE# = 1 - (1 - stepJumpT#) * (1 - stepJumpT#)
+                stepJumpX# = UNDO_JUMP_FROM_X#(stepJ) + (stepJumpToX# - UNDO_JUMP_FROM_X#(stepJ)) * stepJumpE#
+                stepJumpY# = UNDO_JUMP_FROM_Y#(stepJ) + (stepJumpToY# - UNDO_JUMP_FROM_Y#(stepJ)) * stepJumpT#
+                stepJumpY# = stepJumpY# - sin(stepJumpE# * 3.14159) * UNDO_JUMP_ARC
+                position sprite stepJumpSprite, stepJumpX#, stepJumpY#
+                size sprite stepJumpSprite, UNDO_PIP_SIZE, UNDO_PIP_SIZE
+                set sprite alpha stepJumpSprite, 255 * stepSeen5#
+                show sprite stepJumpSprite
+            endif
+        else
+            hide sprite stepJumpSprite
+        endif
+    next
+
+    ` the angler's lights, over info. see anglerHintRefresh.
+    stepInfoWant = ANGLER_BANKED
+    if PUZZLE_ON or QB_HINTS then stepInfoWant = 0
+    if stepInfoWant > INFO_PIPS_SHOWN then create basic tween INFO_PIP_POP_TWEEN, 1, 0, UNDO_PIP_LAND_MS, 0
+    INFO_PIPS_SHOWN = stepInfoWant
+
+    ` the lines scroll, and are drawn
+    stepScroll# = stepElapsed# * UNDO_PIP_SCROLL# / 1000
+    undoPipScroll(0, UNDO_PIPS_SHOWN, stepScroll#)
+    undoPipScroll(1, REDO_PIPS_SHOWN, stepScroll#)
+    undoPipScroll(2, INFO_PIPS_SHOWN, stepScroll#)
+    undoPipSqueezeTo(0, stepSqueeze0, stepElapsed#)
+    undoPipSqueezeTo(1, stepSqueeze1, stepElapsed#)
+    undoPipsDraw(0, UNDO_PIPS_SHOWN, UNDO_PIP_POP_TWEEN, stepSeen5#)
+    undoPipsDraw(1, REDO_PIPS_SHOWN, REDO_PIP_POP_TWEEN, stepSeen6#)
+    undoPipsDraw(2, INFO_PIPS_SHOWN, INFO_PIP_POP_TWEEN, stepSeen2#)
+endfunction
+
+
+` a side's line squeezes toward its start, quickly, to make room for a pip that is about to land, and lets go a
+` little more slowly once it has. see THE PIPS in fish_headers_undo.
+function undoPipSqueezeTo(squeezeSide, squeezeWant, squeezeElapsed#)
+    squeezeAt# = UNDO_PIP_SQUEEZE#(squeezeSide)
+    if squeezeWant
+        squeezeAt# = squeezeAt# + squeezeElapsed# / UNDO_PIP_SQUEEZE_IN_MS#
+        if squeezeAt# > 1 then squeezeAt# = 1
+    else
+        squeezeAt# = squeezeAt# - squeezeElapsed# / UNDO_PIP_SQUEEZE_OUT_MS#
+        if squeezeAt# < 0 then squeezeAt# = 0
+    endif
+    UNDO_PIP_SQUEEZE#(squeezeSide) = squeezeAt#
+endfunction
+
+
+` a few white sparks fly off of the undo hint, when a white fish goes in
+function undoSparks(sparkX#, sparkY#)
+    sparkMade = 0
+    for sparkI = 0 to UNDO_SPARK_MAX - 1
+        if sparkMade < UNDO_SPARK_COUNT and UNDO_SPARK_BORN(sparkI) = 0
+            sparkMade = sparkMade + 1
+            ` out and up, at random, along the width of the word. rnd, not a stream: it is only how it looks.
+            sparkAng# = 3.14159 + (rnd(100) * .01) * 3.14159
+            sparkSpeed# = UNDO_SPARK_SPEED# * (.5 + rnd(100) * .01)
+            UNDO_SPARK_BORN(sparkI) = game ms()
+            UNDO_SPARK_X#(sparkI) = sparkX# + rnd(17) - 8
+            UNDO_SPARK_Y#(sparkI) = sparkY# - 3
+            UNDO_SPARK_VX#(sparkI) = cos(sparkAng#) * sparkSpeed#
+            UNDO_SPARK_VY#(sparkI) = sin(sparkAng#) * sparkSpeed#
+        endif
+    next
+endfunction
+
+
+` THE UPGRADE SCREEN, in fish_headers_undo. 1 when the undo key was pressed on the upgrade screen, and there is a move to
+` take back: the one that won the round, or any before it.
+function undoFromUpgrade()
+    fromUp = 0
+    fromUpKey = new action down(ACT_UNDO)
+    if fromUpKey
+        fromUp = undoUpgradeCan()
+        if fromUp = 0
+            cbSoundDeny()
+        endif
+    endif
+endfunction fromUp
+
+` 1 while the upgrade screen can take the move that won the round back
+function undoUpgradeCan()
+    upCan = undoKept()
+    if UNDO_AT <= UNDO_OLDEST then upCan = 0
+    if PUZZLE_ON then upCan = 0
+    if QB_PHASE > 0 then upCan = 0
+endfunction upCan
+
+` the hint along the bottom of the upgrade screen: with the undo key, while it can be used
+function undoUpgradeHint()
+    upHintCan = undoUpgradeCan()
+    if upHintCan
+        set text INFO_HINT_TEXT_ID, loc$("ability.hint.take.undo")
+    else
+        set text INFO_HINT_TEXT_ID, loc$("ability.hint.take")
+    endif
+endfunction
+
+
+` the undo and redo keys, this frame: 1 for an undo, -1 for a redo, 0 for neither. a key that is held down goes on,
+` after a moment, at a steady pace (Chris, 2026-11-20: "I should be able to hold down undo, and keep undoing"). see THE
+` KEYS in fish_headers_undo. frame_undo and undoPollKeys call this, once a frame between them (UNDO_KEYS_READ).
+function undoKeysRead()
+    keysSay = 0
+    keysNow = game ms()
+    keysUndoNew = new action down(ACT_UNDO)
+    keysRedoNew = new action down(ACT_REDO)
+    if keysUndoNew
+        keysSay = 1
+        UNDO_HOLD_KEY = 1
+        UNDO_HOLD_NEXT_AT = keysNow + UNDO_HOLD_FIRST_MS
+    endif
+    if keysRedoNew
+        keysSay = -1
+        UNDO_HOLD_KEY = -1
+        UNDO_HOLD_NEXT_AT = keysNow + UNDO_HOLD_FIRST_MS
+    endif
+    if keysSay = 0 and UNDO_HOLD_KEY <> 0
+        keysStill = 0
+        if UNDO_HOLD_KEY = 1
+            keysStill = action down(ACT_UNDO)
+        else
+            keysStill = action down(ACT_REDO)
+        endif
+        if keysStill = 0
+            UNDO_HOLD_KEY = 0
+        else
+            if keysNow >= UNDO_HOLD_NEXT_AT
+                keysSay = UNDO_HOLD_KEY
+                UNDO_HOLD_NEXT_AT = keysNow + UNDO_HOLD_EVERY_MS
+            endif
+        endif
+    endif
+endfunction keysSay
+
+
+` the redo side is forgotten: every pip of it that can be seen pops back into a ghost, and swims away, and the side is
+` empty. a pip that was on its way over is just gone. see A NEW MOVE FORGETS THE REDO in fish_headers_undo.
+function undoRedoScatter()
+    if UNDO_FISH_FX = 0 then exitfunction
+    scatterOff# = UNDO_PIP_OFF#(1)
+    scatterK = 0
+    for scatterN = 0 to REDO_PIPS_SHOWN - 1
+        scatterSeen# = scatterN - scatterOff#
+        if scatterSeen# > -0.5
+            undoFishFlee(undoPipAt(1, scatterN), undoPipY(), scatterK)
+            scatterK = scatterK + 1
+        endif
+    next
+    REDO_PIPS_SHOWN = 0
+    for scatterJ = 0 to UNDO_JUMP_MAX - 1
+        if UNDO_JUMP_BORN(scatterJ) > 0 and UNDO_JUMP_TO_REDO(scatterJ)
+            UNDO_JUMP_BORN(scatterJ) = 0
+            hide sprite UNDO_JUMP_SPRITE(scatterJ)
+        endif
+    next
+    UNDO_SCATTERS = UNDO_SCATTERS + 1
+endfunction
+
+
+` one pip of the redo side becomes a ghost, and swims away: up and out, any way but down. the ghost is of some fish
+` of the board, since a pip does not know which fish it was. rnd, not a stream: it is only how it looks.
+function undoFishFlee(fleeX#, fleeY#, fleeOrder)
+    fleeSlot = -1
+    for fleeI = 0 to UNDO_FISH_MAX - 1
+        if fleeSlot < 0 and UNDO_FISH_STATE(fleeI) = 0 then fleeSlot = fleeI
+    next
+    if fleeSlot < 0 then exitfunction
+    fleeKind = 1 + rnd(5)
+    fleeTex = TUTORIAL_KINDS(fleeKind)
+    if fleeTex <= 0 then fleeTex = fleeKind
+    fleeNow = game ms()
+    UNDO_FISH_STATE(fleeSlot) = 4
+    ` they go one after another, a moment apart
+    UNDO_FISH_BORN(fleeSlot) = fleeNow + fleeOrder * 35
+    UNDO_FISH_STATE_AT(fleeSlot) = fleeNow
+    UNDO_FISH_AT_X#(fleeSlot) = fleeX#
+    UNDO_FISH_AT_Y#(fleeSlot) = fleeY#
+    UNDO_FISH_X#(fleeSlot) = fleeX#
+    UNDO_FISH_Y#(fleeSlot) = fleeY#
+    fleeAng# = -1.5708 + (rnd(200) - 100) * .012
+    fleeSpeed# = UNDO_FLEE_SPEED + rnd(UNDO_FLEE_MORE)
+    UNDO_FISH_VX#(fleeSlot) = cos(fleeAng#) * fleeSpeed#
+    UNDO_FISH_VY#(fleeSlot) = sin(fleeAng#) * fleeSpeed#
+    UNDO_FISH_HEAD(fleeSlot) = 1
+    if UNDO_FISH_VX#(fleeSlot) < 0 then UNDO_FISH_HEAD(fleeSlot) = -1
+    UNDO_FISH_KEPT(fleeSlot) = 0
+    UNDO_FISH_ARC(fleeSlot) = 0
+    fleeSprite = UNDO_FISH_SPRITE(fleeSlot)
+    sprite fleeSprite, fleeX#, fleeY#, fleeTex
+    set sprite offset fleeSprite, .5, .5
+    size sprite fleeSprite, 1, 1
+    color sprite fleeSprite, rgb(255, 255, 255)
+    set sprite alpha fleeSprite, 0
+    rotate sprite fleeSprite, 0
+    show sprite fleeSprite
+endfunction

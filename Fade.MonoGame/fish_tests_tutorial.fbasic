@@ -314,7 +314,8 @@ test guide_says_what_waits_in_turn_and_goes_beside_the_board from fishBoard
     assert GUIDE_QUEUE$(2) = tgwWant$, "a line with a number in it has its number"
 
     ` the goodbye of tutorial_goodbye, which frame_guide counts down: the outline is on the bar for the first two of
-    ` its seven, and the question marks come for the last four
+    ` its seven, and the question marks come for the last four. the streak and undo were taught on little boards of their
+    ` own, before it (Chris, 2026-11-20), so they are not in it.
     guideSay(lockey$("intro.tut.bar"))
     guideThen(lockey$("intro.tut.bar.sub"))
     guideThen(lockey$("intro.line.nolose"))
@@ -325,6 +326,16 @@ test guide_says_what_waits_in_turn_and_goes_beside_the_board from fishBoard
     assert GUIDE_QUEUED = 6, "every one of the goodbye has room to wait"
     tgwWant$ = loc$("intro.ang.deeper")
     assert GUIDE_QUEUE$(5) = tgwWant$, "and the deep sea is the last thing that it says"
+    guideStreakStarted()
+    assert GUIDE_QUEUED = 6, "nothing is said of the streak outside of the goodbye"
+    GUIDE_END_TALK = 1
+    GUIDE_STREAK_SAID = 0
+    guideStreakStarted()
+    assert GUIDE_QUEUED = 8, "and in it, the streak's two lines still have room, with all of the seven waiting"
+    tgwWant$ = loc$("intro.ang.deeper")
+    assert GUIDE_QUEUE$(7) = tgwWant$, "and the deep sea is still the last"
+    GUIDE_END_TALK = 0
+    GUIDE_STREAK_QUEUED = 0
 
     guideAside()
     assert GUIDE_QUEUED = 0, "it stops talking to cross the board"
@@ -393,5 +404,173 @@ test tutorial_visits_go_straight_on from fishBoard
     if GUIDE_VISIT_X <> tvsFromX or GUIDE_VISIT_Y <> tvsFromY then tvsMoved = 1
     assert tvsMoved = 1, "to the multiplier"
     guideOff()
+    end
+endtest
+
+
+` THE STREAK AND UNDO BOARDS (fish_headers_guide): the streak board pops three times in a row, each pop from where the
+` last left the cursor, going left, with the new fish of each pop making the next one. its third pop leaves the fish of
+` the undo board, and the undo board has a swap that pops.
+test tutorial_streak_board_pops_three_in_a_row_and_leaves_the_undo_board from fishBoard
+    tsbSize = tutorialLayoutSize(5)
+    assert tsbSize = GRID_START_COUNT, "the streak board is a little board"
+    tutorialGrid(tsbSize)
+    TUTORIAL_BOARD = 1
+    TUTORIAL_STAGE = TUTORIAL_STAGE_STREAK
+    TUTORIAL_STEP_DONE = 0
+    TUTORIAL_RETRY = 0
+    TUTORIAL_STREAK_POPS = 0
+    tsbLast = CELL_COUNT - 1
+    for tsbCell = 0 to tsbLast
+        CELLS(tsbCell).value = tutorialLayoutKind(5, CELLS(tsbCell).coord.x, CELLS(tsbCell).coord.y)
+    next
+    tsbBig = tsbPopping()
+    assert tsbBig = 0, "the streak board has no group to start with"
+
+    ` three swaps, each to the left, each from where the last one carried the cursor
+    tsbFrom = 6
+    for tsbSwap = 1 to 3
+        tsbA = tsbFrom + 4 * tsbSize
+        tsbB = tsbA - 1
+        tsbKind = CELLS(tsbA).value
+        CELLS(tsbA).value = CELLS(tsbB).value
+        CELLS(tsbB).value = tsbKind
+        tsbBig = tsbPopping()
+        assert tsbBig = 3, "every swap of the streak pops a group of three"
+        tsbHome = CELLS(tsbB).comboBlownUp + CELLS(tsbA).comboBlownUp
+        assert tsbHome > 0, "and one of the two fish of the swap is in it"
+        TUTORIAL_STREAK_POPS = tsbSwap
+        tsbFall()
+        tsbBig = tsbPopping()
+        assert tsbBig = 0, "nothing more pops once the new fish are in"
+        tsbFrom = tsbFrom - 1
+    next
+
+    ` the third pop leaves the fish of the undo board where it popped
+    tsbSame = 1
+    for tsbCell = 0 to tsbLast
+        if CELLS(tsbCell).value > 0
+            tsbHas = tutorialLayoutKind(6, CELLS(tsbCell).coord.x, CELLS(tsbCell).coord.y)
+            if CELLS(tsbCell).coord.x >= 1 and CELLS(tsbCell).coord.x <= 3
+                if tsbHas <> CELLS(tsbCell).value then tsbSame = 0
+            endif
+        endif
+    next
+    assert tsbSame = 1, "the last pop of the streak leaves the fish of the undo board"
+
+    ` the undo board: no group to start with, and the crab under the cursor swaps right into one
+    TUTORIAL_STAGE = TUTORIAL_STAGE_UNDO
+    for tsbCell = 0 to tsbLast
+        CELLS(tsbCell).value = tutorialLayoutKind(6, CELLS(tsbCell).coord.x, CELLS(tsbCell).coord.y)
+    next
+    tsbBig = tsbPopping()
+    assert tsbBig = 0, "the undo board has no group to start with"
+    tsbA = 3 + 4 * tsbSize
+    tsbKind = CELLS(tsbA).value
+    CELLS(tsbA).value = CELLS(tsbA + 1).value
+    CELLS(tsbA + 1).value = tsbKind
+    tsbBig = tsbPopping()
+    assert tsbBig = 3, "and the crab, swapped right, makes one"
+
+    TUTORIAL_BOARD = 0
+    TUTORIAL_STAGE = 0
+    TUTORIAL_STREAK_POPS = 0
+    end
+
+    function tsbPopping()
+        tsbCount = 0
+        tsbEnd = CELL_COUNT - 1
+        for tsbC = 0 to tsbEnd
+            CELLS(tsbC).comboBlownUp = 0
+            if CELLS(tsbC).value > 0
+                tsbGroup = countFishGroup(tsbC, CELLS(tsbC).value, 3)
+                if tsbGroup >= 3
+                    CELLS(tsbC).comboBlownUp = 1
+                    tsbCount = tsbCount + 1
+                endif
+            endif
+        next
+    endfunction tsbCount
+
+    function tsbFall()
+        tsbEnd = CELL_COUNT - 1
+        for tsbC = 0 to tsbEnd
+            if CELLS(tsbC).comboBlownUp then CELLS(tsbC).value = 0
+        next
+        for tsbC = 0 to tsbEnd
+            if CELLS(tsbC).comboBlownUp
+                CELLS(tsbC).value = tutorialNewFish(tsbC)
+                CELLS(tsbC).comboBlownUp = 0
+            endif
+        next
+    endfunction
+endtest
+
+
+` the streak counts on the streak board, and on no other little board
+test tutorial_streak_counts_only_on_the_streak_board from fishBoard
+    TUTORIAL_BOARD = 1
+    TUTORIAL_STAGE = TUTORIAL_STAGE_SCHOOL
+    TUTORIAL_HOT = 0
+    tscOff = hotOff()
+    assert tscOff = 1, "the streak is off on the little boards"
+    TUTORIAL_STAGE = TUTORIAL_STAGE_STREAK
+    TUTORIAL_HOT = 1
+    tscOff = hotOff()
+    assert tscOff = 0, "but on on the streak board"
+    TUTORIAL_HOT = 0
+    TUTORIAL_BOARD = 0
+    TUTORIAL_STAGE = 0
+    end
+endtest
+
+
+` the undo board keeps the board as it was, and says when undo and redo have something to do
+test tutorial_undo_board_keeps_the_board_and_says_what_undo_can_do from fishBoard
+    tubSize = tutorialLayoutSize(6)
+    tutorialGrid(tubSize)
+    TUTORIAL_BOARD = 1
+    TUTORIAL_STAGE = TUTORIAL_STAGE_UNDO
+    tubLast = CELL_COUNT - 1
+    for tubCell = 0 to tubLast
+        CELLS(tubCell).value = tutorialLayoutKind(6, CELLS(tubCell).coord.x, CELLS(tubCell).coord.y)
+    next
+    SELECTION_POS.x = 3
+    SELECTION_POS.y = 4
+    CURRENT_MOVE_COUNT = 2
+    tutorialUndoKeep(1)
+    TUTORIAL_UNDO_STATE = 0
+    tubCan = tutorialUndoCan(5)
+    assert tubCan = 0, "with no move made, there is nothing to take back"
+
+    ` a move
+    tubA = 3 + 4 * tubSize
+    tubWas = CELLS(tubA).value
+    CELLS(tubA).value = CELLS(tubA + 1).value
+    CELLS(tubA + 1).value = tubWas
+    SELECTION_POS.x = 4
+    CURRENT_MOVE_COUNT = 3
+    TUTORIAL_UNDO_STATE = 1
+    tubCan = tutorialUndoCan(5)
+    assert tubCan = 1, "a move can be taken back"
+    tubCan = tutorialUndoCan(6)
+    assert tubCan = 0, "and there is nothing to put back"
+    tutorialUndoKeep(0)
+
+    assert TUTORIAL_UNDO_BEFORE(tubA) = tubWas, "the board before the move is kept"
+    assert TUTORIAL_UNDO_AFTER(tubA + 1) = tubWas, "and so is the board after it"
+    assert TUTORIAL_UNDO_BEFORE_X = 3, "with the cursor where it was"
+    assert TUTORIAL_UNDO_BEFORE_MOVES = 2, "and the count of moves"
+    assert TUTORIAL_UNDO_AFTER_MOVES = 3, "and after, the count with the move"
+
+    TUTORIAL_UNDO_STATE = 2
+    tubCan = tutorialUndoCan(6)
+    assert tubCan = 1, "once it is taken back, it can be put back"
+    tubCan = tutorialUndoCan(5)
+    assert tubCan = 0, "and there is nothing more to take back"
+
+    TUTORIAL_UNDO_STATE = 0
+    TUTORIAL_BOARD = 0
+    TUTORIAL_STAGE = 0
     end
 endtest

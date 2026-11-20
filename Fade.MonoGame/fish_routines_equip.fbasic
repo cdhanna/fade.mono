@@ -95,6 +95,12 @@ setup_move_equip:
         set sprite offset EQB_SPRITE(i), .5, .5
         order sprite EQB_SPRITE(i), ORDER_ABILITY_TEXT
         hide sprite EQB_SPRITE(i)
+        ` the tag under the name, in the color of a move. see THE TAGS in fish_headers.
+        reserve sprite id(EQB_TAG(i))
+        sprite EQB_TAG(i), 0, 0, TEX_PIXEL
+        set sprite offset EQB_TAG(i), .5, 0
+        order sprite EQB_TAG(i), ORDER_ABILITY_ART
+        hide sprite EQB_TAG(i)
         EQB_SEED#(i) = i * 2.3 + .7
         EQB_LIFT#(i) = 0
     next
@@ -153,6 +159,11 @@ setup_move_equip:
     size text y EQUIP_AVAILABLE_TEXT_ID, 16
     set text offset EQUIP_AVAILABLE_TEXT_ID, 1, 0
     color text EQUIP_AVAILABLE_TEXT_ID, rgb(150, 190, 255)
+    if EQUIP_BUBBLES
+        ` with the bubbles, it is only there once an old move waits there, "leaving". the new one has its badge.
+        set text loc EQUIP_AVAILABLE_TEXT_ID, "drop.label.leaving"
+        color text EQUIP_AVAILABLE_TEXT_ID, rgb(255, 160, 130)
+    endif
     order text EQUIP_AVAILABLE_TEXT_ID, ORDER_ABILITY_TEXT
     hide text EQUIP_AVAILABLE_TEXT_ID
 
@@ -162,7 +173,10 @@ return
 ` the player picked the move `selectedAbilityIndex` on the upgrade screen. when there is a slot that is
 ` empty, it goes straight into the first one. otherwise it goes in the spare row, and the player has
 ` to trade it into a slot, or leave it behind.
+` with every slot full, this comes before the card is taken (GOING BACK in fish_headers): the slots are written down
+` first, and when the player goes back, ROOM_BACK is 1, they are put back the way they were, and the cards come back.
 handle_move_equip:
+    ROOM_BACK = 0
 
     equipOpenSlot = -1
     for equipN = 0 to MOVE_SLOTS_OPEN - 1
@@ -192,6 +206,16 @@ handle_move_equip:
     EQUIP_MODE = EQUIP_MODE_UPGRADE
     EQUIP_SPARE = selectedAbilityIndex
     EQUIP_SPARE_LEFT = 0
+    EQUIP_NEW = selectedAbilityIndex
+    for equipN = 0 to MOVE_SLOT_COUNT - 1
+        EQUIP_SNAP_MOVE(equipN) = -1
+        EQUIP_SNAP_LEFT(equipN) = 0
+        if MOVE_ABILITY_BINDINGS(equipN).assigned
+            EQUIP_SNAP_MOVE(equipN) = MOVE_ABILITY_BINDINGS(equipN).abilityIndex
+            EQUIP_SNAP_LEFT(equipN) = MOVE_ABILITY_BINDINGS(equipN).movesLeft
+        endif
+    next
+    EQUIP_TRIAL = 1 `nothing is taken until the page is done. see grantMoveToSlot.
     gosub equip_build_rows
 
     ` the new move starts out picked up, with the outline on the first slot
@@ -206,7 +230,29 @@ handle_move_equip:
     create basic tween EQUIP_FADE_TWEEN_ID, 0, 1, 200, 0
     create basic tween ABILITY_SELECT_LABEL_FADE_TWEEN_ID, 0, 1, 200, 0
 
+    mouseBackOn(TARGET_UPGRADE, ORDER_ABILITY_CARD) `the mouse can go back too. see THE BUTTONS in fish_headers_mouse.
     gosub equip_run
+    mouseBackOff()
+    EQUIP_TRIAL = 0
+
+    ` going back puts every slot back the way it was
+    if ROOM_BACK
+        for equipN = 0 to MOVE_SLOT_COUNT - 1
+            ejectMove(equipN)
+        next
+        for equipN = 0 to MOVE_SLOT_COUNT - 1
+            if EQUIP_SNAP_MOVE(equipN) >= 0
+                grantMoveToSlot(EQUIP_SNAP_MOVE(equipN), equipN)
+                setMoveCooldown(equipN, EQUIP_SNAP_LEFT(equipN))
+            endif
+        next
+        create basic tween ABILITY_SELECT_LABEL_FADE_TWEEN_ID, 1, 0, 200, 0
+    else
+        ` the new move is taken, if it was given a button
+        if CARDS(EQUIP_NEW).obtained
+            moveTaken(EQUIP_NEW)
+        endif
+    endif
 
     ` put the page away. handle_ability_selection closes the rest of the screen after this.
     showInfoBorder(ABILITY_CURSOR, 0)
@@ -220,6 +266,11 @@ handle_move_equip:
 
     ` whatever was left in the spare row is left behind
     EQUIP_SPARE = -1
+    EQUIP_NEW = -1
+
+    if ROOM_BACK
+        gosub drop_cards_back
+    endif
 
 return
 
@@ -230,17 +281,23 @@ handle_move_rearrange:
 
     equipStartSlot = EQUIP_START_SLOT
     EQUIP_START_SLOT = -1
-    if MOVE_ABILITY_COUNT <= 0 then return
+    if MOVE_ABILITY_COUNT <= 0
+        if EQUIP_BUBBLES = 0 then return `the rows have no passives. see THE INVENTORY in fish_headers.
+    endif
 
     ` the moves that are waiting in the queue were aimed at the buttons as they are now
     gosub clear_queued_moves
 
     set text loc ABILITY_SELECT_LABEL_TEXT_ID, "equip.title.rearrange"
+    if EQUIP_BUBBLES
+        set text loc ABILITY_SELECT_LABEL_TEXT_ID, "menu.moves" `"Inventory", the same as the line of the pause menu: it shows the passives too
+    endif
     sizeShopTitle(ABILITY_SELECT_LABEL_TEXT_ID)
 
     EQUIP_MODE = EQUIP_MODE_REARRANGE
     EQUIP_SPARE = -1
     EQUIP_SPARE_LEFT = 0
+    EQUIP_NEW = -1
     gosub equip_build_rows
 
     EQUIP_HELD = -1
@@ -326,6 +383,25 @@ equip_build_rows:
     EQUIP_ROWS(EQUIP_ROW_COUNT).slotIndex = -1
     EQUIP_ROW_COUNT = EQUIP_ROW_COUNT + 1
 
+    ` THE INVENTORY shows the passives too, in a row under the moves, which are smaller to make room. see fish_headers.
+    EQUIP_PS_ON = 0
+    EQUIP_PS_SEL = -1
+    EQUIP_PS_LAST = 0
+    EQB_Y = EQB_Y_FULL
+    EQB_D = EQB_D_FULL
+    if EQUIP_BUBBLES
+        if EQUIP_MODE = EQUIP_MODE_REARRANGE
+            EQUIP_PS_ON = 1
+            EQB_Y = EQB_Y_SMALL
+            EQB_D = EQB_D_SMALL
+            DROP_MODE = DROP_MODE_VIEW
+            PSL_NEW = -1
+            PSL_SPARE = -1
+            gosub drop_build
+            DROP_SELECTED = -1
+        endif
+    endif
+
     if EQUIP_BUBBLES
         gosub equip_build_bubbles
         return
@@ -406,22 +482,38 @@ equip_build_bubbles:
     set text position EQUIP_NO_TEXT_ID, EQUIP_NO_X, EQB_DONE_Y + 1
     set text position EQUIP_YES_TEXT_ID, EQUIP_YES_X, EQB_DONE_Y + 1
 
-    ` the labels go over the bubbles that they are about: "available" over the new move, "inventory" over the slots
+    ` the labels go over the bubbles that they are about: "leaving" over the spare, once an old move waits there (see
+    ` frame_equip_bubbles), and "inventory" over the slots, or "moves" when the passives are on the page too
     set text offset EQUIP_INVENTORY_TEXT_ID, .5, 1
     set text offset EQUIP_AVAILABLE_TEXT_ID, .5, 1
+    set text loc EQUIP_INVENTORY_TEXT_ID, "equip.label.inventory"
+    if EQUIP_PS_ON
+        set text loc EQUIP_INVENTORY_TEXT_ID, "equip.label.moves"
+    endif
     equipFirstSlot = 0
+    hide text EQUIP_AVAILABLE_TEXT_ID
     if EQUIP_MODE = EQUIP_MODE_UPGRADE
         equipFirstSlot = 1
         set text position EQUIP_AVAILABLE_TEXT_ID, equipBubbleX(0), EQB_Y - EQB_D / 2 - 6
-        show text EQUIP_AVAILABLE_TEXT_ID
     endif
     equipSlotsMid = (equipBubbleX(equipFirstSlot) + equipBubbleX(EQUIP_ROW_COUNT - 2)) / 2
+    size text y EQUIP_INVENTORY_TEXT_ID, 16
     set text position EQUIP_INVENTORY_TEXT_ID, equipSlotsMid, EQB_Y - EQB_D / 2 - 6
+    ` THE INVENTORY: "moves" and "passives 4/7" are to the left of their rows, ending in the same place
+    if EQUIP_PS_ON
+        EQUIP_LABEL_X = equipBubbleX(0) - EQB_D / 2
+        equipPsLeft = psItemX(0) - PSB_VIEW_D / 2
+        if equipPsLeft < EQUIP_LABEL_X then EQUIP_LABEL_X = equipPsLeft
+        EQUIP_LABEL_X = EQUIP_LABEL_X - 10
+        set text offset EQUIP_INVENTORY_TEXT_ID, 1, .5
+        size text y EQUIP_INVENTORY_TEXT_ID, 12
+        set text position EQUIP_INVENTORY_TEXT_ID, EQUIP_LABEL_X, EQB_Y
+    endif
     show text EQUIP_INVENTORY_TEXT_ID
 
     EQUIP_CONFIRMING = 0
     EQUIP_CONFIRM_YES = 0
-    show text EQUIP_DESC_TEXT_ID
+    hide text EQUIP_DESC_TEXT_ID `what the highlighted one is goes in the panel at the bottom. see THE INVENTORY PANEL.
 return
 
 
@@ -466,7 +558,7 @@ equip_refresh:
         size text x equipFill.nameTextId, 120, .1, .3 `fit the name to the row, the same as the list at the side of the board
         if EQUIP_BUBBLES
             if equipFill.kind <> EQUIP_ROW_DONE
-                size text max equipFill.nameTextId, EQB_STEP - 6, 14 `under a bubble, as narrow as the room between them
+                size text max equipFill.nameTextId, EQB_STEP - 6 - CB_TAG_PAD * 2, 14 `under a bubble, with its tag, as narrow as the room between them
             endif
         endif
         set text equipFill.noteTextId, equipFillNote$
@@ -492,15 +584,78 @@ equip_refresh:
     if EQUIP_ROWS(EQUIP_SELECTED).kind = EQUIP_ROW_DONE
         equipAbout$ = loc$("equip.about.done")
         if EQUIP_SPARE >= 0
-            equipAbout$ = loc$("equip.about.done.without", "name", CARDS(EQUIP_SPARE).name$)
+            equipAbout$ = loc$("equip.about.done.without", "name", "{bold}{gold}" + CARDS(EQUIP_SPARE).name$ + "{end}")
         endif
     endif
     set text EQUIP_DESC_TEXT_ID, equipAbout$
+
+    ` THE INVENTORY PANEL (2026-11-20): with the bubbles, what the highlighted one is goes in the panel at the bottom,
+    ` the same as on the upgrade screen, and not in the line over the bubbles, which could run into them
+    if EQUIP_BUBBLES
+        hide text EQUIP_DESC_TEXT_ID
+        INV_SET_HEAD_ON = 1
+        INV_SET_R = 190
+        INV_SET_G = 215
+        INV_SET_B = 255
+        INV_SET_DESC$ = equipAbout$
+        select EQUIP_ROWS(EQUIP_SELECTED).kind
+            case EQUIP_ROW_DONE
+                INV_SET_HEAD$ = loc$("equip.row.done")
+            endcase
+            case EQUIP_ROW_SPARE
+                INV_SET_HEAD$ = loc$("equip.row.nothing")
+            endcase
+            case EQUIP_ROW_SLOT
+                INV_SET_HEAD$ = loc$("equip.row.empty")
+            endcase
+        endselect
+        if EQUIP_ROWS(EQUIP_SELECTED).kind <> EQUIP_ROW_DONE
+            if equipAboutMove >= 0
+                cbTintKind = ABILITY_TYPE_MOVE
+                gosub card_bubble_tint
+                INV_SET_R = cbR
+                INV_SET_G = cbG
+                INV_SET_B = cbB
+                INV_SET_HEAD$ = CARDS(equipAboutMove).name$
+                INV_SET_DESC$ = CARDS(equipAboutMove).desc$
+            endif
+        endif
+        ` a passive on the inventory
+        if EQUIP_PS_SEL >= 0
+            equipAboutPs = PSL_CARD(EQUIP_PS_SEL)
+            INV_SET_R = 190
+            INV_SET_G = 215
+            INV_SET_B = 255
+            INV_SET_HEAD$ = loc$("equip.row.empty")
+            INV_SET_DESC$ = loc$("drop.about.empty")
+            if equipAboutPs >= 0
+                cbTintKind = ABILITY_TYPE_PASSIVE
+                gosub card_bubble_tint
+                INV_SET_R = cbR
+                INV_SET_G = cbG
+                INV_SET_B = cbB
+                INV_SET_HEAD$ = CARDS(equipAboutPs).name$
+                if CARDS(equipAboutPs).uses > 1
+                    INV_SET_HEAD$ = INV_SET_HEAD$ + " x" + str$(CARDS(equipAboutPs).uses)
+                endif
+                INV_SET_DESC$ = CARDS(equipAboutPs).desc$
+            endif
+        endif
+        gosub inv_panel_bind
+    endif
 
     if EQUIP_HELD >= 0
         set text INFO_HINT_TEXT_ID, loc$("equip.hint.held")
     else
         set text INFO_HINT_TEXT_ID, loc$("equip.hint.pick")
+        if EQUIP_MODE = EQUIP_MODE_UPGRADE
+            if EQUIP_BUBBLES
+                set text INFO_HINT_TEXT_ID, loc$("equip.hint.pick.upgrade") `the pause key goes back to the cards
+            endif
+        endif
+        if EQUIP_PS_SEL >= 0
+            set text INFO_HINT_TEXT_ID, loc$("equip.hint.passive")
+        endif
     endif
 
 return
@@ -521,6 +676,36 @@ equip_run:
         equipDir = 0
         if new action down(ACT_DOWN) then equipDir = 1
         if new action down(ACT_UP) then equipDir = -1
+
+        ` GOING BACK: after an upgrade, the back button of the mouse goes back to the cards, and so does the pause key,
+        ` with nothing picked up and nothing being asked. see fish_headers.
+        if EQUIP_MODE = EQUIP_MODE_UPGRADE
+            if EQUIP_BUBBLES
+                equipGoBack = mouseBackStep()
+                if EQUIP_CONFIRMING = 0
+                    if EQUIP_HELD < 0
+                        if equipPressBack then equipGoBack = 1
+                    endif
+                endif
+                if equipGoBack
+                    ROOM_BACK = 1
+                    EQUIP_CONFIRMING = 0
+                    EQUIP_HELD = -1
+                    equipDone = 1
+                    equipPressBack = 0
+                    equipPressConfirm = 0
+                    equipDir = 0
+                endif
+            endif
+        endif
+
+        ` THE INVENTORY: the row of passives is under the moves. down from a move (with nothing picked up) and up from
+        ` "done" go to it, left and right go along it, and up and down leave it. nothing can be done to a passive here.
+        if EQUIP_PS_ON
+            if EQUIP_CONFIRMING = 0
+                gosub equip_ps_input
+            endif
+        endif
 
         ` the mouse. the outline follows it over the rows, or over the answers, and a click is the same
         ` as the confirm key. see THE MOUSE in fish_headers_mouse.
@@ -609,7 +794,9 @@ equip_run:
                     hide text EQUIP_PROMPT_TEXT_ID
                     hide text EQUIP_NO_TEXT_ID
                     hide text EQUIP_YES_TEXT_ID
-                    show text EQUIP_DESC_TEXT_ID
+                    if EQUIP_BUBBLES = 0
+                        show text EQUIP_DESC_TEXT_ID
+                    endif
                     if EQUIP_BUBBLES
                         equipDoneRow = EQUIP_ROWS(EQUIP_ROW_COUNT - 1)
                         show sprite equipDoneRow.panelSpriteId
@@ -709,6 +896,14 @@ equip_run:
                     show text EQUIP_NO_TEXT_ID
                     show text EQUIP_YES_TEXT_ID
                     set text INFO_HINT_TEXT_ID, loc$("equip.hint.confirm")
+                    ` with the bubbles, the question goes in the panel at the bottom
+                    if EQUIP_BUBBLES
+                        hide text EQUIP_PROMPT_TEXT_ID
+                        INV_SET_HEAD_ON = 0
+                        INV_SET_HEAD$ = " "
+                        INV_SET_DESC$ = loc$("equip.prompt.leave", "name", "{bold}{gold}" + CARDS(EQUIP_SPARE).name$ + "{end}")
+                        gosub inv_panel_bind
+                    endif
                 else
                     equipDone = 1
                 endif
@@ -720,6 +915,105 @@ equip_run:
         sync
     endwhile
 
+return
+
+
+` THE INVENTORY: what the keys and the mouse do with the row of passives, on this frame. it uses up what it acts on, so
+` that equip_run does not act on it as well.
+equip_ps_input:
+    equipPsWas = EQUIP_PS_SEL
+    equipPsBubble = 0
+    if EQUIP_ROWS(EQUIP_SELECTED).kind <> EQUIP_ROW_DONE then equipPsBubble = 1
+    if EQUIP_PS_SEL >= 0
+        if equipSide <> 0
+            EQUIP_PS_SEL = EQUIP_PS_SEL + equipSide
+            if EQUIP_PS_SEL < 0 then EQUIP_PS_SEL = PSL_COUNT - 1
+            if EQUIP_PS_SEL >= PSL_COUNT then EQUIP_PS_SEL = 0
+        endif
+        if equipDir < 0
+            ` back up to the move that was highlighted
+            EQUIP_PS_LAST = EQUIP_PS_SEL
+            EQUIP_PS_SEL = -1
+            EQUIP_SELECTED = EQB_LAST
+        endif
+        if equipDir > 0
+            EQUIP_PS_LAST = EQUIP_PS_SEL
+            EQUIP_PS_SEL = -1
+            gosub equip_select_done
+        endif
+        if equipPressConfirm
+            cbSoundDeny() `see THE SOUNDS in fish_headers_cardbubble
+        endif
+        equipSide = 0
+        equipDir = 0
+        equipPressConfirm = 0
+    else
+        if equipDir > 0
+            if equipPsBubble
+                if EQUIP_HELD < 0
+                    EQB_LAST = EQUIP_SELECTED
+                    EQUIP_PS_SEL = EQUIP_PS_LAST
+                    equipDir = 0
+                endif
+            endif
+        endif
+        if equipDir < 0
+            if equipPsBubble = 0
+                EQUIP_PS_SEL = EQUIP_PS_LAST
+                equipDir = 0
+            endif
+        endif
+    endif
+
+    ` the mouse: over a passive, the highlight goes to it, and a click does nothing. over a move or "done", it leaves.
+    if EQUIP_HELD < 0
+        for equipMsI = 0 to PSL_COUNT - 1
+            equipMsX = psItemX(equipMsI) - PSB_VIEW_D / 2
+            equipMsY = PSB_VIEW_Y - PSB_VIEW_D / 2
+            equipMsOn = mouseHover(equipMsX, equipMsY, PSB_VIEW_D, PSB_VIEW_D)
+            equipMsHit = mouseClick(equipMsX, equipMsY, PSB_VIEW_D, PSB_VIEW_D)
+            if equipMsOn + equipMsHit > 0
+                if EQUIP_PS_SEL < 0
+                    if EQUIP_ROWS(EQUIP_SELECTED).kind <> EQUIP_ROW_DONE then EQB_LAST = EQUIP_SELECTED
+                endif
+                EQUIP_PS_SEL = equipMsI
+            endif
+            if equipMsHit
+                cbSoundDeny()
+            endif
+        next
+    endif
+    if EQUIP_PS_SEL >= 0
+        equipPsLeave = 0
+        for equipMsI = 0 to EQUIP_ROW_COUNT - 1
+            if EQUIP_ROWS(equipMsI).kind = EQUIP_ROW_DONE
+                equipMsX = WORLD_WIDTH / 2 - EQB_DONE_W / 2
+                equipMsOn = mouseHover(equipMsX, EQB_DONE_Y, EQB_DONE_W, EQUIP_ROW_HEIGHT)
+            else
+                equipMsX = equipBubbleX(equipMsI) - EQB_D / 2
+                equipMsOn = mouseHover(equipMsX, EQB_Y - EQB_D / 2, EQB_D, EQB_D + 30)
+            endif
+            if equipMsOn
+                equipPsLeave = 1
+                EQUIP_SELECTED = equipMsI
+            endif
+        next
+        if equipPsLeave
+            EQUIP_PS_LAST = EQUIP_PS_SEL
+            EQUIP_PS_SEL = -1
+        endif
+    endif
+
+    if EQUIP_PS_SEL <> equipPsWas
+        if EQUIP_PS_SEL >= 0
+            cbSoundNote(0, cbLetterNote(EQUIP_PS_SEL + 1), .55) `one note each, for up to nine
+        else
+            if EQUIP_ROWS(EQUIP_SELECTED).kind <> EQUIP_ROW_DONE
+                cbSoundNote(0, cbCardNote(EQUIP_SELECTED), .55)
+            endif
+        endif
+        gosub equip_refresh
+    endif
 return
 
 
@@ -748,6 +1042,17 @@ equip_hide_rows:
     hide text EQUIP_YES_TEXT_ID
     hide text EQUIP_INVENTORY_TEXT_ID
     hide text EQUIP_AVAILABLE_TEXT_ID
+    for equipN = 0 to EQUIP_ROW_MAX - 1
+        hide sprite EQB_TAG(equipN)
+    next
+    gosub new_badge_hide
+    gosub inv_panel_hide
+    if EQUIP_PS_ON
+        gosub drop_hide_rows
+        DROP_MODE = DROP_MODE_DROP
+        EQUIP_PS_ON = 0
+        EQUIP_PS_SEL = -1
+    endif
     EQUIP_CONFIRMING = 0
     EQUIP_HELD = -1
     EQUIP_ROW_COUNT = 0
@@ -774,10 +1079,12 @@ frame_move_equip:
         equipEdgeB = 135
         equipEdgeAlpha = 160
         if equipN = EQUIP_SELECTED
-            equipR = 255
-            equipG = 255
-            equipB = 255
-            equipKeyAlpha = 255
+            if EQUIP_PS_SEL < 0
+                equipR = 255
+                equipG = 255
+                equipB = 255
+                equipKeyAlpha = 255
+            endif
         endif
         if equipN = EQUIP_HELD
             equipR = 110
@@ -813,6 +1120,17 @@ frame_move_equip:
 
     if EQUIP_BUBBLES
         gosub frame_equip_bubbles
+        ` THE INVENTORY: the passives, and "passives 4/7" to the left of them
+        if EQUIP_PS_ON
+            psFade# = equipFade#
+            DROP_SELECTED = EQUIP_PS_SEL
+            gosub ps_bubbles_frame
+            set text position PSB_LABEL_OWNED, EQUIP_LABEL_X, PSB_VIEW_Y
+            set text alpha PSB_LABEL_OWNED, 255 * equipFade#
+            show text PSB_LABEL_OWNED
+        endif
+        INV_ALPHA# = equipFade#
+        gosub inv_panel_frame
     endif
 
     ` the bright outline is around the highlighted row, or around the highlighted answer
@@ -858,6 +1176,25 @@ frame_equip_bubbles:
     eqbT# = eqbNow
     eqbT# = eqbT# * .001
     eqbFade# = tweenVal(EQUIP_FADE_TWEEN_ID)
+    eqbBadgeOn = 0
+    ` the highlight is on the moves, and not on a passive under them
+    eqbSel = EQUIP_SELECTED
+    if EQUIP_PS_SEL >= 0 then eqbSel = -1
+
+    ` "leaving" over the spare, once an old move waits there
+    eqbLeaving = 0
+    if EQUIP_MODE = EQUIP_MODE_UPGRADE
+        if EQUIP_SPARE >= 0
+            if EQUIP_SPARE <> EQUIP_NEW then eqbLeaving = 1
+        endif
+    endif
+    if eqbLeaving
+        set text alpha EQUIP_AVAILABLE_TEXT_ID, 255 * eqbFade#
+        show text EQUIP_AVAILABLE_TEXT_ID
+    else
+        hide text EQUIP_AVAILABLE_TEXT_ID
+    endif
+
     for eqbI = 0 to EQUIP_ROW_MAX - 1
         eqbShow = 0
         if eqbI < EQUIP_ROW_COUNT
@@ -868,6 +1205,7 @@ frame_equip_bubbles:
             hide sprite EQB_SOCKET(eqbI)
             hide sprite EQB_BACK(eqbI)
             hide sprite EQB_ART(eqbI)
+            hide sprite EQB_TAG(eqbI)
         else
             eqbSocketX = equipBubbleX(eqbI)
             eqbMove = getEquipRowMove(eqbI)
@@ -879,13 +1217,13 @@ frame_equip_bubbles:
             endif
             eqbEmph# = 0
             if EQUIP_HELD < 0
-                if eqbI = EQUIP_SELECTED then eqbEmph# = 1
+                if eqbI = eqbSel then eqbEmph# = 1
             endif
             if eqbHeld then eqbEmph# = 1
 
             ` the socket: a dim ring, brighter where the cursor is
             eqbSocketA = 28
-            if eqbI = EQUIP_SELECTED then eqbSocketA = 60
+            if eqbI = eqbSel then eqbSocketA = 60
             eqbSocketD# = EQB_D * 1.08
             set sprite effect EQB_SOCKET(eqbI), BUBBLE_FX_ID
             position sprite EQB_SOCKET(eqbI), eqbSocketX, EQB_Y
@@ -897,7 +1235,8 @@ frame_equip_bubbles:
             set text position EQUIP_ROWS(eqbI).keyTextId, eqbSocketX, EQB_Y + EQB_D / 2 + 9
 
             ` where the bubble wants to be: in its socket; picked up, lifted over the highlighted socket; and in the
-            ` socket that a bubble is held over, leaning toward the socket that it would go to
+            ` socket that a bubble is held over, it moves out of the way, into the socket that the held one came from,
+            ` so that the swap is seen before it is made (Chris, 2026-11-19). moved away again, it goes back.
             eqbWantX# = eqbSocketX
             eqbWantY# = EQB_Y
             if eqbHeld
@@ -905,9 +1244,8 @@ frame_equip_bubbles:
                 eqbWantY# = EQB_Y - 16
             else
                 if eqbOver
-                    eqbLean# = equipBubbleX(EQUIP_HELD) - eqbSocketX
-                    eqbWantX# = eqbSocketX + eqbLean# * .12
-                    eqbWantY# = EQB_Y + 6
+                    eqbWantX# = equipBubbleX(EQUIP_HELD)
+                    eqbWantY# = EQB_Y
                 endif
             endif
             EQB_AT_X#(eqbI) = EQB_AT_X#(eqbI) + (eqbWantX# - EQB_AT_X#(eqbI)) * .25
@@ -918,6 +1256,7 @@ frame_equip_bubbles:
                 hide sprite EQB_SPRITE(eqbI)
                 hide sprite EQB_BACK(eqbI)
                 hide sprite EQB_ART(eqbI)
+                hide sprite EQB_TAG(eqbI)
                 set text position EQUIP_ROWS(eqbI).nameTextId, eqbSocketX, EQB_Y + EQB_D / 2 + 18
                 set text position EQUIP_ROWS(eqbI).noteTextId, eqbSocketX, EQB_Y + EQB_D / 2 + 33
             else
@@ -925,9 +1264,6 @@ frame_equip_bubbles:
                 eqbX# = EQB_AT_X#(eqbI) + sin(eqbT# * .9 + eqbSeed#) * 2
                 eqbY# = EQB_AT_Y#(eqbI) + sin(eqbT# * 1.3 + eqbSeed# * 2) * 3
                 eqbScale# = 1 + .14 * eqbEmph#
-                if eqbOver
-                    eqbScale# = .9
-                endif
 
                 ` a picked-up bubble is drawn over the rest
                 eqbOrder = 0
@@ -974,7 +1310,7 @@ frame_equip_bubbles:
 
                 ` the art of the move, floating inside it
                 set sprite texture EQB_ART(eqbI), CARDS(eqbMove).artTexId
-                eqbArtPx# = 40 * eqbScale#
+                eqbArtPx# = EQB_D * .667 * eqbScale#
                 position sprite EQB_ART(eqbI), eqbX# + sin(eqbT# * 1.7 + eqbSeed#) * 1.5, eqbY# + cos(eqbT# * 1.1 + eqbSeed#) * 1.5
                 size sprite EQB_ART(eqbI), eqbArtPx#, eqbArtPx#
                 eqbA = 255 * eqbFade# * (.72 + .28 * eqbEmph#)
@@ -990,13 +1326,36 @@ frame_equip_bubbles:
                 if eqbHeld
                     set text position EQUIP_ROWS(eqbI).nameTextId, -400, -400
                     set text position EQUIP_ROWS(eqbI).noteTextId, -400, -400
+                    hide sprite EQB_TAG(eqbI)
                 else
                     set text position EQUIP_ROWS(eqbI).nameTextId, EQB_AT_X#(eqbI), EQB_Y + EQB_D / 2 + 18
                     set text position EQUIP_ROWS(eqbI).noteTextId, EQB_AT_X#(eqbI), EQB_Y + EQB_D / 2 + 33
+                    ` its name is on a tag in the color of a move. see THE TAGS in fish_headers.
+                    tagSprite = EQB_TAG(eqbI)
+                    tagText = EQUIP_ROWS(eqbI).nameTextId
+                    tagKind = ABILITY_TYPE_MOVE
+                    tagEmph# = eqbEmph#
+                    tagA# = eqbFade#
+                    gosub inv_tag_draw
+                endif
+
+                ` NEW: the move that was just taken has its badge, wherever it is
+                if EQUIP_NEW >= 0
+                    if eqbMove = EQUIP_NEW
+                        eqbBadgeOn = 1
+                        nbX# = eqbX#
+                        nbY# = eqbY#
+                        nbD# = EQB_D * eqbScale#
+                        nbA# = eqbFade#
+                        gosub new_badge_at
+                    endif
                 endif
             endif
         endif
     next
+    if eqbBadgeOn = 0
+        gosub new_badge_hide
+    endif
 return
 
 
@@ -1048,6 +1407,25 @@ function setEquipRowMove(equipIndex, abilityIndex, coolMoves)
             grantMoveToSlot(abilityIndex, rowSlot)
             setMoveCooldown(rowSlot, coolMoves)
         endif
+    endif
+endfunction
+
+
+` 1 when every open slot has a move in it, so that a new move has to wait for one on the move page
+function moveNeedsRoom()
+    mnrFull = 1
+    for mnrN = 0 to MOVE_SLOTS_OPEN - 1
+        if MOVE_ABILITY_BINDINGS(mnrN).assigned = 0 then mnrFull = 0
+    next
+endfunction mnrFull
+
+
+` the new move was given a button, and the page is done: what grantMoveToSlot holds back while the player is still
+` trying it out (EQUIP_TRIAL), because they could still go back
+function moveTaken(mtCard)
+    codecSeeCard(mtCard)
+    if mtCard = ABILITY_INDEX_MOVE_ROTATE
+        achieveUnlock("CARD_ROTATE")
     endif
 endfunction
 

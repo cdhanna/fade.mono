@@ -1,0 +1,1680 @@
+` the tests of UNDO. see fish_headers_undo.
+` the preferences and the copies that the engine keeps are mocked into the UNDO_TEST_* arrays of fish_headers_undo, so
+` that the saved game really is written and read back, the way that the game does it, without touching any file.
+
+abstract test undoBoard from fishBoard
+    mock get pref(tunGetIndex, tunGetElse)
+    endmock undoTestGet(tunGetIndex, tunGetElse)
+    mock get pref(tunGetOnly)
+    endmock undoTestGet(tunGetOnly, 0)
+    mock set pref(tunSetIndex, tunSetValue)
+        undoTestSet(tunSetIndex, tunSetValue)
+    endmock
+    mock take pref snapshot(tunTakeSet$, tunTakeSlot)
+        undoTestCopy(tunTakeSlot, 0)
+    endmock
+    mock restore pref snapshot(tunRestoreSet$, tunRestoreSlot)
+        undoTestCopy(tunRestoreSlot, 1)
+    endmock 1
+    mock pref snapshots same(tunSameSet$, tunSameA, tunSameB)
+    endmock undoTestSame(tunSameA, tunSameB)
+    mock pref snapshot exists(tunHasSet$, tunHasSlot)
+    endmock undoTestHas(tunHasSlot)
+    mock forget pref snapshot(tunForgetSet$, tunForgetSlot)
+        undoTestForget(tunForgetSlot)
+    endmock
+    mock forget pref snapshots
+        undoTestForgetAll()
+    endmock
+    mock pref snapshot ignore
+    endmock
+    mock new action down(tunAct)
+    endmock tunAct = UNDO_TEST_KEY
+    mock action down(tunHeldAct)
+    endmock tunHeldAct = UNDO_TEST_HELD
+
+    undoTestClear()
+    ` a game that was started from the menu has a seed. one with none is read as saved before there were seeds, and
+    ` loading it leaves the streams wherever reset_game started them. see seedLoad.
+    GAME_SEED = 1234
+    UNDO_TEST_KEY = -1
+    UNDO_TEST_HELD = -1
+    UNDO_ON = 1
+    undoForget()
+    UNDO_ROUND = -1
+    UNDO_DONE = 0
+    UNDO_NONE = 0
+endtest
+
+
+test undo_takes_back_a_swap_and_the_same_swap_plays_out_the_same from undoBoard
+    testPut(3, 2, 6)
+    testPut(4, 2, 6)
+    testPut(2, 3, 6)
+    testCursor(2, 3)
+
+    ` the board as it is is saved, and so copied
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if UNDO_AT < 0 then tunBusy = 1
+        if tunN > 60 then tunBusy = 0
+    endwhile
+    assert UNDO_AT >= 0, "the board before the swap is kept"
+    tunAt0 = UNDO_AT
+    undoTestKeepBoard(0)
+    tunScore0 = CURRENT_SCORE
+    tunMoves0 = CURRENT_MOVE_COUNT
+
+    ` a swap that pops the three, and new fish fall in from the seed
+    testQueueMove(0, -1, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if QUEUED_MOVE_NUM > 0 then tunBusy = 1
+        if UNDO_AT = tunAt0 then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    tunAt1 = UNDO_AT
+    assert tunAt1 = tunAt0 + 1, "the board after the swap is kept too"
+    tunChanged = undoTestBoardDiff(0)
+    assert tunChanged > 0, "the swap changed the board"
+    assert CURRENT_SCORE > tunScore0, "and scored"
+    undoTestKeepBoard(1)
+    tunScore1 = CURRENT_SCORE
+    tunMoves1 = CURRENT_MOVE_COUNT
+
+    ` undo
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert UNDO_DONE = 1, "the swap is taken back"
+    assert UNDO_AT = tunAt0, "to the copy before it"
+    tunDiff = undoTestBoardDiff(0)
+    assert tunDiff = 0, "every fish is back where it was"
+    assert CURRENT_SCORE = tunScore0, "and so is the score"
+    assert CURRENT_MOVE_COUNT = tunMoves0, "and the count of moves"
+
+    ` redo
+    UNDO_TEST_KEY = ACT_REDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert UNDO_DONE = 2, "the swap is put back"
+    assert UNDO_AT = tunAt1, "to the copy after it"
+    tunDiff = undoTestBoardDiff(1)
+    assert tunDiff = 0, "with the fish that fell in"
+    assert CURRENT_SCORE = tunScore1, "and the score of it"
+    assert CURRENT_MOVE_COUNT = tunMoves1, "and the move counted"
+
+    ` undo, and make the same swap again
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    tunDiff = undoTestBoardDiff(0)
+    assert tunDiff = 0, "the board is back again"
+    testCursor(2, 3)
+    testQueueMove(0, -1, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if QUEUED_MOVE_NUM > 0 then tunBusy = 1
+        if UNDO_AT = tunAt0 then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    tunDiff = undoTestBoardDiff(1)
+    assert tunDiff = 0, "the same swap brings the same fish: undo does not deal again"
+    assert CURRENT_SCORE = tunScore1, "and scores the same"
+    end
+endtest
+
+
+test undo_with_nothing_kept_does_nothing from undoBoard
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if UNDO_AT < 0 then tunBusy = 1
+        if tunN > 60 then tunBusy = 0
+    endwhile
+    assert UNDO_AT = 0, "the board as it starts is the only copy"
+    undoTestKeepBoard(0)
+
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert UNDO_DONE = 0, "there is nothing before it"
+    assert UNDO_NONE = 1, "so the press does nothing"
+    tunDiff = undoTestBoardDiff(0)
+    assert tunDiff = 0, "and the board is left alone"
+
+    UNDO_TEST_KEY = ACT_REDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert UNDO_DONE = 0, "nor anything after it"
+    assert UNDO_NONE = 2, "for a redo either"
+    end
+endtest
+
+
+test undo_a_new_move_forgets_what_was_taken_back from undoBoard
+    testPut(3, 2, 6)
+    testPut(4, 2, 6)
+    testPut(2, 3, 6)
+    testCursor(2, 3)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if UNDO_AT < 0 then tunBusy = 1
+        if tunN > 60 then tunBusy = 0
+    endwhile
+    tunAt0 = UNDO_AT
+
+    testQueueMove(0, -1, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if QUEUED_MOVE_NUM > 0 then tunBusy = 1
+        if UNDO_AT = tunAt0 then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert UNDO_AT = tunAt0, "the swap is taken back"
+    tunNewest = tunAt0 + 1
+    assert UNDO_NEWEST = tunNewest, "and can still be put back"
+
+    ` another swap, that pops nothing, but is a move all the same
+    testCursor(6, 6)
+    testQueueMove(1, 0, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if QUEUED_MOVE_NUM > 0 then tunBusy = 1
+        if UNDO_AT = tunAt0 then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    assert UNDO_AT = tunNewest, "the new swap is kept"
+    assert UNDO_NEWEST = UNDO_AT, "in place of the one that was taken back"
+
+    UNDO_TEST_KEY = ACT_REDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert UNDO_NONE = 1, "so there is nothing to put back"
+    end
+endtest
+
+
+test undo_goes_back_across_nightfall from undoBoard
+    testPut(3, 2, 6)
+    testPut(4, 2, 6)
+    testPut(2, 3, 6)
+    testCursor(2, 3)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if UNDO_AT < 0 then tunBusy = 1
+        if tunN > 60 then tunBusy = 0
+    endwhile
+    tunAtDay = UNDO_AT
+    assert TIDE_NIGHT = 0, "it is day"
+
+    ` night falls
+    TIDE_NIGHT = 1
+    TIDE_NIGHT_LEFT = 5
+    TIDE_CYCLES = TIDE_CYCLES_TO_TURN
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if UNDO_AT = tunAtDay then tunBusy = 1
+        if tunN > 60 then tunBusy = 0
+    endwhile
+    tunAtDusk = UNDO_AT
+    assert tunAtDusk = tunAtDay + 1, "the night is kept"
+    undoTestKeepBoard(0)
+
+    ` a swap of the night holds the three, and is not counted as a move. it is kept all the same.
+    tunMoves = CURRENT_MOVE_COUNT
+    testQueueMove(0, -1, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if QUEUED_MOVE_NUM > 0 then tunBusy = 1
+        if UNDO_AT = tunAtDusk then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    assert TIDE_NIGHT_LEFT = 4, "the swap was a move of the night"
+    assert CURRENT_MOVE_COUNT = tunMoves, "and not counted"
+    tunAtNight = tunAtDusk + 1
+    assert UNDO_AT = tunAtNight, "and it is kept, though the count of moves did not change"
+
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert TIDE_NIGHT_LEFT = 5, "the move of the night is given back"
+    tunDiff = undoTestBoardDiff(0)
+    assert tunDiff = 0, "and the fish are where they were"
+
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert TIDE_NIGHT = 0, "and before that it was day"
+    assert UNDO_AT = tunAtDay, "back to the first copy"
+    end
+endtest
+
+
+test undo_keeps_the_bubbles from undoBoard
+    BUBBLED_ON = 1
+    tunBubble = testIndex(0, 8)
+    BUBBLED_AT(tunBubble) = 1
+    testPut(3, 2, 6)
+    testPut(4, 2, 6)
+    testPut(2, 3, 6)
+    testCursor(2, 3)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if UNDO_AT < 0 then tunBusy = 1
+        if tunN > 60 then tunBusy = 0
+    endwhile
+    tunAt0 = UNDO_AT
+
+    testQueueMove(0, -1, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if QUEUED_MOVE_NUM > 0 then tunBusy = 1
+        if UNDO_AT = tunAt0 then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert UNDO_DONE = 1, "the swap is taken back"
+    assert BUBBLED_AT(tunBubble) = 1, "and the fish in the corner is still in its bubble"
+    end
+endtest
+
+
+test undo_stops_at_the_start_of_the_round from undoBoard
+    testPut(3, 2, 6)
+    testPut(4, 2, 6)
+    testPut(2, 3, 6)
+    testCursor(2, 3)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if UNDO_AT < 0 then tunBusy = 1
+        if tunN > 60 then tunBusy = 0
+    endwhile
+    tunAt0 = UNDO_AT
+
+    testQueueMove(0, -1, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if QUEUED_MOVE_NUM > 0 then tunBusy = 1
+        if UNDO_AT = tunAt0 then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    assert UNDO_AT > tunAt0, "the swap is kept"
+
+    ` the round is won, and the next one starts
+    CURRENT_ROUND = CURRENT_ROUND + 1
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if UNDO_ROUND <> CURRENT_ROUND then tunBusy = 1
+        if tunN > 60 then tunBusy = 0
+    endwhile
+    assert UNDO_ROUND = CURRENT_ROUND, "the copies are of the new round"
+    assert UNDO_AT = 0, "and there is only the one, of how it starts"
+
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert UNDO_DONE = 0, "the round before cannot be gone back to"
+    assert UNDO_NONE = 1, "so the press does nothing"
+    end
+endtest
+
+
+
+test undo_cuts_through_the_pops from undoBoard
+    testPut(3, 2, 6)
+    testPut(4, 2, 6)
+    testPut(2, 3, 6)
+    testCursor(2, 3)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if UNDO_AT < 0 then tunBusy = 1
+        if tunN > 60 then tunBusy = 0
+    endwhile
+    undoTestKeepBoard(0)
+    tunScore0 = CURRENT_SCORE
+    tunMoves0 = CURRENT_MOVE_COUNT
+
+    ` the swap is made, and the three are judged: they pop, and score, and the fish have not fallen yet
+    testQueueMove(0, -1, 1, -1)
+    runto _combos_judged
+    assert CURRENT_SCORE > tunScore0, "the pops have scored"
+
+    ` and undo is pressed while they play out
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    assert UNDO_DONE = 1, "the swap is taken back at once"
+    assert COMBO_PHASE = 0, "the pops stopped where they were"
+    assert REQUEST_COMBO_CHECK = 0, "and nothing more is looked at"
+    tunDiff = undoTestBoardDiff(0)
+    assert tunDiff = 0, "every fish is back where it was"
+    assert CURRENT_SCORE = tunScore0, "and the score is what it was"
+    assert CURRENT_MOVE_COUNT = tunMoves0, "and so is the count of moves"
+    assert SELECTION_POS.x = 2, "the cursor is back where the swap started"
+    assert SELECTION_POS.y = 3, "both ways"
+    tunFlash# = tweenVal(UNDO_FLASH_TWEEN)
+    tunFlashing = 0
+    if tunFlash# > 0 then tunFlashing = 1
+    assert tunFlashing = 1, "the screen flashes"
+
+    ` and the board stays as it is
+    tunN = 0
+    while tunN < 20
+        runto _loop
+        tunN = tunN + 1
+    endwhile
+    tunDiff = undoTestBoardDiff(0)
+    assert tunDiff = 0, "nothing goes on popping afterwards"
+    end
+endtest
+
+
+test undo_takes_back_two_quick_moves_one_at_a_time from undoBoard
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if UNDO_AT < 0 then tunBusy = 1
+        if tunN > 60 then tunBusy = 0
+    endwhile
+    undoTestKeepBoard(0)
+    tunMoves0 = CURRENT_MOVE_COUNT
+
+    ` two swaps that pop nothing, asked for at once, so the second is waiting while the first plays out
+    testCursor(6, 6)
+    testQueueMove(1, 0, 1, -1)
+    testQueueMove(0, -1, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if QUEUED_MOVE_NUM > 0 then tunBusy = 1
+        if tunN < 10 then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    tunMoves2 = tunMoves0 + 2
+    assert CURRENT_MOVE_COUNT = tunMoves2, "both swaps were made"
+    tunDiffBoth = undoTestBoardDiff(0)
+    assert tunDiffBoth > 0, "and they moved fish"
+
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    tunMoves1 = tunMoves0 + 1
+    assert CURRENT_MOVE_COUNT = tunMoves1, "one undo takes back only the second swap"
+    tunDiff = undoTestBoardDiff(0)
+    assert tunDiff = 2, "so the first swap's two fish are still swapped"
+
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert CURRENT_MOVE_COUNT = tunMoves0, "and the next takes back the first"
+    tunDiff = undoTestBoardDiff(0)
+    assert tunDiff = 0, "every fish is back"
+    end
+endtest
+
+
+test undo_takes_back_a_step_onto_a_belly_up_fish from undoBoard
+    tunBelly = testIndex(4, 4)
+    CELLS(tunBelly).bellyUp = 1
+    CELLS(tunBelly).bellyShown# = 3.14159
+    updateCell(CELLS(tunBelly))
+    testCursor(3, 4)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if UNDO_AT < 0 then tunBusy = 1
+        if tunN > 60 then tunBusy = 0
+    endwhile
+    tunAt0 = UNDO_AT
+    tunKind = CELLS(tunBelly).value
+
+    ` the cursor steps onto it, and it pops
+    testQueueMove(1, 0, 0, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if QUEUED_MOVE_NUM > 0 then tunBusy = 1
+        if tunN < 10 then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    assert CELLS(tunBelly).bellyUp = 0, "the belly up fish popped"
+    assert UNDO_AT > tunAt0, "and the step is kept as a move"
+
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert UNDO_DONE = 1, "the step is taken back"
+    assert CELLS(tunBelly).bellyUp = 1, "the fish is belly up again"
+    assert CELLS(tunBelly).value = tunKind, "and the same kind"
+    assert SELECTION_POS.x = 3, "and the cursor is back beside it"
+    end
+endtest
+
+
+test undo_takes_back_a_free_swap_of_a_fish_in_a_bubble from undoBoard
+    BUBBLED_ON = 1
+    tunFrom = testIndex(6, 6)
+    tunTo = testIndex(7, 6)
+    BUBBLED_AT(tunFrom) = 1
+    testCursor(6, 6)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if UNDO_AT < 0 then tunBusy = 1
+        if tunN > 60 then tunBusy = 0
+    endwhile
+    tunAt0 = UNDO_AT
+    undoTestKeepBoard(0)
+    tunMoves0 = CURRENT_MOVE_COUNT
+
+    ` the fish in the bubble is swapped, which is free
+    testQueueMove(1, 0, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if QUEUED_MOVE_NUM > 0 then tunBusy = 1
+        if tunN < 10 then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    assert BUBBLED_AT(tunTo) = 1, "the bubble went with its fish"
+    assert CURRENT_MOVE_COUNT = tunMoves0, "and the swap was free"
+    assert UNDO_AT > tunAt0, "it is kept all the same"
+    tunCanUndo = undoCanUndo()
+    assert tunCanUndo = 1, "so undo can take it back"
+
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert UNDO_DONE = 1, "the free swap is taken back"
+    assert BUBBLED_AT(tunFrom) = 1, "the bubble is back where it was"
+    assert BUBBLED_AT(tunTo) = 0, "and not where it went"
+    tunDiff = undoTestBoardDiff(0)
+    assert tunDiff = 0, "and so are the fish"
+    tunCanRedo = undoCanRedo()
+    assert tunCanRedo = 1, "and it can be put back"
+    end
+endtest
+
+
+test undo_and_redo_say_when_there_is_something_to_do from undoBoard
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if UNDO_AT < 0 then tunBusy = 1
+        if tunN > 60 then tunBusy = 0
+    endwhile
+    tunCan = undoCanUndo()
+    assert tunCan = 0, "nothing to take back at the start"
+    tunCan = undoCanRedo()
+    assert tunCan = 0, "nor to put back"
+    tunWant = hintPartWant(5)
+    tunDim = 0
+    if tunWant < HINT_PART_SHOWN_ALPHA then tunDim = 1
+    assert tunDim = 1, "so the undo hint is dimmed"
+    tunWant = hintPartWant(6)
+    tunDim = 0
+    if tunWant < HINT_PART_SHOWN_ALPHA then tunDim = 1
+    assert tunDim = 1, "and so is the redo hint"
+
+    testCursor(6, 6)
+    testQueueMove(1, 0, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if QUEUED_MOVE_NUM > 0 then tunBusy = 1
+        if tunN < 10 then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    tunCan = undoCanUndo()
+    assert tunCan = 1, "a swap can be taken back"
+    tunWant = hintPartWant(5)
+    assert tunWant = HINT_PART_SHOWN_ALPHA, "and the undo hint says so"
+    tunCan = undoCanRedo()
+    assert tunCan = 0, "there is still nothing to put back"
+
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    tunCan = undoCanRedo()
+    assert tunCan = 1, "once it is taken back, it can be put back"
+    tunWant = hintPartWant(6)
+    assert tunWant = HINT_PART_SHOWN_ALPHA, "and the redo hint says so"
+    tunCan = undoCanUndo()
+    assert tunCan = 0, "and there is nothing before it"
+    end
+endtest
+
+
+test undo_hint_shows_a_move_that_is_not_kept_yet from undoBoard
+    testPut(3, 2, 6)
+    testPut(4, 2, 6)
+    testPut(2, 3, 6)
+    testCursor(2, 3)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if UNDO_AT < 0 then tunBusy = 1
+        if tunN > 60 then tunBusy = 0
+    endwhile
+    assert UNDO_MOVE_OPEN = 0, "no move is playing out"
+
+    testQueueMove(0, -1, 1, -1)
+    runto _combos_judged
+    assert UNDO_MOVE_OPEN = 1, "while the pops play out, the move is not kept yet"
+    tunCan = undoCanUndo()
+    assert tunCan = 1, "but it can be taken back"
+    tunAtOpen = UNDO_AT
+
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if UNDO_MOVE_OPEN then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    assert UNDO_MOVE_OPEN = 0, "once the board is still, it is"
+    assert UNDO_AT > tunAtOpen, "and kept"
+    assert UNDO_KEPT_N > 0, "and the hint was told, to show it"
+    end
+endtest
+
+
+
+test undo_is_not_fooled_by_the_fish_out_in_the_background from undoBoard
+    ` a fish out in the background, which swims about by itself, and is saved where it is
+    FLOCK_ON(0) = 1
+    FLOCK_KIND(0) = 1
+    FLOCK_X#(0) = 100
+    FLOCK_Y#(0) = 100
+    testCursor(6, 6)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if UNDO_AT < 0 then tunBusy = 1
+        if tunN > 60 then tunBusy = 0
+    endwhile
+    undoTestKeepBoard(0)
+    tunAt0 = UNDO_AT
+
+    testQueueMove(1, 0, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if QUEUED_MOVE_NUM > 0 then tunBusy = 1
+        if tunN < 10 then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    tunAt1 = UNDO_AT
+    assert tunAt1 > tunAt0, "the swap is kept"
+
+    ` the fish out there swims somewhere else, and nothing else happens
+    FLOCK_X#(0) = 400
+    FLOCK_Y#(0) = 300
+
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert UNDO_DONE = 1, "undo takes the swap back"
+    tunDiff = undoTestBoardDiff(0)
+    assert tunDiff = 0, "and not just the fish swimming out there"
+    end
+endtest
+
+` the slot of the test arrays that a slot of the copies is kept in
+function undoTestSlot(utlSlot)
+    utlAt = utlSlot mod 8
+    if utlSlot = UNDO_SCRATCH then utlAt = 8
+endfunction utlAt
+
+function undoTestGet(utgIndex, utgElse)
+    utgValue = utgElse
+    if utgIndex >= 0 and utgIndex < UNDO_TEST_PREF_MAX
+        if UNDO_TEST_HAS(utgIndex) then utgValue = UNDO_TEST_VAL(utgIndex)
+    endif
+endfunction utgValue
+
+function undoTestSet(utsIndex, utsValue)
+    if utsIndex >= 0 and utsIndex < UNDO_TEST_PREF_MAX
+        UNDO_TEST_VAL(utsIndex) = utsValue
+        UNDO_TEST_HAS(utsIndex) = 1
+    endif
+endfunction
+
+` copy the ranges of the preferences into a slot, or back out of it when utcBack is 1
+function undoTestCopy(utcSlot, utcBack)
+    utcSlotAt = undoTestSlot(utcSlot)
+    utcAt = utcSlotAt * UNDO_TEST_LEN
+    for utcR = 0 to 2
+        utcFirst = UNDO_RANGE_A_FIRST
+        utcLast = UNDO_RANGE_A_LAST
+        if utcR = 1 then utcFirst = UNDO_RANGE_B_FIRST
+        if utcR = 1 then utcLast = UNDO_RANGE_B_LAST
+        if utcR = 2 then utcFirst = UNDO_RANGE_C_FIRST
+        if utcR = 2 then utcLast = UNDO_RANGE_C_LAST
+        for utcI = utcFirst to utcLast
+            if utcBack
+                UNDO_TEST_VAL(utcI) = UNDO_TEST_SNAP(utcAt)
+                UNDO_TEST_HAS(utcI) = UNDO_TEST_SNAP_HAS(utcAt)
+            else
+                UNDO_TEST_SNAP(utcAt) = UNDO_TEST_VAL(utcI)
+                UNDO_TEST_SNAP_HAS(utcAt) = UNDO_TEST_HAS(utcI)
+            endif
+            utcAt = utcAt + 1
+        next
+    next
+    if utcBack = 0
+        UNDO_TEST_SNAP_SET(utcSlotAt) = 1
+    endif
+endfunction
+
+function undoTestSame(utqA, utqB)
+    utqSame = 1
+    utqAt = undoTestSlot(utqA)
+    utqBt = undoTestSlot(utqB)
+    if UNDO_TEST_SNAP_SET(utqAt) = 0 then utqSame = 0
+    if UNDO_TEST_SNAP_SET(utqBt) = 0 then utqSame = 0
+    if utqSame
+        utqA0 = utqAt * UNDO_TEST_LEN
+        utqB0 = utqBt * UNDO_TEST_LEN
+        ` the fish out in the background are passed over, the way that `pref snapshot ignore` has the engine do
+        utqRangeC = (UNDO_RANGE_A_LAST - UNDO_RANGE_A_FIRST) + (UNDO_RANGE_B_LAST - UNDO_RANGE_B_FIRST) + 2
+        utqSkipFirst = utqRangeC + (SCHOOL_PREF_FLOCK - UNDO_RANGE_C_FIRST)
+        utqSkipLast = utqRangeC + (UNDO_FLOCK_LAST - UNDO_RANGE_C_FIRST)
+        ` and so is the song being walked (coralSave), in the second range
+        utqRangeB = (UNDO_RANGE_A_LAST - UNDO_RANGE_A_FIRST) + 1
+        utqTrailFirst = utqRangeB + (SAVE_PREF_CORAL + CORAL_TRAIL_PREF - UNDO_RANGE_B_FIRST)
+        utqTrailLast = utqTrailFirst + 3 + CORAL_STEP_MAX
+        ` and what a copy keeps for itself, the cursor and the cheer's note, at the end of the third
+        utqStashFirst = utqRangeC + (UNDO_STASH - UNDO_RANGE_C_FIRST)
+        utqStashLast = utqRangeC + (UNDO_STASH_LAST - UNDO_RANGE_C_FIRST)
+        for utqI = 0 to UNDO_TEST_LEN - 1
+            utqLook = 1
+            if utqI >= utqSkipFirst and utqI <= utqSkipLast then utqLook = 0
+            if utqI >= utqTrailFirst and utqI <= utqTrailLast then utqLook = 0
+            if utqI >= utqStashFirst and utqI <= utqStashLast then utqLook = 0
+            if utqLook
+                if UNDO_TEST_SNAP(utqA0 + utqI) <> UNDO_TEST_SNAP(utqB0 + utqI) then utqSame = 0
+                if UNDO_TEST_SNAP_HAS(utqA0 + utqI) <> UNDO_TEST_SNAP_HAS(utqB0 + utqI) then utqSame = 0
+            endif
+        next
+    endif
+endfunction utqSame
+
+` 1 when a slot holds a copy, the way that `pref snapshot exists` says
+function undoTestHas(uthSlot)
+    uthAt = undoTestSlot(uthSlot)
+    uthHas = UNDO_TEST_SNAP_SET(uthAt)
+endfunction uthHas
+
+function undoTestForget(utfSlot)
+    utfAt = undoTestSlot(utfSlot)
+    UNDO_TEST_SNAP_SET(utfAt) = 0
+endfunction
+
+function undoTestForgetAll()
+    for utaI = 0 to UNDO_TEST_SLOTS - 1
+        UNDO_TEST_SNAP_SET(utaI) = 0
+    next
+endfunction
+
+function undoTestClear()
+    for utxI = 0 to UNDO_TEST_PREF_MAX - 1
+        UNDO_TEST_VAL(utxI) = 0
+        UNDO_TEST_HAS(utxI) = 0
+    next
+    undoTestForgetAll()
+endfunction
+
+` keep the kinds of the fish on the board, as board 0 or 1, and count how many differ from one that was kept
+function undoTestKeepBoard(utkAt)
+    for utkI = 0 to CELL_COUNT - 1
+        UNDO_TEST_BOARD(utkAt * 200 + utkI) = CELLS(utkI).value
+    next
+endfunction
+
+function undoTestBoardDiff(utdAt)
+    utdN = 0
+    for utdI = 0 to CELL_COUNT - 1
+        if UNDO_TEST_BOARD(utdAt * 200 + utdI) <> CELLS(utdI).value then utdN = utdN + 1
+    next
+endfunction utdN
+
+
+
+
+` Chris, 2026-11-20: "the audio effect keeps going up if I do a combo, undo, redo the combo, and repeat". the cheer of
+` the streak climbs a note each time it pays more, and that note was not in the copy, so it never went back.
+test undo_puts_the_cheer_back_on_its_note from undoBoard
+    testPut(3, 2, 6)
+    testPut(4, 2, 6)
+    testPut(2, 3, 6)
+    testCursor(2, 3)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if UNDO_AT < 0 then tunBusy = 1
+        if tunN > 60 then tunBusy = 0
+    endwhile
+    HOT_CHEER_NOTE = 2
+    HOT_CHEER_LAST_NOTE = 1
+    HOT_CHEER_LAST_PAID = 7
+
+    testQueueMove(0, -1, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if UNDO_MOVE_OPEN then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    ` as if the swap's cheer had climbed
+    HOT_CHEER_NOTE = 5
+    HOT_CHEER_LAST_NOTE = 5
+    HOT_CHEER_LAST_PAID = 30
+
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    assert HOT_CHEER_NOTE = 2, "the cheer is back on the note it was on before the swap"
+    assert HOT_CHEER_LAST_NOTE = 1, "and so is the note that played last"
+    assert HOT_CHEER_LAST_PAID = 7, "and what it last paid, so the same swap climbs to the same note again"
+    end
+endtest
+
+
+` THE WHITE FISH and THE PIPS: a move sends a fish, its pip waits for the fish to go in, and an undo jumps it over
+test undo_pips_wait_for_the_white_fish_and_jump_to_redo from undoBoard
+    testPut(3, 2, 6)
+    testPut(4, 2, 6)
+    testPut(2, 3, 6)
+    testCursor(2, 3)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if UNDO_AT < 0 then tunBusy = 1
+        if tunN > 60 then tunBusy = 0
+    endwhile
+    tunPipsBefore = UNDO_PIPS_SHOWN
+
+    testQueueMove(0, -1, 1, -1)
+    runto _combos_judged
+    tunFish = 0
+    for tunI = 0 to UNDO_FISH_MAX - 1
+        if UNDO_FISH_STATE(tunI) = 1 then tunFish = 1
+    next
+    assert tunFish = 1, "the move sent a white fish, and it waits"
+
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if UNDO_MOVE_OPEN then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    assert UNDO_PIPS_SHOWN = tunPipsBefore, "the move is kept, but its pip waits for the fish to go in"
+
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        for tunI = 0 to UNDO_FISH_MAX - 1
+            if UNDO_FISH_STATE(tunI) > 0 then tunBusy = 1
+        next
+        if tunN > 120 then tunBusy = 0
+    endwhile
+    tunWant = undoPipsTarget()
+    assert UNDO_PIPS_SHOWN = tunWant, "once it is in, the undo side has a pip for every step"
+    assert UNDO_PIPS_SHOWN = tunPipsBefore + 1, "one more than before"
+    assert REDO_PIPS_SHOWN = 0, "and there is nothing to put back"
+
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    tunJumping = undoJumpsTo(1)
+    assert tunJumping = 1, "an undo sends a pip jumping to the redo side"
+    assert UNDO_PIPS_SHOWN = tunPipsBefore, "off of the undo side"
+    for tunI = 1 to 30
+        runto _loop
+    next
+    tunJumping = undoJumpsTo(1)
+    assert tunJumping = 0, "it lands"
+    assert REDO_PIPS_SHOWN = 1, "on the redo side"
+    end
+endtest
+
+
+` Chris, 2026-11-20: "a fish isn't appearing when I break from streak". a step that is kept without a swap behind it
+` sends its white fish straight to its pip, and the pip waits for it.
+test undo_a_step_without_a_swap_sends_its_fish_straight_to_its_pip from undoBoard
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    while UNDO_AT < 0 and tunN < 60
+        runto _loop
+        tunN = tunN + 1
+    endwhile
+    tunPipsBefore = UNDO_PIPS_SHOWN
+    tunAtBefore = UNDO_AT
+    ` the game changes without a move: what a walk that breaks the streak does to the saved game
+    testPut(1, 1, 7)
+    SAVE_SIGNATURE = -1
+    runto _loop
+    assert UNDO_AT = tunAtBefore + 1, "the change is a step"
+    tunRush = 0
+    for tunI = 0 to UNDO_FISH_MAX - 1
+        if UNDO_FISH_STATE(tunI) = 2 then tunRush = 1
+    next
+    assert tunRush = 1, "and a white fish is on its way to its pip"
+    assert UNDO_PIPS_SHOWN = tunPipsBefore, "which waits for it"
+    for tunI = 1 to 60
+        runto _loop
+    next
+    tunOut = undoFishOut()
+    assert tunOut = 0, "it gets there"
+    assert UNDO_PIPS_SHOWN = tunPipsBefore + 1, "and the pip is counted"
+    end
+endtest
+
+
+` Chris, 2026-11-20: "doing an undo/redo needs to reset the queue label state correctly"
+test undo_clears_the_label_over_the_board from undoBoard
+    testPut(3, 2, 6)
+    testPut(4, 2, 6)
+    testPut(2, 3, 6)
+    testCursor(2, 3)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    while UNDO_AT < 0 and tunN < 60
+        runto _loop
+        tunN = tunN + 1
+    endwhile
+    testQueueMove(0, -1, 1, -1)
+    runto _combos_judged
+    CL_SAY_COUNT = 2
+    CL_MODE = 1
+    CL_STREAK = 5
+    CL_LEVEL = 3
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    assert UNDO_DONE > 0, "the move was taken back"
+    assert CL_SAY_COUNT = 0, "nothing is waiting to be said"
+    assert CL_MODE = 0, "the label says nothing"
+    assert CL_STREAK = 0, "its count of landings starts over"
+    assert CL_LEVEL = 0, "and so does how high it bounces"
+    end
+endtest
+
+
+` Chris, 2026-11-20: "if I undo while a score resolve is happening, it isn't possible to redo". an undo that cuts a move
+` off keeps the move, and a redo makes it again from the copy before it, which plays out the same.
+test undo_cut_off_move_can_be_redone_and_plays_out_the_same from undoBoard
+    testPut(3, 2, 6)
+    testPut(4, 2, 6)
+    testPut(2, 3, 6)
+    testCursor(2, 3)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    while UNDO_AT < 0 and tunN < 60
+        runto _loop
+        tunN = tunN + 1
+    endwhile
+    tunAt0 = UNDO_AT
+    undoTestKeepBoard(0)
+
+    ` the swap, played all the way out, for the board that it should come to
+    testQueueMove(0, -1, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if QUEUED_MOVE_NUM > 0 then tunBusy = 1
+        if UNDO_AT = tunAt0 then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    undoTestKeepBoard(1)
+    tunScore1 = CURRENT_SCORE
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    tunDiff = undoTestBoardDiff(0)
+    assert tunDiff = 0, "it is taken back"
+
+    ` the same swap again, cut off while it pops
+    testCursor(2, 3)
+    testQueueMove(0, -1, 1, -1)
+    runto _combos_judged
+    assert UNDO_MOVE_OPEN = 1, "the swap is playing out"
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    tunDiff = undoTestBoardDiff(0)
+    assert tunDiff = 0, "the undo cut it off, and put the board back"
+    assert UNDO_AT = tunAt0, "to the copy before it"
+    tunCan = undoCanRedo()
+    assert tunCan = 1, "and there is something to redo"
+    tunRedoPips = redoPipsTarget()
+    assert tunRedoPips = 1, "with a pip for it"
+
+    ` redo makes it again
+    UNDO_TEST_KEY = ACT_REDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    assert UNDO_REPLAYS = 1, "the redo made the move again"
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if QUEUED_MOVE_NUM > 0 then tunBusy = 1
+        if UNDO_MOVE_OPEN then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    tunDiff = undoTestBoardDiff(1)
+    assert tunDiff = 0, "and it played out the same"
+    assert CURRENT_SCORE = tunScore1, "and scored the same"
+    assert UNDO_AT = tunAt0 + 1, "and was kept"
+    tunCan = undoCanRedo()
+    assert tunCan = 0, "and there is nothing left to redo"
+    end
+endtest
+
+
+` a walk that breaks the streak is a step of undo, and the walk is kept with it, so it does not halve it again
+test undo_a_walk_that_breaks_the_streak_is_a_step from undoBoard
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    while UNDO_AT < 0 and tunN < 60
+        runto _loop
+        tunN = tunN + 1
+    endwhile
+    HOT_BONUS = 20
+    HOT_SHOWN = 20
+    HOT_WALKED = 0
+    SAVE_SIGNATURE = -1
+    runto _loop
+    tunAtStreak = UNDO_AT
+    hotCursorStep(0)
+    assert HOT_BONUS = 10, "the walk halves it"
+    runto _loop
+    assert UNDO_AT = tunAtStreak + 1, "and is kept as a step"
+    tunFish = undoFishOut()
+    assert tunFish = 1, "with a white fish on its way"
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert HOT_BONUS = 20, "undo puts the streak back"
+    assert HOT_WALKED = 0, "and it was not walked yet"
+    UNDO_TEST_KEY = ACT_REDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert HOT_BONUS = 10, "redo halves it again"
+    assert HOT_WALKED = 1, "and remembers the walk"
+    hotCursorStep(0)
+    assert HOT_BONUS = 10, "so another step does not halve it again"
+    end
+endtest
+
+
+` Chris, 2026-11-20: "I'd like to support Undo when we are IN the upgrade screen, BEFORE we have made our selection".
+` the copy of a round that was won is kept, an undo on its upgrade screen takes back the move that won it, and a
+` redo brings the screen up again.
+test undo_on_the_upgrade_screen_takes_back_the_move_that_won_the_round from undoBoard
+    testPut(3, 2, 6)
+    testPut(4, 2, 6)
+    testPut(2, 3, 6)
+    testCursor(2, 3)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    while UNDO_AT < 0 and tunN < 60
+        runto _loop
+        tunN = tunN + 1
+    endwhile
+    tunAt0 = UNDO_AT
+    tunRound0 = CURRENT_ROUND
+    undoTestKeepBoard(0)
+
+    ` the swap, and then the round is won: what frame_score does when the bar fills
+    testQueueMove(0, -1, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if UNDO_MOVE_OPEN then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    CURRENT_ROUND = CURRENT_ROUND + 1
+    REQUEST_ABILITY_SELECTION = 1
+    ROUND_CUE_DONE = 0
+    SAVE_SIGNATURE = -1
+    runto _loop
+    tunAtWon = UNDO_AT
+    assert tunAtWon > tunAt0, "the won round is kept, not a wall yet"
+    tunCan = undoUpgradeCan()
+    assert tunCan = 1, "and the upgrade screen can take it back"
+
+    ` the upgrade screen comes up, and undo is pressed on it
+    for tunK = 1 to 40
+        runto frame_ability_selection
+    next
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert UNDO_DONE > 0, "the move was taken back"
+    assert REQUEST_ABILITY_SELECTION = 0, "and no upgrade waits"
+    assert CURRENT_ROUND = tunRound0, "in the round that was being played"
+    assert UNDO_AT < tunAtWon, "at a copy before the round was won"
+
+    ` redo brings the round won back, and its upgrade
+    UNDO_TEST_KEY = ACT_REDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    assert UNDO_AT = tunAtWon, "redo goes to the won round"
+    assert REQUEST_ABILITY_SELECTION = 1, "and the upgrade waits again"
+    end
+endtest
+
+
+` Chris, 2026-11-20: "I made a coral appear by playing a song, then I undid. Then I did the same swap, but the coral did
+` not re-appear". the song being walked is kept with the copy from before the swap, so taking the swap back puts the
+` song back too, and the same swap ends it again.
+test undo_keeps_the_song_that_was_being_walked from undoBoard
+    testPut(3, 2, 6)
+    testPut(4, 2, 6)
+    testPut(2, 3, 6)
+    testCursor(2, 3)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    while UNDO_AT < 0 and tunN < 60
+        runto _loop
+        tunN = tunN + 1
+    endwhile
+    tunAt0 = UNDO_AT
+
+    ` a song of three steps, walked up to the swap
+    CORAL_TRAIL_COUNT = 3
+    CORAL_TRAIL_TOTAL = 3
+    CORAL_TRAIL_SWAP_FIRST = 0
+    CORAL_TRAIL_DIR(0) = 1
+    CORAL_TRAIL_DIR(1) = 2
+    CORAL_TRAIL_DIR(2) = 3
+    CORAL_TRAIL_X(0) = 4
+    CORAL_TRAIL_Y(0) = 5
+    CORAL_TRAIL_X(2) = 2
+    CORAL_TRAIL_Y(2) = 3
+    CORAL_TRAIL_DEAD(1) = 1
+    runto _loop
+    assert UNDO_AT = tunAt0, "walking is not a step of undo"
+
+    testQueueMove(0, -1, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if UNDO_MOVE_OPEN then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    assert UNDO_AT = tunAt0 + 1, "the swap is a step"
+
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert UNDO_AT = tunAt0, "it is taken back"
+    assert CORAL_TRAIL_COUNT = 3, "and the song is there again, up to the swap"
+    assert CORAL_TRAIL_TOTAL = 3, "with its count"
+    assert CORAL_TRAIL_DIR(0) = 1, "and its steps"
+    assert CORAL_TRAIL_DIR(1) = 2, "in order"
+    assert CORAL_TRAIL_DIR(2) = 3, "all of them"
+    assert CORAL_TRAIL_X(0) = 4, "and where they started"
+    assert CORAL_TRAIL_Y(0) = 5, "across and down"
+    assert CORAL_TRAIL_DEAD(1) = 1, "and which went over a fish belly up"
+    end
+endtest
+
+
+` Chris, 2026-11-20: "undo should still be allowed when the round complete label appears"
+test undo_works_while_the_round_complete_cue_plays from undoBoard
+    testPut(3, 2, 6)
+    testPut(4, 2, 6)
+    testPut(2, 3, 6)
+    testCursor(2, 3)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    while UNDO_AT < 0 and tunN < 60
+        runto _loop
+        tunN = tunN + 1
+    endwhile
+    tunRound0 = CURRENT_ROUND
+    testQueueMove(0, -1, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if UNDO_MOVE_OPEN then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+
+    ` the round is won, and its cue comes up
+    CURRENT_ROUND = CURRENT_ROUND + 1
+    REQUEST_ABILITY_SELECTION = 1
+    ROUND_CUE_DONE = 0
+    SAVE_SIGNATURE = -1
+    runto _loop
+    assert ROUND_CUE_ON = 1, "the cue is up"
+    tunCan = undoCanUndo()
+    assert tunCan = 1, "and undo can be used"
+
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert UNDO_DONE > 0, "the winning move is taken back"
+    assert ROUND_CUE_ON = 0, "the cue is gone"
+    assert REQUEST_ABILITY_SELECTION = 0, "no upgrade waits"
+    assert CURRENT_ROUND = tunRound0, "and it is the round that was being played"
+    end
+endtest
+
+
+` Chris, 2026-11-20: "I should be able to hold down undo, and keep undoing". a held key goes on by itself.
+test undo_held_down_keeps_undoing from undoBoard
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    while UNDO_AT < 0 and tunN < 60
+        runto _loop
+        tunN = tunN + 1
+    endwhile
+    ` five steps, each a change to the board
+    for tunK = 0 to 4
+        testPut(tunK, 0, 6 + tunK mod 2)
+        SAVE_SIGNATURE = -1
+        runto _loop
+    next
+    tunAtTop = UNDO_AT
+    assert tunAtTop >= 5, "the steps are kept"
+
+    ` pressed, and then held
+    UNDO_TEST_KEY = ACT_UNDO
+    UNDO_TEST_HELD = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    assert UNDO_AT = tunAtTop - 1, "the press takes one back at once"
+    tunHoldFrom = game ms()
+    tunHeldMs = 0
+    while tunHeldMs < UNDO_HOLD_FIRST_MS + UNDO_HOLD_EVERY_MS * 2 + 60
+        runto _loop
+        tunHeldMs = game ms() - tunHoldFrom
+    endwhile
+    tunBackBy = tunAtTop - UNDO_AT
+    assert tunBackBy >= 3, "held, it goes on taking them back"
+
+    ` let go, and it stops
+    UNDO_TEST_HELD = -1
+    tunAtLet = UNDO_AT
+    for tunK = 1 to 30
+        runto _loop
+    next
+    assert UNDO_AT = tunAtLet, "let go, and it stops"
+    end
+endtest
+
+
+` Chris, 2026-11-20: "if we have pending redo's and we do anything other than the move that is sitting on the redo
+` stack, all of the pips should pop back into ghosts, and swim away off screen"
+test undo_a_different_move_sends_the_redo_side_swimming_away from undoBoard
+    testPut(3, 2, 6)
+    testPut(4, 2, 6)
+    testPut(2, 3, 6)
+    testCursor(2, 3)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    while UNDO_AT < 0 and tunN < 60
+        runto _loop
+        tunN = tunN + 1
+    endwhile
+    tunAt0 = UNDO_AT
+    ` two steps, both taken back
+    testPut(0, 0, 7)
+    SAVE_SIGNATURE = -1
+    runto _loop
+    testPut(1, 0, 7)
+    SAVE_SIGNATURE = -1
+    runto _loop
+    for tunK = 1 to 2
+        UNDO_TEST_KEY = ACT_UNDO
+        runto _loop
+        UNDO_TEST_KEY = -1
+        runto _loop
+    next
+    assert UNDO_AT = tunAt0, "both are taken back"
+    for tunK = 1 to 40
+        runto _loop
+    next
+    assert REDO_PIPS_SHOWN = 2, "the redo side has a pip for each"
+
+    ` something else: a swap
+    tunScat = UNDO_SCATTERS
+    testCursor(2, 3)
+    testQueueMove(0, -1, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if UNDO_MOVE_OPEN then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    assert UNDO_SCATTERS = tunScat + 1, "the redo side was forgotten"
+    assert REDO_PIPS_SHOWN = 0, "its pips are gone"
+    tunFlee = 0
+    for tunI = 0 to UNDO_FISH_MAX - 1
+        if UNDO_FISH_STATE(tunI) = 4 then tunFlee = tunFlee + 1
+    next
+    assert tunFlee = 2, "and swim away as ghosts"
+    tunCan = undoCanRedo()
+    assert tunCan = 0, "there is nothing to redo"
+    end
+endtest
+
+
+` the move that waits on the redo side, made again by hand, is the redo: the rest of the redo side stays
+test undo_the_same_move_again_by_hand_is_the_redo from undoBoard
+    testPut(3, 2, 6)
+    testPut(4, 2, 6)
+    testPut(2, 3, 6)
+    testCursor(2, 3)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    while UNDO_AT < 0 and tunN < 60
+        runto _loop
+        tunN = tunN + 1
+    endwhile
+    tunAt0 = UNDO_AT
+    testQueueMove(0, -1, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if UNDO_MOVE_OPEN then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    tunAt1 = UNDO_AT
+    testPut(0, 0, 7)
+    SAVE_SIGNATURE = -1
+    runto _loop
+    tunAt2 = UNDO_AT
+    assert tunAt2 = tunAt1 + 1, "a second step"
+    for tunK = 1 to 2
+        UNDO_TEST_KEY = ACT_UNDO
+        runto _loop
+        UNDO_TEST_KEY = -1
+        runto _loop
+    next
+    assert UNDO_AT = tunAt0, "both are taken back"
+
+    ` the same swap, by hand
+    tunScat = UNDO_SCATTERS
+    testCursor(2, 3)
+    testQueueMove(0, -1, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if UNDO_MOVE_OPEN then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    assert UNDO_AT = tunAt1, "it is the step that waited"
+    assert UNDO_NEWEST = tunAt2, "and the one after it still waits"
+    assert UNDO_SCATTERS = tunScat, "nothing swam away"
+    tunCan = undoCanRedo()
+    assert tunCan = 1, "and can be put back"
+    end
+endtest
+
+
+` KEPT OVER A RESTART (Chris, 2026-11-20: "what would it take to get moves to stick around in our save file?"). the
+` mocked copies stand in for the files, so a restart is the game forgetting where it was in them.
+test undo_the_moves_are_kept_over_a_restart from undoBoard
+    testPut(3, 2, 6)
+    testPut(4, 2, 6)
+    testPut(2, 3, 6)
+    testCursor(2, 3)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    while UNDO_AT < 0 and tunN < 60
+        runto _loop
+        tunN = tunN + 1
+    endwhile
+    tunAt0 = UNDO_AT
+    undoTestKeepBoard(0)
+    tunScore0 = CURRENT_SCORE
+
+    ` a swap, which is kept
+    testQueueMove(0, -1, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if QUEUED_MOVE_NUM > 0 then tunBusy = 1
+        if UNDO_AT = tunAt0 then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    tunAt1 = UNDO_AT
+    assert tunAt1 = tunAt0 + 1, "the swap is kept"
+    undoTestKeepBoard(1)
+
+    ` the game closes: where it was in the copies is only in the preferences now
+    UNDO_OLDEST = 0
+    UNDO_NEWEST = -1
+    UNDO_AT = -1
+    UNDO_ROUND = -1
+
+    ` Resume
+    undoResume()
+    assert UNDO_AT = tunAt1, "it finds where it was"
+    assert UNDO_NEWEST = tunAt1, "and the newest copy"
+    UNDO_RESUMING = 1
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    while SAVE_SIGNATURE = -1 and tunN < 60
+        runto _loop
+        tunN = tunN + 1
+    endwhile
+    UNDO_RESUMING = 0
+    assert UNDO_AT = tunAt1, "the game it loaded is the copy it was at, so the copies stay"
+    tunCan = undoCanUndo()
+    assert tunCan = 1, "and the swap can be taken back"
+
+    ` and it is
+    UNDO_TEST_KEY = ACT_UNDO
+    runto _loop
+    UNDO_TEST_KEY = -1
+    runto _loop
+    assert UNDO_AT = tunAt0, "taken back, after the restart"
+    tunDiff = undoTestBoardDiff(0)
+    assert tunDiff = 0, "every fish is back where it was"
+    assert CURRENT_SCORE = tunScore0, "and so is the score"
+
+    ` and the redo side came through a restart too
+    UNDO_AT = -1
+    UNDO_NEWEST = -1
+    undoResume()
+    assert UNDO_AT = tunAt0, "it finds where it was again"
+    assert UNDO_NEWEST = tunAt1, "with the move that was taken back, to put back"
+
+    ` copies of other rules are not
+    set pref UNDO_KEPT_PREF + 5, GAME_RULES_VERSION + 1
+    undoResume()
+    assert UNDO_AT = -1, "copies of other rules are forgotten"
+    end
+endtest
+
+
+test undo_kept_moves_of_another_game_are_forgotten_on_resume from undoBoard
+    testPut(3, 2, 6)
+    testPut(4, 2, 6)
+    testPut(2, 3, 6)
+    testCursor(2, 3)
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    while UNDO_AT < 0 and tunN < 60
+        runto _loop
+        tunN = tunN + 1
+    endwhile
+    tunAt0 = UNDO_AT
+    testQueueMove(0, -1, 1, -1)
+    tunN = 0
+    tunBusy = 1
+    while tunBusy
+        runto _loop
+        tunN = tunN + 1
+        tunBusy = 0
+        if REQUEST_COMBO_CHECK then tunBusy = 1
+        if LIVE_MOVE_ACTIVE then tunBusy = 1
+        if QUEUED_MOVE_NUM > 0 then tunBusy = 1
+        if UNDO_AT = tunAt0 then tunBusy = 1
+        if tunN > 900 then tunBusy = 0
+    endwhile
+    assert UNDO_AT = tunAt0 + 1, "the swap is kept"
+
+    ` the game closes, and the game that is loaded is not the one the copies were at
+    UNDO_OLDEST = 0
+    UNDO_NEWEST = -1
+    UNDO_AT = -1
+    UNDO_ROUND = -1
+    undoResume()
+    testPut(0, 0, 7)
+    UNDO_RESUMING = 1
+    SAVE_SIGNATURE = -1
+    tunN = 0
+    while SAVE_SIGNATURE = -1 and tunN < 60
+        runto _loop
+        tunN = tunN + 1
+    endwhile
+    UNDO_RESUMING = 0
+    assert UNDO_AT >= 0, "what was loaded is kept"
+    assert UNDO_AT = UNDO_OLDEST, "as the first copy"
+    assert UNDO_NEWEST = UNDO_AT, "and the only one"
+    tunCan = undoCanUndo()
+    assert tunCan = 0, "so nothing from the other game can be taken back"
+    end
+endtest

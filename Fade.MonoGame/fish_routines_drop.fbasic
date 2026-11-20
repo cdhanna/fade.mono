@@ -1,19 +1,21 @@
 goto routines_drop_exit
 
 remstart
-    DROPPING A PASSIVE
-    the page of the upgrade screen that gives a passive up, in place of taking a card.
-    see DROPPING A PASSIVE in fish_headers for the rules.
+    THE PASSIVE INVENTORY
+    the page of the upgrade screen with the passives on it, as bubbles in sockets, like the moves page. it has two
+    jobs (see THE PASSIVE INVENTORY and PASSIVE SLOTS in fish_headers):
+    - handle_passive_drop: the line "drop a passive" was picked. picking a bubble asks if it should be dropped.
+      DROP_DONE says how it went: 1 if a passive was dropped, and the upgrade screen closes, and 0 if the player
+      went back, and the cards are there again.
+    - handle_passive_full: a passive was taken with every slot full. it waits in a bubble of its own, and picking a
+      socket trades the two. what is left in that bubble at the end is left behind.
 
-    like the page that puts a move in a slot, it borrows the title and the bright outline of the upgrade
-    screen, and it is drawn to the same render target. see THE UPGRADE WIPE in fish_routines_upgrade.
+    like the page that puts a move in a slot, it borrows the title and the bright outline of the upgrade screen, and
+    it is drawn to the same render target. see THE UPGRADE WIPE in fish_routines_upgrade. what the highlighted bubble
+    is goes in THE INVENTORY PANEL at the bottom, which the moves page uses too.
 
-    handle_ability_selection comes to handle_passive_drop when the line under the cards is picked. when
-    this is done, DROP_DONE says how it went: 1 if a passive was dropped, and the upgrade screen closes,
-    and 0 if the player went back, and the cards are there again.
-
-    the names in here all start with "drop", because this runs in the middle of
-    handle_ability_selection, and it must not touch anything that it is in the middle of using.
+    the names in here all start with "drop" or "ps", because this runs in the middle of handle_ability_selection,
+    and it must not touch anything that it is in the middle of using.
 remend
 
 ` this comes after setup_upgrade_wipe, because everything here is drawn to the render target of the upgrade screen
@@ -23,91 +25,316 @@ setup_passive_drop:
     reserve tween id(DROP_FADE_TWEEN_ID)
     create basic tween DROP_FADE_TWEEN_ID, 0, 0, 1, 0
 
-    ` the rows are put where they go when the page is opened, by drop_build_rows, because how many
-    ` there are depends on how many passives are owned
-    for dropN = 0 to DROP_ROW_MAX - 1
-        reserve sprite id(dropPanelId)
-        reserve text id(dropNameId)
-        dropEdge as infoBorder = createInfoBorder(ORDER_ABILITY_ART)
+    for dropN = 0 to PSB_MAX - 1
+        reserve sprite id(PSB_SOCKET(dropN))
+        sprite PSB_SOCKET(dropN), 0, 0, TEX_PIXEL
+        set sprite offset PSB_SOCKET(dropN), .5, .5
+        order sprite PSB_SOCKET(dropN), ORDER_ABILITY_CARD
+        set sprite render target PSB_SOCKET(dropN), TARGET_UPGRADE
+        hide sprite PSB_SOCKET(dropN)
 
-        ` the row is a dark panel with a faint outline, like a card
-        sprite dropPanelId, 0, 0, TEX_PIXEL
-        set sprite offset dropPanelId, 0, 0
-        size sprite dropPanelId, DROP_ROW_WIDTH, DROP_ROW_HEIGHT
-        order sprite dropPanelId, ORDER_ABILITY_CARD
-        set sprite render target dropPanelId, TARGET_UPGRADE
-        hide sprite dropPanelId
+        reserve sprite id(PSB_BACK(dropN))
+        sprite PSB_BACK(dropN), 0, 0, TEX_PIXEL
+        set sprite offset PSB_BACK(dropN), .5, .5
+        order sprite PSB_BACK(dropN), ORDER_ABILITY_CARD
+        set sprite render target PSB_BACK(dropN), TARGET_UPGRADE
+        hide sprite PSB_BACK(dropN)
 
-        text dropNameId, 0, 0, SCORE_FONT, "passive"
-        set text offset dropNameId, 0, 0
-        size text x dropNameId, 150, .1, .3
-        order text dropNameId, ORDER_ABILITY_TEXT
-        set text render target dropNameId, TARGET_UPGRADE
-        hide text dropNameId
+        reserve sprite id(PSB_ART(dropN))
+        sprite PSB_ART(dropN), 0, 0, TEX_PIXEL
+        set sprite offset PSB_ART(dropN), .5, .5
+        order sprite PSB_ART(dropN), ORDER_ABILITY_ART
+        set sprite render target PSB_ART(dropN), TARGET_UPGRADE
+        hide sprite PSB_ART(dropN)
 
-        setInfoBorderTarget(dropEdge, TARGET_UPGRADE)
-        showInfoBorder(dropEdge, 0)
+        reserve sprite id(PSB_SPRITE(dropN))
+        sprite PSB_SPRITE(dropN), 0, 0, TEX_PIXEL
+        set sprite offset PSB_SPRITE(dropN), .5, .5
+        order sprite PSB_SPRITE(dropN), ORDER_ABILITY_TEXT
+        set sprite render target PSB_SPRITE(dropN), TARGET_UPGRADE
+        hide sprite PSB_SPRITE(dropN)
 
-        DROP_ROW_PANEL(dropN) = dropPanelId
-        DROP_ROW_NAME(dropN) = dropNameId
-        DROP_ROW_BORDER(dropN) = dropEdge
-        DROP_ROW_CARD(dropN) = -1
+        ` the tag under the name, in the color of a passive. see THE TAGS in fish_headers.
+        reserve sprite id(PSB_TAG(dropN))
+        sprite PSB_TAG(dropN), 0, 0, TEX_PIXEL
+        set sprite offset PSB_TAG(dropN), .5, 0
+        order sprite PSB_TAG(dropN), ORDER_ABILITY_ART
+        set sprite render target PSB_TAG(dropN), TARGET_UPGRADE
+        hide sprite PSB_TAG(dropN)
+
+        reserve text id(PSB_NAME(dropN))
+        text PSB_NAME(dropN), 0, 0, SCORE_FONT, "passive"
+        set text offset PSB_NAME(dropN), .5, 0
+        size text y PSB_NAME(dropN), 12
+        order text PSB_NAME(dropN), ORDER_ABILITY_TEXT
+        set text render target PSB_NAME(dropN), TARGET_UPGRADE
+        hide text PSB_NAME(dropN)
+
+        PSB_SEED#(dropN) = dropN * 2.3 + .7
+        PSL_CARD(dropN) = -1
     next
 
-    ` what the highlighted passive does, above the rows
-    reserve text id(DROP_DESC_TEXT_ID)
-    text DROP_DESC_TEXT_ID, WORLD_WIDTH / 2, 90, SCORE_FONT, "desc"
-    size text y DROP_DESC_TEXT_ID, 16
-    set text offset DROP_DESC_TEXT_ID, .5, 0
-    set text wrap DROP_DESC_TEXT_ID, 440
-    set text align DROP_DESC_TEXT_ID, .5
-    enable rich text DROP_DESC_TEXT_ID
-    color text DROP_DESC_TEXT_ID, rgb(150, 190, 255)
-    order text DROP_DESC_TEXT_ID, ORDER_ABILITY_TEXT
-    set text render target DROP_DESC_TEXT_ID, TARGET_UPGRADE
-    hide text DROP_DESC_TEXT_ID
+    ` "done", a row of its own under the bubbles, like the moves page
+    reserve sprite id(PSB_DONE_PANEL)
+    sprite PSB_DONE_PANEL, 0, 0, TEX_PIXEL
+    set sprite offset PSB_DONE_PANEL, 0, 0
+    size sprite PSB_DONE_PANEL, PSB_DONE_W, 20
+    order sprite PSB_DONE_PANEL, ORDER_ABILITY_CARD
+    set sprite render target PSB_DONE_PANEL, TARGET_UPGRADE
+    hide sprite PSB_DONE_PANEL
+    PSB_DONE_BORDER = createInfoBorder(ORDER_ABILITY_ART)
+    setInfoBorderTarget(PSB_DONE_BORDER, TARGET_UPGRADE)
+    showInfoBorder(PSB_DONE_BORDER, 0)
 
-    ` the question takes the place of that, when the player has to be asked if they are sure
-    reserve text id(DROP_PROMPT_TEXT_ID)
-    text DROP_PROMPT_TEXT_ID, WORLD_WIDTH / 2, 90, SCORE_FONT, "sure?"
-    size text y DROP_PROMPT_TEXT_ID, 16
-    set text offset DROP_PROMPT_TEXT_ID, .5, 0
-    set text wrap DROP_PROMPT_TEXT_ID, 440
-    set text align DROP_PROMPT_TEXT_ID, .5
-    color text DROP_PROMPT_TEXT_ID, rgb(255, 255, 255)
-    order text DROP_PROMPT_TEXT_ID, ORDER_ABILITY_TEXT
-    set text render target DROP_PROMPT_TEXT_ID, TARGET_UPGRADE
-    hide text DROP_PROMPT_TEXT_ID
+    reserve text id(PSB_DONE_TEXT)
+    text PSB_DONE_TEXT, WORLD_WIDTH / 2, PSB_DONE_Y + 1, SCORE_FONT, "done"
+    set text offset PSB_DONE_TEXT, .5, 0
+    size text y PSB_DONE_TEXT, 16
+    order text PSB_DONE_TEXT, ORDER_ABILITY_TEXT
+    set text render target PSB_DONE_TEXT, TARGET_UPGRADE
+    hide text PSB_DONE_TEXT
 
-    ` and the two answers go side by side underneath the rows, with "no" on the left
+    ` the labels over the sockets, and over the spare
+    reserve text id(PSB_LABEL_OWNED)
+    text loc PSB_LABEL_OWNED, 0, 0, SCORE_FONT, "equip.label.inventory"
+    set text offset PSB_LABEL_OWNED, .5, 1
+    size text y PSB_LABEL_OWNED, 16
+    color text PSB_LABEL_OWNED, rgb(150, 190, 255)
+    order text PSB_LABEL_OWNED, ORDER_ABILITY_TEXT
+    set text render target PSB_LABEL_OWNED, TARGET_UPGRADE
+    hide text PSB_LABEL_OWNED
+
+    reserve text id(PSB_LABEL_SPARE)
+    text loc PSB_LABEL_SPARE, 0, 0, SCORE_FONT, "drop.label.leaving"
+    set text offset PSB_LABEL_SPARE, .5, 1
+    size text y PSB_LABEL_SPARE, 16
+    color text PSB_LABEL_SPARE, rgb(255, 160, 130) `warm, because it is about to go
+    order text PSB_LABEL_SPARE, ORDER_ABILITY_TEXT
+    set text render target PSB_LABEL_SPARE, TARGET_UPGRADE
+    hide text PSB_LABEL_SPARE
+
+    ` NEW: the badge on the bubble of the card that was just taken, on this page or the moves page. see fish_headers.
+    reserve sprite id(NEW_BADGE_PILL)
+    sprite NEW_BADGE_PILL, 0, 0, TEX_PIXEL
+    set sprite offset NEW_BADGE_PILL, .5, .5
+    order sprite NEW_BADGE_PILL, ORDER_ABILITY_ART `under the word: a sprite at or over the order of a text hides it, on this render target
+    set sprite render target NEW_BADGE_PILL, TARGET_UPGRADE
+    hide sprite NEW_BADGE_PILL
+    reserve text id(NEW_BADGE_TEXT)
+    text loc NEW_BADGE_TEXT, 0, 0, SCORE_FONT, "drop.label.new"
+    set text offset NEW_BADGE_TEXT, .5, .5
+    size text y NEW_BADGE_TEXT, 11
+    color text NEW_BADGE_TEXT, rgb(255, 228, 120)
+    order text NEW_BADGE_TEXT, ORDER_ABILITY_TEXT + 5
+    set text render target NEW_BADGE_TEXT, TARGET_UPGRADE
+    hide text NEW_BADGE_TEXT
+
+    ` the two answers to "are you sure" take the place of "done", with "no" on the left
     reserve text id(DROP_NO_TEXT_ID)
-    text loc DROP_NO_TEXT_ID, getDropAnswerX(0), getDropAnswerY(), SCORE_FONT, "drop.no"
-    size text y DROP_NO_TEXT_ID, 20
+    text loc DROP_NO_TEXT_ID, getDropAnswerX(0), PSB_DONE_Y + 1, SCORE_FONT, "drop.no"
+    size text y DROP_NO_TEXT_ID, 16
     set text offset DROP_NO_TEXT_ID, .5, 0
     order text DROP_NO_TEXT_ID, ORDER_ABILITY_TEXT
     set text render target DROP_NO_TEXT_ID, TARGET_UPGRADE
     hide text DROP_NO_TEXT_ID
 
     reserve text id(DROP_YES_TEXT_ID)
-    text loc DROP_YES_TEXT_ID, getDropAnswerX(1), getDropAnswerY(), SCORE_FONT, "drop.yes"
-    size text y DROP_YES_TEXT_ID, 20
+    text loc DROP_YES_TEXT_ID, getDropAnswerX(1), PSB_DONE_Y + 1, SCORE_FONT, "drop.yes"
+    size text y DROP_YES_TEXT_ID, 16
     set text offset DROP_YES_TEXT_ID, .5, 0
     order text DROP_YES_TEXT_ID, ORDER_ABILITY_TEXT
     set text render target DROP_YES_TEXT_ID, TARGET_UPGRADE
     hide text DROP_YES_TEXT_ID
 
+    ` THE INVENTORY PANEL, for this page and the moves page. it looks like the panel of the upgrade screen.
+    INV_PANEL_X = WORLD_WIDTH / 2 - INV_PANEL_W / 2
+    reserve sprite id(INV_PANEL_SPRITE)
+    sprite INV_PANEL_SPRITE, INV_PANEL_X, INV_PANEL_Y, TEX_PIXEL
+    set sprite offset INV_PANEL_SPRITE, 0, 0
+    size sprite INV_PANEL_SPRITE, INV_PANEL_W, INV_PANEL_H
+    order sprite INV_PANEL_SPRITE, ORDER_ABILITY_CARD
+    set sprite render target INV_PANEL_SPRITE, TARGET_UPGRADE
+    hide sprite INV_PANEL_SPRITE
+    INV_PANEL_BORDER = createInfoBorder(ORDER_ABILITY_ART)
+    setInfoBorderTarget(INV_PANEL_BORDER, TARGET_UPGRADE)
+    showInfoBorder(INV_PANEL_BORDER, 0)
+
+    reserve text id(INV_HEAD_TEXT)
+    text INV_HEAD_TEXT, WORLD_WIDTH / 2, INV_HEAD_Y, SCORE_FONT, "head"
+    size text y INV_HEAD_TEXT, 16
+    set text offset INV_HEAD_TEXT, .5, 0
+    enable rich text INV_HEAD_TEXT
+    order text INV_HEAD_TEXT, ORDER_ABILITY_TEXT
+    set text render target INV_HEAD_TEXT, TARGET_UPGRADE
+    hide text INV_HEAD_TEXT
+
+    reserve text id(INV_DESC_TEXT)
+    text INV_DESC_TEXT, WORLD_WIDTH / 2, INV_DESC_Y, SCORE_FONT, "desc"
+    size text y INV_DESC_TEXT, 16
+    set text offset INV_DESC_TEXT, .5, 0
+    set text wrap INV_DESC_TEXT, INV_PANEL_W - 24
+    set text align INV_DESC_TEXT, .5
+    enable rich text INV_DESC_TEXT
+    color text INV_DESC_TEXT, rgb(150, 190, 255)
+    order text INV_DESC_TEXT, ORDER_ABILITY_TEXT
+    set text render target INV_DESC_TEXT, TARGET_UPGRADE
+    hide text INV_DESC_TEXT
+
 return
 
 
-` the player picked the line that drops a passive. the cards go away, and the list of passives takes
-` their place. DROP_DONE says how it went.
+` THE INVENTORY PANEL: put words in it. set INV_SET_HEAD_ON, INV_SET_HEAD$ and its color INV_SET_R/G/B, and
+` INV_SET_DESC$, first. the words get smaller until they fit, and a short one sits in the middle of its room.
+inv_panel_bind:
+    INV_HEAD_ON = INV_SET_HEAD_ON
+    INV_PANEL_AT = game ms()
+    set text INV_HEAD_TEXT, INV_SET_HEAD$
+    size text y INV_HEAD_TEXT, 16
+    size text max INV_HEAD_TEXT, INV_PANEL_W - 24, 16
+    color text INV_HEAD_TEXT, rgb(INV_SET_R, INV_SET_G, INV_SET_B)
+
+    invTop = INV_DESC_Y
+    if INV_HEAD_ON = 0 then invTop = INV_PANEL_Y + 4
+    invRoom = invTop - INV_PANEL_Y
+    invRoom = INV_PANEL_H - invRoom
+    invRoom = invRoom - 4
+    invLine = 16
+    invFitted = 0
+    invDescH# = 0
+    while invFitted = 0
+        set text INV_DESC_TEXT, "desc"
+        size text y INV_DESC_TEXT, invLine
+        set text INV_DESC_TEXT, INV_SET_DESC$
+        invDescH# = get text size y(INV_DESC_TEXT)
+        if invDescH# <= invRoom then invFitted = 1
+        if invLine <= 10 then invFitted = 1
+        invLine = invLine - 1
+    endwhile
+    invSpare# = invRoom - invDescH#
+    INV_DESC_OFF = invTop - INV_DESC_Y
+    if invSpare# > 2
+        INV_DESC_OFF = INV_DESC_OFF + invSpare# / 2
+    endif
+return
+
+
+` THE INVENTORY PANEL, on this frame, at INV_ALPHA# (0 to 1). new words drop in a little.
+inv_panel_frame:
+    if INV_ALPHA# < .01
+        gosub inv_panel_hide
+        return
+    endif
+    invA = 235 * INV_ALPHA#
+    color sprite INV_PANEL_SPRITE, rgb(10, 14, 30, invA)
+    position sprite INV_PANEL_SPRITE, INV_PANEL_X, INV_PANEL_Y
+    show sprite INV_PANEL_SPRITE
+    layoutInfoBorder(INV_PANEL_BORDER, INV_PANEL_X, INV_PANEL_Y, INV_PANEL_W, INV_PANEL_H)
+    invA = 160 * INV_ALPHA#
+    colorInfoBorder(INV_PANEL_BORDER, rgb(64, 128, 255, invA))
+    showInfoBorder(INV_PANEL_BORDER, 1)
+
+    invAge = game ms() - INV_PANEL_AT
+    invIn# = invAge
+    invIn# = invIn# / 150
+    if invIn# > 1
+        invIn# = 1
+    endif
+    if invIn# < 0
+        invIn# = 0
+    endif
+    invDrop# = 4 * (1 - invIn#)
+    invA = 255 * INV_ALPHA# * invIn#
+    if INV_HEAD_ON
+        show text INV_HEAD_TEXT
+    else
+        hide text INV_HEAD_TEXT
+    endif
+    show text INV_DESC_TEXT
+    set text alpha INV_HEAD_TEXT, invA
+    set text alpha INV_DESC_TEXT, invA
+    set text position INV_HEAD_TEXT, WORLD_WIDTH / 2, INV_HEAD_Y + invDrop#
+    set text position INV_DESC_TEXT, WORLD_WIDTH / 2, INV_DESC_Y + INV_DESC_OFF + invDrop#
+return
+
+
+inv_panel_hide:
+    hide sprite INV_PANEL_SPRITE
+    showInfoBorder(INV_PANEL_BORDER, 0)
+    hide text INV_HEAD_TEXT
+    hide text INV_DESC_TEXT
+return
+
+
+` NEW: put the badge on the top right of a bubble. nbX# and nbY# are the middle of the bubble, nbD# how big it is, and
+` nbA# how much of it shows (0 to 1). it bobs with the bubble, and pulses a little, gold, so it is seen first.
+new_badge_at:
+    if nbA# < .01
+        gosub new_badge_hide
+        return
+    endif
+    nbW# = get text size x(NEW_BADGE_TEXT)
+    nbW# = nbW# + 8
+    nbBx# = nbX# + nbD# * .36
+    nbBy# = nbY# - nbD# * .42
+    nbPulse# = .88 + .12 * sin(game ms() * .006)
+    nbA = 255 * nbA#
+    position sprite NEW_BADGE_PILL, nbBx#, nbBy#
+    size sprite NEW_BADGE_PILL, nbW#, 13
+    color sprite NEW_BADGE_PILL, rgb(150 * nbPulse#, 100 * nbPulse#, 16 * nbPulse#, nbA) `dark gold. the upgrade screen draws bright over dark, so the word is the bright one.
+    show sprite NEW_BADGE_PILL
+    set text position NEW_BADGE_TEXT, nbBx#, nbBy# - .5
+    set text alpha NEW_BADGE_TEXT, nbA
+    show text NEW_BADGE_TEXT
+return
+
+
+new_badge_hide:
+    hide sprite NEW_BADGE_PILL
+    hide text NEW_BADGE_TEXT
+return
+
+
+` THE TAGS: the dark tag in the color of a kind of card, under a name, as on the upgrade screen (CB_TAG). set tagSprite,
+` tagText (the name, which is already where it goes), tagKind, tagEmph# (1 when highlighted, which points the tag
+` up at its bubble) and tagA# (0 to 1) first.
+inv_tag_draw:
+    if tagA# < .01
+        hide sprite tagSprite
+        return
+    endif
+    cbTintKind = tagKind
+    gosub card_bubble_tint
+    tagShade# = INV_TAG_SHADE# + INV_TAG_LIFT# * tagEmph#
+    tagR = cbR * tagShade#
+    tagG = cbG * tagShade#
+    tagB = cbB * tagShade#
+    tagW# = get text size x(tagText)
+    tagW# = tagW# + CB_TAG_PAD * 2
+    tagH# = get text size y(tagText)
+    tagH# = tagH# + 3 + CB_TAG_TIP
+    tagHalf# = CB_TAG_HALF * tagEmph#
+    set sprite effect tagSprite, CB_TAG_FX_ID
+    position sprite tagSprite, text x(tagText), text y(tagText) - CB_TAG_TIP - 2
+    size sprite tagSprite, tagW#, tagH#
+    set sprite all texcoord1 tagSprite, tagW#, tagH#, CB_TAG_TIP, tagHalf#
+    tagAlpha = 235 * tagA#
+    color sprite tagSprite, rgb(tagR, tagG, tagB, tagAlpha)
+    show sprite tagSprite
+return
+
+
+` the player picked the line that drops a passive. the cards go away, and the passives take their place.
+` DROP_DONE says how it went.
 handle_passive_drop:
 
     DROP_DONE = 0
-    gosub drop_build_rows
+    DROP_MODE = DROP_MODE_DROP
+    PSL_NEW = -1
+    PSL_SPARE = -1
+    gosub drop_build
 
     ` with nothing to drop, there is no page
-    if DROP_ROW_COUNT <= 1
+    if getDroppableCount() <= 0
         gosub drop_hide_rows
         return
     endif
@@ -117,7 +344,7 @@ handle_passive_drop:
         create basic tween ABILITY_CHOICES(dropN).sizeTweenId, tweenVal(ABILITY_CHOICES(dropN).sizeTweenId), 0, 200, 0
     next
     showInfoBorder(ABILITY_CURSOR, 0)
-    hide text UPGRADE_SKIP_TEXT_ID `the page has rows where these lines are
+    hide text UPGRADE_SKIP_TEXT_ID `the page has its bubbles where these lines are
     hide text UPGRADE_REROLL_TEXT_ID
     hide text UPGRADE_DROP_TEXT_ID
     create basic tween ABILITY_SELECT_LABEL_FADE_TWEEN_ID, 1, 0, 200, 0
@@ -129,17 +356,156 @@ handle_passive_drop:
     set text ABILITY_SELECT_LABEL_TEXT_ID, loc$("drop.title")
     sizeShopTitle(ABILITY_SELECT_LABEL_TEXT_ID)
 
-    DROP_SELECTED = 0
-    gosub drop_refresh
-    showInfoBorder(ABILITY_CURSOR, 1)
+    gosub drop_show
+    gosub drop_run
+    gosub drop_put_away
 
+    ` the player went back, so the cards come back, just as they were, with the outline on the line
+    ` that it was on
+    if DROP_DONE = 0
+        gosub drop_cards_back
+    endif
+
+return
+
+
+` the cards come back, just as they were, after a page that was gone back from: this one, making room, or the moves
+` page after an upgrade. the outline goes back to whatever was highlighted.
+drop_cards_back:
+    set text ABILITY_SELECT_LABEL_TEXT_ID, loc$("drop.title.upgrade")
+    if CARD_BUBBLES
+        set text loc ABILITY_SELECT_LABEL_TEXT_ID, "upgrade.title.pop" `see fish_headers_cardbubble
+    endif
+    sizeShopTitle(ABILITY_SELECT_LABEL_TEXT_ID)
+    create basic tween ABILITY_SELECT_LABEL_FADE_TWEEN_ID, 0, 1, 200, 0
+    for dropN = 0 to choiceCount
+        dropBackSize# = .95
+        if UPGRADE_SKIP_SELECTED = 0
+            if dropN = ABILITY_SELECTION_INDEX then dropBackSize# = 1.05
+        endif
+        create basic tween ABILITY_CHOICES(dropN).sizeTweenId, 0, dropBackSize#, 200, dropN * 50
+    next
+    show text UPGRADE_SKIP_TEXT_ID
+    show text UPGRADE_REROLL_TEXT_ID
+    show text UPGRADE_DROP_TEXT_ID
+    set text INFO_HINT_TEXT_ID, loc$("drop.hint.upgrade")
+    showInfoBorder(ABILITY_CURSOR, 1)
+return
+
+
+` MAKING ROOM. the passive selectedAbilityIndex was picked, and every slot is full. this comes before the card is taken
+` (see GOING BACK in fish_headers): when the player goes back, ROOM_BACK is 1, nothing has changed, and the cards come
+` back. otherwise handle_ability_selection takes the card, and closes the rest of the screen, after this. whatever is
+` waiting at the end is left behind.
+handle_passive_full:
+
+    DROP_DONE = 0
+    ROOM_BACK = 0
+    DROP_MODE = DROP_MODE_FULL
+    PSL_NEW = selectedAbilityIndex
+    PSL_SPARE = selectedAbilityIndex
+    gosub drop_build
+
+    ` the cards shrink away, and the title goes with them, because it is about to say something else
+    for dropN = 0 to choiceCount
+        create basic tween ABILITY_CHOICES(dropN).sizeTweenId, tweenVal(ABILITY_CHOICES(dropN).sizeTweenId), 0, 200, 0
+    next
+    showInfoBorder(ABILITY_CURSOR, 0)
+    create basic tween ABILITY_SELECT_LABEL_FADE_TWEEN_ID, 1, 0, 200, 0
+    while is tween done(ABILITY_SELECT_LABEL_FADE_TWEEN_ID) < 1
+        gosub frame_ability_selection
+        sync
+    endwhile
+
+    set text ABILITY_SELECT_LABEL_TEXT_ID, loc$("drop.title.full")
+    sizeShopTitle(ABILITY_SELECT_LABEL_TEXT_ID)
+
+    gosub drop_show
+    mouseBackOn(TARGET_UPGRADE, ORDER_ABILITY_CARD) `the mouse can go back too. see THE BUTTONS in fish_headers_mouse.
+    gosub drop_run
+    mouseBackOff()
+
+    if ROOM_BACK
+        ` nothing is traded, and the cards come back
+        gosub drop_put_away
+        gosub drop_cards_back
+        return
+    endif
+
+    ` the one that is waiting is left behind, and the new one, if it is not that one, goes in
+    passiveTrade(PSL_NEW, PSL_SPARE)
+    DROP_DONE = 1
+    gosub drop_put_away
+
+return
+
+
+` work out the sockets, and what is in them, and put everything where it goes
+drop_build:
+    gosub card_bubble_make `the effects of the bubbles are the upgrade screen's
+
+    PSL_COUNT = getPassiveSlots()
+    if PSL_COUNT < PASSIVE_COUNT then PSL_COUNT = PASSIVE_COUNT `an old saved game can have more than there are slots now
+    if PSL_COUNT > PSB_MAX - 1 then PSL_COUNT = PSB_MAX - 1
+    for dropN = 0 to PSB_MAX - 1
+        PSL_CARD(dropN) = -1
+    next
+    if PASSIVE_COUNT > 0
+        for dropN = 0 to PASSIVE_COUNT - 1
+            if dropN < PSL_COUNT
+                PSL_CARD(dropN) = PASSIVE_BINDINGS(dropN).abilityIndex
+            endif
+        next
+    endif
+
+    ` every bubble starts in its place
+    for dropN = 0 to PSB_MAX - 1
+        PSB_AT_X#(dropN) = psItemX(dropN)
+        PSB_AT_Y#(dropN) = psItemY(dropN)
+        PSB_SEED#(dropN) = dropN * 2.3 + .7
+    next
+
+    DROP_SELECTED = 0
+    PSL_LAST = 0
+    DROP_CONFIRMING = 0
+    DROP_CONFIRM_YES = 0
+
+    ` "passives 4/7" over the sockets, or, on the inventory, to the left of their row
+    gosub drop_slots_label
+    if DROP_MODE = DROP_MODE_VIEW
+        set text offset PSB_LABEL_OWNED, 1, .5
+        size text y PSB_LABEL_OWNED, 12
+    else
+        set text offset PSB_LABEL_OWNED, .5, 1
+        size text y PSB_LABEL_OWNED, 16
+    endif
+return
+
+
+` how many passives there are, and how many slots, over the sockets. see PASSIVE SLOTS in fish_headers.
+drop_slots_label:
+    dropHave = 0
+    for dropN = 0 to PSB_MAX - 1
+        if dropN < PSL_COUNT
+            if PSL_CARD(dropN) >= 0 then dropHave = dropHave + 1
+        endif
+    next
+    set text PSB_LABEL_OWNED, loc$("drop.label.slots", "have", dropHave, "slots", getPassiveSlots())
+return
+
+
+` bring the page in
+drop_show:
+    showInfoBorder(ABILITY_CURSOR, 1)
+    gosub drop_refresh
     create basic tween DROP_FADE_TWEEN_ID, 0, 1, 200, 0
     create basic tween ABILITY_SELECT_LABEL_FADE_TWEEN_ID, 0, 1, 200, 0
+return
 
-    gosub drop_run
 
-    ` put the page away. when a passive was dropped, handle_ability_selection closes the rest of the
-    ` screen after this, and the title stays until it does.
+` put the page away. when a passive was dropped, handle_ability_selection closes the rest of the screen after
+` this, and the title stays until it does.
+drop_put_away:
     showInfoBorder(ABILITY_CURSOR, 0)
     create basic tween DROP_FADE_TWEEN_ID, 1, 0, 200, 0
     if DROP_DONE = 0
@@ -151,84 +517,84 @@ handle_passive_drop:
         sync
     endwhile
     gosub drop_hide_rows
-
-    ` the player went back, so the cards come back, just as they were, with the outline on the line
-    ` that it was on
-    if DROP_DONE = 0
-        set text ABILITY_SELECT_LABEL_TEXT_ID, loc$("drop.title.upgrade")
-        if CARD_BUBBLES
-            set text loc ABILITY_SELECT_LABEL_TEXT_ID, "upgrade.title.pop" `see fish_headers_cardbubble
-        endif
-        sizeShopTitle(ABILITY_SELECT_LABEL_TEXT_ID)
-        create basic tween ABILITY_SELECT_LABEL_FADE_TWEEN_ID, 0, 1, 200, 0
-        for dropN = 0 to choiceCount
-            create basic tween ABILITY_CHOICES(dropN).sizeTweenId, 0, .95, 200, dropN * 50
-        next
-        show text UPGRADE_SKIP_TEXT_ID
-        show text UPGRADE_REROLL_TEXT_ID
-        show text UPGRADE_DROP_TEXT_ID
-        set text INFO_HINT_TEXT_ID, loc$("drop.hint.upgrade")
-        showInfoBorder(ABILITY_CURSOR, 1)
-    endif
-
 return
 
 
-` decide which rows the page has, put them where they go, and show them. there is a row for every
-` passive that can be dropped, in the order that they are listed at the side of the board, and the last
-` row is the one that goes back.
-drop_build_rows:
-
-    buildDropList()
-
-    for dropN = 0 to DROP_ROW_COUNT - 1
-        dropPlaceX = getDropRowX(dropN)
-        dropPlaceY = getDropRowY(dropN)
-        dropPlaceCard = DROP_ROW_CARD(dropN)
-
-        ` a passive that has been taken more than once says how many times, the same as in the list
-        dropPlaceName$ = loc$("drop.back")
-        if dropPlaceCard >= 0
-            dropPlaceName$ = CARDS(dropPlaceCard).name$
-            if CARDS(dropPlaceCard).uses > 1
-                dropPlaceName$ = dropPlaceName$ + " x" + str$(CARDS(dropPlaceCard).uses)
+` write the names under the bubbles, what the highlighted one is in the panel, and which keys do what. this is
+` called whenever any of that changes.
+drop_refresh:
+    dropDoneAt = psDoneIndex()
+    for dropN = 0 to PSB_MAX - 1
+        dropCard = psItemCard(dropN)
+        dropName$ = loc$("equip.row.empty")
+        if dropCard >= 0
+            dropName$ = CARDS(dropCard).name$
+            if CARDS(dropCard).uses > 1
+                dropName$ = dropName$ + " x" + str$(CARDS(dropCard).uses)
             endif
         endif
-
-        position sprite DROP_ROW_PANEL(dropN), dropPlaceX, dropPlaceY
-        layoutInfoBorder(DROP_ROW_BORDER(dropN), dropPlaceX, dropPlaceY, DROP_ROW_WIDTH, DROP_ROW_HEIGHT)
-        set text DROP_ROW_NAME(dropN), dropPlaceName$
-        size text x DROP_ROW_NAME(dropN), 150, .1, .3 `fit the name to the row
-        set text position DROP_ROW_NAME(dropN), dropPlaceX + 10, dropPlaceY + 1
-
-        show sprite DROP_ROW_PANEL(dropN)
-        show text DROP_ROW_NAME(dropN)
-        showInfoBorder(DROP_ROW_BORDER(dropN), 1)
+        set text PSB_NAME(dropN), dropName$
+        size text y PSB_NAME(dropN), 12
+        size text max PSB_NAME(dropN), psStep() - CB_TAG_PAD * 2 - 6, 12 `with its tag, no wider than the room between them
     next
 
-    DROP_CONFIRMING = 0
-    DROP_CONFIRM_YES = 0
-    show text DROP_DESC_TEXT_ID
+    ` the spare says "leaving" once an old one is waiting there. the new one has its badge instead. see NEW.
+    gosub drop_slots_label
 
-return
-
-
-` write what the highlighted row is, and which keys do what. this is called whenever that changes.
-drop_refresh:
-
-    dropAboutCard = DROP_ROW_CARD(DROP_SELECTED)
-    dropAbout$ = loc$("drop.back.desc")
-    if dropAboutCard >= 0
-        dropAbout$ = loc$("drop.about", "name", CARDS(dropAboutCard).name$, "desc", CARDS(dropAboutCard).desc$)
+    if DROP_MODE = DROP_MODE_FULL
+        set text loc PSB_DONE_TEXT, "equip.row.done"
+    else
+        set text loc PSB_DONE_TEXT, "drop.back"
     endif
-    set text DROP_DESC_TEXT_ID, dropAbout$
 
-    set text INFO_HINT_TEXT_ID, loc$("drop.hint")
+    ` the panel
+    INV_SET_HEAD_ON = 1
+    INV_SET_R = 190
+    INV_SET_G = 215
+    INV_SET_B = 255
+    dropAbout = psItemCard(DROP_SELECTED)
+    if DROP_SELECTED = dropDoneAt
+        if DROP_MODE = DROP_MODE_FULL
+            INV_SET_HEAD$ = loc$("equip.row.done")
+            INV_SET_DESC$ = loc$("drop.about.done.without", "name", "{bold}{gold}" + CARDS(PSL_SPARE).name$ + "{end}")
+        else
+            INV_SET_HEAD$ = loc$("drop.back")
+            INV_SET_DESC$ = loc$("drop.back.desc")
+        endif
+    else
+        if dropAbout >= 0
+            cbTintKind = ABILITY_TYPE_PASSIVE
+            gosub card_bubble_tint
+            INV_SET_R = cbR
+            INV_SET_G = cbG
+            INV_SET_B = cbB
+            INV_SET_HEAD$ = CARDS(dropAbout).name$
+            INV_SET_DESC$ = CARDS(dropAbout).desc$
+        else
+            INV_SET_HEAD$ = loc$("equip.row.empty")
+            INV_SET_DESC$ = loc$("drop.about.empty")
+        endif
+    endif
+    if DROP_CONFIRMING
+        INV_SET_HEAD_ON = 0
+        INV_SET_HEAD$ = " "
+        INV_SET_DESC$ = DROP_PROMPT$
+    endif
+    gosub inv_panel_bind
 
+    if DROP_CONFIRMING
+        set text INFO_HINT_TEXT_ID, loc$("drop.hint.confirm")
+    else
+        if DROP_MODE = DROP_MODE_FULL
+            set text INFO_HINT_TEXT_ID, loc$("drop.hint.full")
+        else
+            set text INFO_HINT_TEXT_ID, loc$("drop.hint")
+        endif
+    endif
 return
 
 
-` let the player look through the passives, until they drop one, or go back
+` let the player look through the passives, until they are done
 drop_run:
 
     dropLeave = 0
@@ -244,27 +610,53 @@ drop_run:
         if new action down(ACT_DOWN) then dropDir = 1
         if new action down(ACT_UP) then dropDir = -1
 
-        ` the mouse. the outline follows it over the rows, or over the answers, and a click is the same
-        ` as the confirm key. see THE MOUSE in fish_headers_mouse.
-        dropMsRow = -1
+        dropDoneAt = psDoneIndex()
+        dropSpareAt = -1
+        if DROP_MODE = DROP_MODE_FULL then dropSpareAt = PSL_COUNT
+
+        ` GOING BACK: making room, the pause key and the back button of the mouse go back to the cards. see fish_headers.
+        dropGoBack = 0
+        if DROP_MODE = DROP_MODE_FULL
+            dropMsBack = mouseBackStep()
+            if dropMsBack then dropGoBack = 1
+            if DROP_CONFIRMING = 0
+                if dropPressBack then dropGoBack = 1
+            endif
+        endif
+        if dropGoBack
+            ROOM_BACK = 1
+            DROP_CONFIRMING = 0
+            dropLeave = 1
+            dropPressBack = 0
+            dropPressConfirm = 0
+        endif
+
+        ` the mouse. the highlight follows it over the bubbles, "done", or the answers, and a click is the same as
+        ` the confirm key. see THE MOUSE in fish_headers_mouse.
+        dropMsItem = -1
         dropMsAnswer = -1
         if DROP_CONFIRMING
             for dropMsI = 0 to 1
                 dropMsX = getDropAnswerX(dropMsI) - DROP_OPTION_WIDTH / 2
-                dropMsY = getDropAnswerY() - 3
-                dropMsOn = mouseHover(dropMsX, dropMsY, DROP_OPTION_WIDTH, DROP_ROW_HEIGHT + 6)
-                dropMsHit = mouseClick(dropMsX, dropMsY, DROP_OPTION_WIDTH, DROP_ROW_HEIGHT + 6)
+                dropMsY = PSB_DONE_Y - 2
+                dropMsOn = mouseHover(dropMsX, dropMsY, DROP_OPTION_WIDTH, 24)
+                dropMsHit = mouseClick(dropMsX, dropMsY, DROP_OPTION_WIDTH, 24)
                 if dropMsOn + dropMsHit > 0 then dropMsAnswer = dropMsI
                 if dropMsHit then dropPressConfirm = 1
             next
         else
-            dropMsLast = DROP_ROW_COUNT - 1
-            for dropMsI = 0 to dropMsLast
-                dropMsX = getDropRowX(dropMsI)
-                dropMsY = getDropRowY(dropMsI)
-                dropMsOn = mouseHover(dropMsX, dropMsY, DROP_ROW_WIDTH, DROP_ROW_HEIGHT)
-                dropMsHit = mouseClick(dropMsX, dropMsY, DROP_ROW_WIDTH, DROP_ROW_HEIGHT)
-                if dropMsOn + dropMsHit > 0 then dropMsRow = dropMsI
+            for dropMsI = 0 to dropDoneAt
+                if dropMsI = dropDoneAt
+                    dropMsX = WORLD_WIDTH / 2 - PSB_DONE_W / 2
+                    dropMsOn = mouseHover(dropMsX, PSB_DONE_Y, PSB_DONE_W, 20)
+                    dropMsHit = mouseClick(dropMsX, PSB_DONE_Y, PSB_DONE_W, 20)
+                else
+                    dropMsX = psItemX(dropMsI) - PSB_D / 2
+                    dropMsY = psItemY(dropMsI) - PSB_D / 2
+                    dropMsOn = mouseHover(dropMsX, dropMsY, PSB_D, PSB_D + 14)
+                    dropMsHit = mouseClick(dropMsX, dropMsY, PSB_D, PSB_D + 14)
+                endif
+                if dropMsOn + dropMsHit > 0 then dropMsItem = dropMsI
                 if dropMsHit then dropPressConfirm = 1
             next
         endif
@@ -286,77 +678,137 @@ drop_run:
 
             if dropAnswered
                 if DROP_CONFIRM_YES
-                    dropPassive(DROP_ROW_CARD(DROP_SELECTED))
-                    DROP_DONE = 1
+                    if DROP_MODE = DROP_MODE_DROP
+                        dropPassive(PSL_CARD(DROP_SELECTED))
+                        DROP_DONE = 1
+                    endif
                     dropLeave = 1
                 else
-                    ` back to the rows
+                    ` back to the bubbles
                     DROP_CONFIRMING = 0
-                    hide text DROP_PROMPT_TEXT_ID
-                    hide text DROP_NO_TEXT_ID
-                    hide text DROP_YES_TEXT_ID
-                    show text DROP_DESC_TEXT_ID
-                    dropBackRow = DROP_ROW_COUNT - 1
-                    show sprite DROP_ROW_PANEL(dropBackRow)
-                    show text DROP_ROW_NAME(dropBackRow)
-                    showInfoBorder(DROP_ROW_BORDER(dropBackRow), 1)
                     gosub drop_refresh
                 endif
             endif
         else
-            ` up and down go through the rows, one after another, and around from the last to the first.
-            ` the row that goes back is the last one, and it sits by itself under the passives.
-            ` left and right go to the same row of the column next door, or to the last passive when
-            ` that column is not as long. they do nothing on the row that goes back.
+            ` THE WAY AROUND. the sockets are two rows. left and right go along a row, and round; while making room,
+            ` the spare is at the left end of both. up and down go between the rows, and down from the lower row (or
+            ` from the spare) goes to "done". up from "done" goes back to the bubble that was highlighted.
             dropWas = DROP_SELECTED
-            if dropDir <> 0
-                DROP_SELECTED = DROP_SELECTED + dropDir
-                if DROP_SELECTED < 0 then DROP_SELECTED = DROP_ROW_COUNT - 1
-                if DROP_SELECTED >= DROP_ROW_COUNT then DROP_SELECTED = 0
-            endif
-            dropLastRow = DROP_ROW_COUNT - 2 `the last row that is a passive
-            if DROP_SELECTED > dropLastRow then dropSide = 0
-            if dropSide <> 0
-                dropJump = DROP_SELECTED + dropSide * DROP_ROWS_PER_COLUMN
-                if dropJump > dropLastRow
-                    if getDropRowColumn(dropLastRow) > getDropRowColumn(DROP_SELECTED)
-                        dropJump = dropLastRow
-                    else
-                        dropJump = DROP_SELECTED
+            dropCols = psCols()
+            dropRowB = PSL_COUNT - dropCols
+            if DROP_SELECTED = dropDoneAt
+                if dropDir < 0 or dropSide <> 0 then DROP_SELECTED = PSL_LAST
+            else
+                if DROP_SELECTED = dropSpareAt
+                    if dropSide > 0 then DROP_SELECTED = 0
+                    if dropSide < 0 then DROP_SELECTED = dropCols - 1
+                    if dropDir > 0 then DROP_SELECTED = dropDoneAt
+                else
+                    dropRow = 0
+                    dropCol = DROP_SELECTED
+                    dropRowLen = dropCols
+                    if DROP_SELECTED >= dropCols
+                        dropRow = 1
+                        dropCol = DROP_SELECTED - dropCols
+                        dropRowLen = dropRowB
+                    endif
+                    dropRowStart = dropRow * dropCols
+                    if dropSide < 0
+                        if dropCol > 0
+                            DROP_SELECTED = DROP_SELECTED - 1
+                        else
+                            if dropSpareAt >= 0
+                                DROP_SELECTED = dropSpareAt
+                            else
+                                DROP_SELECTED = dropRowStart + dropRowLen - 1
+                            endif
+                        endif
+                    endif
+                    if dropSide > 0
+                        if dropCol < dropRowLen - 1
+                            DROP_SELECTED = DROP_SELECTED + 1
+                        else
+                            if dropSpareAt >= 0
+                                DROP_SELECTED = dropSpareAt
+                            else
+                                DROP_SELECTED = dropRowStart
+                            endif
+                        endif
+                    endif
+                    if dropDir > 0
+                        if dropRow = 0 and dropRowB > 0
+                            dropDownCol = dropCol
+                            if dropDownCol > dropRowB - 1 then dropDownCol = dropRowB - 1
+                            DROP_SELECTED = dropCols + dropDownCol
+                        else
+                            DROP_SELECTED = dropDoneAt
+                        endif
+                    endif
+                    if dropDir < 0
+                        if dropRow = 1 then DROP_SELECTED = dropCol
                     endif
                 endif
-                if dropJump >= 0 then DROP_SELECTED = dropJump
             endif
-            if dropMsRow >= 0 then DROP_SELECTED = dropMsRow
+            if dropMsItem >= 0 then DROP_SELECTED = dropMsItem
             if DROP_SELECTED <> dropWas
-                ` the outline leaves some bubbles behind on the row that it was around
-                spawnWakeBubbles(getDropRowX(dropWas), getDropRowY(dropWas), DROP_ROW_WIDTH, DROP_ROW_HEIGHT, 8, rgb(255, 255, 255), ORDER_OVERLAY_BUBBLES)
+                if dropWas <> dropDoneAt then PSL_LAST = dropWas
+                ` a little note, as the bubbles of the upgrade screen have, up D minor along them
+                if DROP_SELECTED <> dropDoneAt
+                    dropNoteCol = DROP_SELECTED
+                    if dropNoteCol >= dropCols then dropNoteCol = dropNoteCol - dropCols
+                    if DROP_SELECTED = dropSpareAt then dropNoteCol = 0
+                    cbSoundNote(0, cbLetterNote(dropNoteCol + 4), .55)
+                endif
                 gosub drop_refresh
             endif
 
-            if dropPressBack then dropLeave = 1
-
+            ` "done", or the pause key: dropping goes back to the cards. making room asks about the one that is left
+            ` (the pause key went back to the cards, above).
+            dropFinish = dropPressBack
             if dropPressConfirm
-                dropPickCard = DROP_ROW_CARD(DROP_SELECTED)
-                if dropPickCard < 0
-                    dropLeave = 1
+                if DROP_SELECTED = dropDoneAt
+                    dropFinish = 1
                 else
-                    ` a passive is about to be given up, so ask first
+                    if DROP_SELECTED = dropSpareAt
+                        cbSoundDeny()
+                    else
+                        dropPickCard = PSL_CARD(DROP_SELECTED)
+                        dropCan = 0
+                        if dropPickCard >= 0
+                            dropCan = psCanLet(dropPickCard)
+                        endif
+                        if dropCan = 0
+                            cbSoundDeny()
+                        else
+                            if DROP_MODE = DROP_MODE_FULL
+                                ` the one in the socket and the one that is waiting trade places, and glide there
+                                PSL_CARD(DROP_SELECTED) = PSL_SPARE
+                                PSL_SPARE = dropPickCard
+                                psSwapBubbles(DROP_SELECTED, dropSpareAt)
+                                cbSoundNote(1, 7, .6)
+                                gosub drop_refresh
+                            else
+                                ` a passive is about to be given up, so ask first
+                                DROP_PROMPT$ = loc$("drop.confirm", "name", "{bold}{gold}" + CARDS(dropPickCard).name$ + "{end}")
+                                DROP_CONFIRMING = 1
+                                DROP_CONFIRM_YES = 0 `start on "no", so that leaning on the button does not lose a passive
+                                gosub drop_refresh
+                            endif
+                        endif
+                    endif
+                endif
+            endif
+
+            if dropFinish
+                if DROP_MODE = DROP_MODE_FULL
+                    ` something is always left behind, so ask first. the answers go where "done" is.
+                    DROP_SELECTED = dropDoneAt
+                    DROP_PROMPT$ = loc$("drop.prompt.leave", "name", "{bold}{gold}" + CARDS(PSL_SPARE).name$ + "{end}")
                     DROP_CONFIRMING = 1
-                    DROP_CONFIRM_YES = 0 `start on "no", so that leaning on the button does not lose a passive
-
-                    set text DROP_PROMPT_TEXT_ID, loc$("drop.confirm", "name", CARDS(dropPickCard).name$)
-                    hide text DROP_DESC_TEXT_ID
-                    show text DROP_PROMPT_TEXT_ID
-                    show text DROP_NO_TEXT_ID
-                    show text DROP_YES_TEXT_ID
-
-                    ` the answers go where the row that goes back is, so it steps aside for them
-                    dropBackRow = DROP_ROW_COUNT - 1
-                    hide sprite DROP_ROW_PANEL(dropBackRow)
-                    hide text DROP_ROW_NAME(dropBackRow)
-                    showInfoBorder(DROP_ROW_BORDER(dropBackRow), 0)
-                    set text INFO_HINT_TEXT_ID, loc$("drop.hint.confirm")
+                    DROP_CONFIRM_YES = 0
+                    gosub drop_refresh
+                else
+                    dropLeave = 1
                 endif
             endif
         endif
@@ -370,17 +822,25 @@ return
 
 
 drop_hide_rows:
-    for dropN = 0 to DROP_ROW_MAX - 1
-        hide sprite DROP_ROW_PANEL(dropN)
-        hide text DROP_ROW_NAME(dropN)
-        showInfoBorder(DROP_ROW_BORDER(dropN), 0)
+    for dropN = 0 to PSB_MAX - 1
+        hide sprite PSB_SOCKET(dropN)
+        hide sprite PSB_BACK(dropN)
+        hide sprite PSB_ART(dropN)
+        hide sprite PSB_SPRITE(dropN)
+        hide sprite PSB_TAG(dropN)
+        hide text PSB_NAME(dropN)
     next
-    hide text DROP_DESC_TEXT_ID
-    hide text DROP_PROMPT_TEXT_ID
+    gosub new_badge_hide
+    hide sprite PSB_DONE_PANEL
+    showInfoBorder(PSB_DONE_BORDER, 0)
+    hide text PSB_DONE_TEXT
+    hide text PSB_LABEL_OWNED
+    hide text PSB_LABEL_SPARE
     hide text DROP_NO_TEXT_ID
     hide text DROP_YES_TEXT_ID
+    gosub inv_panel_hide
     DROP_CONFIRMING = 0
-    DROP_ROW_COUNT = 0
+    PSL_COUNT = 0
 return
 
 
@@ -388,42 +848,243 @@ return
 ` which puts the bright outline around a card, so that the outline ends up where this page wants it.
 frame_passive_drop:
 
-    dropFade# = tweenVal(DROP_FADE_TWEEN_ID)
+    psFade# = tweenVal(DROP_FADE_TWEEN_ID)
+    if PSL_COUNT <= 0 then return
+    gosub ps_bubbles_frame
+    dropDoneAt = psDoneIndex()
+    dropSpareAt = -1
+    if DROP_MODE = DROP_MODE_FULL then dropSpareAt = PSL_COUNT
 
-    ` the rows are grey, and the highlighted one is white
-    if DROP_ROW_COUNT > 0
-        for dropN = 0 to DROP_ROW_COUNT - 1
-            dropTone = 140
-            if dropN = DROP_SELECTED then dropTone = 255
+    ` the labels: "passives 4/7" over the sockets, and "leaving" over the spare, once an old one waits there
+    dropLabelA = 255 * psFade#
+    dropCols = psCols()
+    dropLabelY = PSB_ROW_A - PSB_D / 2 - 5
+    dropOwnedMid = (psItemX(0) + psItemX(dropCols - 1)) / 2
+    set text position PSB_LABEL_OWNED, dropOwnedMid, dropLabelY
+    set text alpha PSB_LABEL_OWNED, dropLabelA
+    show text PSB_LABEL_OWNED
+    dropSpareLabel = 0
+    if dropSpareAt >= 0
+        if PSL_SPARE <> PSL_NEW then dropSpareLabel = 1
+    endif
+    if dropSpareLabel
+        set text position PSB_LABEL_SPARE, psItemX(dropSpareAt), psItemY(dropSpareAt) - PSB_D / 2 - 5
+        set text alpha PSB_LABEL_SPARE, dropLabelA
+        show text PSB_LABEL_SPARE
+    else
+        hide text PSB_LABEL_SPARE
+    endif
 
-            color sprite DROP_ROW_PANEL(dropN), rgb(20, 20, 24, 235 * dropFade#)
-            colorInfoBorder(DROP_ROW_BORDER(dropN), rgb(130, 130, 135, 160 * dropFade#))
-            color text DROP_ROW_NAME(dropN), rgb(dropTone, dropTone, dropTone)
-            set text alpha DROP_ROW_NAME(dropN), 255 * dropFade#
-        next
-
-        set text alpha DROP_DESC_TEXT_ID, 255 * dropFade#
-        set text alpha DROP_PROMPT_TEXT_ID, 255 * dropFade#
-
-        ` the bright outline is around the highlighted row, or around the highlighted answer
-        if DROP_CONFIRMING
-            dropNoTone = 255
-            dropYesTone = 140
-            if DROP_CONFIRM_YES
-                dropNoTone = 140
-                dropYesTone = 255
-            endif
-            color text DROP_NO_TEXT_ID, rgb(dropNoTone, dropNoTone, dropNoTone)
-            set text alpha DROP_NO_TEXT_ID, 255 * dropFade#
-            color text DROP_YES_TEXT_ID, rgb(dropYesTone, dropYesTone, dropYesTone)
-            set text alpha DROP_YES_TEXT_ID, 255 * dropFade#
-
-            layoutInfoBorder(ABILITY_CURSOR, getDropAnswerX(DROP_CONFIRM_YES) - DROP_OPTION_WIDTH / 2, getDropAnswerY() - 3, DROP_OPTION_WIDTH, DROP_ROW_HEIGHT + 6)
+    ` "done", or the two answers in its place
+    dropDoneX = WORLD_WIDTH / 2 - PSB_DONE_W / 2
+    if DROP_CONFIRMING
+        hide sprite PSB_DONE_PANEL
+        showInfoBorder(PSB_DONE_BORDER, 0)
+        hide text PSB_DONE_TEXT
+        dropNoTone = 255
+        dropYesTone = 140
+        if DROP_CONFIRM_YES
+            dropNoTone = 140
+            dropYesTone = 255
+        endif
+        color text DROP_NO_TEXT_ID, rgb(dropNoTone, dropNoTone, dropNoTone)
+        set text alpha DROP_NO_TEXT_ID, 255 * psFade#
+        show text DROP_NO_TEXT_ID
+        color text DROP_YES_TEXT_ID, rgb(dropYesTone, dropYesTone, dropYesTone)
+        set text alpha DROP_YES_TEXT_ID, 255 * psFade#
+        show text DROP_YES_TEXT_ID
+        layoutInfoBorder(ABILITY_CURSOR, getDropAnswerX(DROP_CONFIRM_YES) - DROP_OPTION_WIDTH / 2, PSB_DONE_Y - 2, DROP_OPTION_WIDTH, 24)
+    else
+        hide text DROP_NO_TEXT_ID
+        hide text DROP_YES_TEXT_ID
+        position sprite PSB_DONE_PANEL, dropDoneX, PSB_DONE_Y
+        color sprite PSB_DONE_PANEL, rgb(20, 20, 24, 235 * psFade#)
+        show sprite PSB_DONE_PANEL
+        layoutInfoBorder(PSB_DONE_BORDER, dropDoneX, PSB_DONE_Y, PSB_DONE_W, 20)
+        colorInfoBorder(PSB_DONE_BORDER, rgb(130, 130, 135, 160 * psFade#))
+        showInfoBorder(PSB_DONE_BORDER, 1)
+        dropTone = 140
+        if DROP_SELECTED = dropDoneAt then dropTone = 255
+        color text PSB_DONE_TEXT, rgb(dropTone, dropTone, dropTone)
+        set text alpha PSB_DONE_TEXT, 255 * psFade#
+        set text position PSB_DONE_TEXT, WORLD_WIDTH / 2, PSB_DONE_Y + 1
+        show text PSB_DONE_TEXT
+        ` a bubble shows that it is highlighted by swelling. only "done" has the outline.
+        if DROP_SELECTED = dropDoneAt
+            layoutInfoBorder(ABILITY_CURSOR, dropDoneX - 2, PSB_DONE_Y - 2, PSB_DONE_W + 4, 24)
         else
-            layoutInfoBorder(ABILITY_CURSOR, getDropRowX(DROP_SELECTED) - 2, getDropRowY(DROP_SELECTED) - 2, DROP_ROW_WIDTH + 4, DROP_ROW_HEIGHT + 4)
+            layoutInfoBorder(ABILITY_CURSOR, -200, -200, 1, 1)
         endif
     endif
 
+    INV_ALPHA# = psFade#
+    gosub inv_panel_frame
+
+return
+
+
+` the bubbles of the passives, on this frame, at psFade# (0 to 1). on the inventory (DROP_MODE_VIEW) they are smaller,
+` in one row under the moves, with no names: the panel says what the highlighted one is. the highlighted one is
+` DROP_SELECTED, or none when that is not one of them.
+ps_bubbles_frame:
+    dropNowT# = game ms()
+    dropNowT# = dropNowT# * .001
+    dropSpareAt = -1
+    if DROP_MODE = DROP_MODE_FULL then dropSpareAt = PSL_COUNT
+    dropD = PSB_D
+    if DROP_MODE = DROP_MODE_VIEW then dropD = PSB_VIEW_D
+    dropBadgeOn = 0
+
+    for dropI = 0 to PSB_MAX - 1
+        dropShow = 0
+        if dropI < PSL_COUNT then dropShow = 1
+        if dropI = dropSpareAt then dropShow = 1
+        if dropShow = 0
+            hide sprite PSB_SOCKET(dropI)
+            hide sprite PSB_BACK(dropI)
+            hide sprite PSB_ART(dropI)
+            hide sprite PSB_SPRITE(dropI)
+            hide sprite PSB_TAG(dropI)
+            hide text PSB_NAME(dropI)
+        else
+            dropHomeX = psItemX(dropI)
+            dropHomeY = psItemY(dropI)
+            dropCard = psItemCard(dropI)
+            dropEmph# = 0
+            if dropI = DROP_SELECTED then dropEmph# = 1
+            dropLocked = 0
+            if dropCard >= 0
+                if DROP_MODE <> DROP_MODE_VIEW
+                    if psCanLet(dropCard) = 0 then dropLocked = 1
+                endif
+            endif
+            if dropI = dropSpareAt then dropLocked = 0
+
+            ` the socket: a dim ring, brighter where the highlight is. the spare has none: it is not a slot.
+            if dropI = dropSpareAt
+                hide sprite PSB_SOCKET(dropI)
+            else
+                dropSocketA = 28
+                if dropI = DROP_SELECTED then dropSocketA = 60
+                dropSocketD# = dropD * 1.08
+                set sprite effect PSB_SOCKET(dropI), BUBBLE_FX_ID
+                position sprite PSB_SOCKET(dropI), dropHomeX, dropHomeY
+                size sprite PSB_SOCKET(dropI), dropSocketD#, dropSocketD#
+                set sprite all texcoord1 PSB_SOCKET(dropI), dropSocketD#, 1, 0, 0
+                dropA = dropSocketA * psFade#
+                color sprite PSB_SOCKET(dropI), rgb(90, 120, 190, dropA)
+                show sprite PSB_SOCKET(dropI)
+            endif
+
+            ` the bubble chases its socket, so that a trade glides
+            PSB_AT_X#(dropI) = PSB_AT_X#(dropI) + (dropHomeX - PSB_AT_X#(dropI)) * .25
+            PSB_AT_Y#(dropI) = PSB_AT_Y#(dropI) + (dropHomeY - PSB_AT_Y#(dropI)) * .25
+
+            ` the name, under the socket, on a tag in the color of a passive. see THE TAGS in fish_headers. on the
+            ` inventory there is no room for names, and the panel has it.
+            if DROP_MODE = DROP_MODE_VIEW
+                hide text PSB_NAME(dropI)
+                hide sprite PSB_TAG(dropI)
+            else
+                dropTone = 170
+                if dropI = DROP_SELECTED then dropTone = 255
+                if dropLocked then dropTone = 110
+                if dropCard < 0 then dropTone = 120
+                set text position PSB_NAME(dropI), PSB_AT_X#(dropI), dropHomeY + dropD / 2 + 6
+                color text PSB_NAME(dropI), rgb(dropTone, dropTone, dropTone)
+                dropA = 255 * psFade#
+                set text alpha PSB_NAME(dropI), dropA
+                show text PSB_NAME(dropI)
+                if dropCard < 0
+                    hide sprite PSB_TAG(dropI)
+                else
+                    tagSprite = PSB_TAG(dropI)
+                    tagText = PSB_NAME(dropI)
+                    tagKind = ABILITY_TYPE_PASSIVE
+                    tagEmph# = dropEmph#
+                    tagA# = psFade#
+                    if dropLocked
+                        tagA# = psFade# * .5
+                    endif
+                    gosub inv_tag_draw
+                endif
+            endif
+
+            if dropCard < 0
+                ` an empty socket has no bubble, only its ring and "empty"
+                hide sprite PSB_SPRITE(dropI)
+                hide sprite PSB_BACK(dropI)
+                hide sprite PSB_ART(dropI)
+            else
+                dropSeed# = PSB_SEED#(dropI)
+                dropX# = PSB_AT_X#(dropI) + sin(dropNowT# * .9 + dropSeed#) * 2
+                dropY# = PSB_AT_Y#(dropI) + sin(dropNowT# * 1.3 + dropSeed# * 2) * 2.5
+                dropScale# = 1 + .14 * dropEmph#
+
+                ` the rim: the color of a passive, paled, the same as a passive on the upgrade screen
+                cbTintKind = ABILITY_TYPE_PASSIVE
+                gosub card_bubble_tint
+                dropRimR = (cbR + 255) / 2
+                dropRimG = (cbG + 255) / 2
+                dropRimB = (cbB + 255) / 2
+                dropDim# = .6 + .4 * dropEmph#
+                if dropLocked then dropDim# = .35
+                dropSize# = dropD / CB_BODY_FRAC#
+                dropSize# = dropSize# * dropScale#
+                dropA = 255 * psFade# * dropDim#
+                position sprite PSB_SPRITE(dropI), dropX#, dropY#
+                size sprite PSB_SPRITE(dropI), dropSize#, dropSize#
+                set sprite effect PSB_SPRITE(dropI), CB_FX_ID
+                set sprite all texcoord1 PSB_SPRITE(dropI), dropSize#, 1.4 + .8 * dropEmph#, dropNowT# + dropSeed#, CB_BODY_FRAC#
+                dropShineTurn# = sin(dropSeed# * 3.1) * .6 + sin(dropNowT# * .4 + dropSeed#) * .25
+                dropShineLen# = sin(dropSeed# * 5.3) * .35
+                set sprite all texcoord2 PSB_SPRITE(dropI), 1 + .3 * dropEmph#, 0, dropShineTurn#, dropShineLen#
+                color sprite PSB_SPRITE(dropI), rgb(dropRimR, dropRimG, dropRimB, dropA)
+                show sprite PSB_SPRITE(dropI)
+
+                ` the deeper water inside it
+                dropBackD# = dropD * dropScale# * .93
+                set sprite effect PSB_BACK(dropI), BUBBLE_FX_ID
+                position sprite PSB_BACK(dropI), dropX#, dropY#
+                size sprite PSB_BACK(dropI), dropBackD#, dropBackD#
+                set sprite all texcoord1 PSB_BACK(dropI), dropBackD#, 1, 0, 0
+                dropA = 205 * psFade#
+                color sprite PSB_BACK(dropI), rgb(8, 12, 30, dropA)
+                show sprite PSB_BACK(dropI)
+
+                ` the art of the passive, floating inside it
+                set sprite texture PSB_ART(dropI), CARDS(dropCard).artTexId
+                dropArtPx# = dropD * .72 * dropScale#
+                position sprite PSB_ART(dropI), dropX# + sin(dropNowT# * 1.7 + dropSeed#) * 1.2, dropY# + cos(dropNowT# * 1.1 + dropSeed#) * 1.2
+                size sprite PSB_ART(dropI), dropArtPx#, dropArtPx#
+                dropA = 255 * psFade# * (.72 + .28 * dropEmph#)
+                if dropLocked
+                    dropA = 110 * psFade#
+                endif
+                if CARD_ART_COLOR
+                    color sprite PSB_ART(dropI), rgb(255, 255, 255, dropA)
+                else
+                    color sprite PSB_ART(dropI), rgb(cbR, cbG, cbB, dropA)
+                endif
+                show sprite PSB_ART(dropI)
+
+                ` NEW: the one that was just taken has its badge, wherever it is
+                if DROP_MODE = DROP_MODE_FULL
+                    if dropCard = PSL_NEW
+                        dropBadgeOn = 1
+                        nbX# = dropX#
+                        nbY# = dropY#
+                        nbD# = dropD * dropScale#
+                        nbA# = psFade#
+                        gosub new_badge_at
+                    endif
+                endif
+            endif
+        endif
+    next
+    if dropBadgeOn = 0
+        gosub new_badge_hide
+    endif
 return
 
 
@@ -450,69 +1111,146 @@ function getDroppableCount()
 endfunction dropTotal
 
 
-` work out which rows the page has: DROP_ROW_CARD says what every row stands for, and DROP_ROW_COUNT is
-` how many there are, which is what this says too.
-function buildDropList()
-    DROP_ROW_COUNT = 0
-    if PASSIVE_COUNT > 0
-        for dropListN = 0 to PASSIVE_COUNT - 1
-            dropListCard = PASSIVE_BINDINGS(dropListN).abilityIndex
-            if canDropPassive(dropListCard)
-                DROP_ROW_CARD(DROP_ROW_COUNT) = dropListCard
-                DROP_ROW_COUNT = DROP_ROW_COUNT + 1
-            endif
-        next
+` PASSIVE SLOTS: how many passives the player can have. one more for every time that the tackle box was taken.
+function getPassiveSlots()
+    psSlots = PASSIVE_SLOT_START_COUNT + CARDS(ABILITY_INDEX_MOVE_SLOT).uses
+    if psSlots > PASSIVE_SLOT_COUNT then psSlots = PASSIVE_SLOT_COUNT
+endfunction psSlots
+
+
+` 1 if taking this card needs a slot for a passive that is not there: it is a passive that is not owned yet, and
+` every slot is full. a passive that is owned already only counts up, in its own row.
+function passiveNeedsRoom(psAskCard)
+    psNeeds = 0
+    if CARDS(psAskCard).abilityType = ABILITY_TYPE_PASSIVE
+        if CARDS(psAskCard).obtained = 0
+            if PASSIVE_COUNT >= getPassiveSlots() then psNeeds = 1
+        endif
     endif
-    DROP_ROW_CARD(DROP_ROW_COUNT) = -1
-    DROP_ROW_COUNT = DROP_ROW_COUNT + 1
-endfunction DROP_ROW_COUNT
+endfunction psNeeds
 
 
-` which column of the page a row is in, counting from 0. the rows fill one column, and then the next.
-function getDropRowColumn(dropIndex)
-    dropColumn = 0
-    dropRest = dropIndex
-    while dropRest >= DROP_ROWS_PER_COLUMN
-        dropRest = dropRest - DROP_ROWS_PER_COLUMN
-        dropColumn = dropColumn + 1
-    endwhile
-endfunction dropColumn
+` MAKING ROOM is done: psLeave is left behind, and psNew, the passive that was taken, goes in, unless it is the one
+` that is left. the new one goes at the end of the list, the same as any new passive.
+function passiveTrade(psNew, psLeave)
+    if psLeave <> psNew
+        if psLeave >= 0
+            dropPassive(psLeave)
+        endif
+        grantPassive(psNew)
+    endif
+endfunction
 
 
-` where the left edge of a row is. the columns of passives that there are sit in the middle of the
-` screen, together. the row that goes back, which is the last one, is in the middle by itself.
-function getDropRowX(dropIndex)
-    dropColumns = getDropRowColumn(DROP_ROW_COUNT - 2) + 1
-    dropAllWidth = dropColumns * DROP_ROW_WIDTH + (dropColumns - 1) * DROP_COLUMN_GAP
-    dropLeft = (WORLD_WIDTH - dropAllWidth) / 2
-    dropLeft = dropLeft + getDropRowColumn(dropIndex) * (DROP_ROW_WIDTH + DROP_COLUMN_GAP)
-    if dropIndex >= DROP_ROW_COUNT - 1 then dropLeft = (WORLD_WIDTH - DROP_ROW_WIDTH) / 2
-endfunction dropLeft
+` 1 if the passive in a socket can be picked on this page: dropped, or traded for the new one. "bottom feeder" stays
+` while the new one is its second copy, which is nothing without it.
+function psCanLet(psLetCard)
+    psLet = canDropPassive(psLetCard)
+    if DROP_MODE = DROP_MODE_FULL
+        if PSL_NEW = ABILITY_INDEX_BOTTOM_FEEDER_2
+            if psLetCard = ABILITY_INDEX_BOTTOM_FEEDER then psLet = 0
+        endif
+    endif
+endfunction psLet
 
 
-` and where the top of it is. the row that goes back is at the bottom of the page, under the longest
-` that a column can be, whatever the number of passives.
-function getDropRowY(dropIndex)
-    dropDown = dropIndex
-    while dropDown >= DROP_ROWS_PER_COLUMN
-        dropDown = dropDown - DROP_ROWS_PER_COLUMN
-    endwhile
-    dropTop = DROP_ROWS_TOP + dropDown * (DROP_ROW_HEIGHT + DROP_ROW_GAP)
-    if dropIndex >= DROP_ROW_COUNT - 1 then dropTop = getDropAnswerY()
-endfunction dropTop
+` the card in a bubble of the page: a socket, or the spare, or -1
+function psItemCard(psCardItem)
+    psItem = -1
+    if psCardItem < PSL_COUNT
+        psItem = PSL_CARD(psCardItem)
+    else
+        if psCardItem = PSL_COUNT
+            if DROP_MODE = DROP_MODE_FULL then psItem = PSL_SPARE
+        endif
+    endif
+endfunction psItem
 
 
-` where the middle of an answer is: "no" is 0, and "yes" is 1
+` the number of "done", after the sockets and the spare. the inventory has a "done" of its own, the moves page's.
+function psDoneIndex()
+    psDone = PSL_COUNT
+    if DROP_MODE = DROP_MODE_FULL then psDone = PSL_COUNT + 1
+endfunction psDone
+
+
+` how many sockets are in the top row. the bottom row has the rest, which is as many or one fewer. on the inventory
+` they are all in one row.
+function psCols()
+    psColsN = (PSL_COUNT + 1) / 2
+    if DROP_MODE = DROP_MODE_VIEW then psColsN = PSL_COUNT
+    if psColsN < 1 then psColsN = 1
+endfunction psColsN
+
+
+` how far apart the bubbles are, across. a long row (from an old saved game) squeezes them together.
+function psStep()
+    psStepW = PSB_STEP
+    if DROP_MODE = DROP_MODE_VIEW then psStepW = PSB_VIEW_STEP
+    psStepCols = psCols()
+    if psStepCols > 1
+        psStepRoom = 420 / (psStepCols - 1)
+        if psStepRoom < psStepW then psStepW = psStepRoom
+    endif
+endfunction psStepW
+
+
+` where the middle of a bubble is, across. the sockets are in the middle of the page, each row centred under the
+` top row, and the spare, while making room, is at the left of them, a little apart.
+function psItemX(psXItem)
+    psXStep = psStep()
+    psXCols = psCols()
+    psXSpare = 0
+    if DROP_MODE = DROP_MODE_FULL then psXSpare = psXStep + PSB_SPARE_GAP
+    psXTopW = (psXCols - 1) * psXStep
+    psXWhole = psXTopW + psXSpare
+    psXLeft = WORLD_WIDTH / 2 - psXWhole / 2
+    psXLeft = psXLeft + psXSpare
+    psXAt = psXLeft - psXSpare
+    if psXItem < PSL_COUNT
+        psXRowLen = psXCols
+        psXCol = psXItem
+        if psXItem >= psXCols
+            psXRowLen = PSL_COUNT - psXCols
+            psXCol = psXItem - psXCols
+        endif
+        psXRowW = (psXRowLen - 1) * psXStep
+        psXShift = (psXTopW - psXRowW) / 2
+        psXAt = psXLeft + psXShift + psXCol * psXStep
+    endif
+endfunction psXAt
+
+
+` and down: the two rows, and the spare halfway between them
+function psItemY(psYItem)
+    psYAt = (PSB_ROW_A + PSB_ROW_B) / 2
+    if psYItem < PSL_COUNT
+        psYAt = PSB_ROW_A
+        if psYItem >= psCols() then psYAt = PSB_ROW_B
+    endif
+    if DROP_MODE = DROP_MODE_VIEW then psYAt = PSB_VIEW_Y
+endfunction psYAt
+
+
+` two bubbles traded passives, so they trade where they are drawn too, and each glides to its new place
+function psSwapBubbles(psSwapA, psSwapB)
+    psSwapX# = PSB_AT_X#(psSwapA)
+    psSwapY# = PSB_AT_Y#(psSwapA)
+    psSwapSeed# = PSB_SEED#(psSwapA)
+    PSB_AT_X#(psSwapA) = PSB_AT_X#(psSwapB)
+    PSB_AT_Y#(psSwapA) = PSB_AT_Y#(psSwapB)
+    PSB_SEED#(psSwapA) = PSB_SEED#(psSwapB)
+    PSB_AT_X#(psSwapB) = psSwapX#
+    PSB_AT_Y#(psSwapB) = psSwapY#
+    PSB_SEED#(psSwapB) = psSwapSeed#
+endfunction
+
+
+` where the middle of an answer is: "no" is 0, and "yes" is 1. they take the place of "done".
 function getDropAnswerX(dropIsYes)
-    dropAnswerX = WORLD_WIDTH / 2 - 36
-    if dropIsYes then dropAnswerX = WORLD_WIDTH / 2 + 36
+    dropAnswerX = WORLD_WIDTH / 2 - DROP_OPTION_WIDTH / 2 - 6
+    if dropIsYes then dropAnswerX = WORLD_WIDTH / 2 + DROP_OPTION_WIDTH / 2 + 6
 endfunction dropAnswerX
-
-
-` the answers go under the longest that a column can be
-function getDropAnswerY()
-    dropAnswerY = DROP_ROWS_TOP + DROP_ROWS_PER_COLUMN * (DROP_ROW_HEIGHT + DROP_ROW_GAP) + 4
-endfunction dropAnswerY
 
 
 ` write the name of the passive that is in a row of the list at the side of the board onto that row, and

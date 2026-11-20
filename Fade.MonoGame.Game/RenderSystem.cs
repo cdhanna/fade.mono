@@ -890,9 +890,71 @@ public static class RenderSystem
     // shakes the same way every time it is recorded. see RecordSystem.
     public static Random shakeRandom = new Random();
 
+    // RenderAll2 sorts every frame without making garbage: these are kept from one frame to the next.
+    // (it was LINQ's OrderBy and ToList, about 1 MB a second of lists and arrays in Fish Fish Pop.)
+    private static readonly List<RenderOutput> _sortedOutputs = new List<RenderOutput>();
+    private static long[] _sortKeys = new long[256];
+    private static RenderOutputItem[] _sortItems = new RenderOutputItem[256];
+
+    // the outputs by their order, in place. a stable insertion sort: ties keep the order they were made in, as
+    // OrderBy did. there are a few dozen at most.
+    private static List<RenderOutput> SortedOutputs()
+    {
+        _sortedOutputs.Clear();
+        _sortedOutputs.AddRange(outputs);
+        for (var i = 1; i < _sortedOutputs.Count; i++)
+        {
+            var o = _sortedOutputs[i];
+            var j = i - 1;
+            while (j >= 0 && _sortedOutputs[j].order > o.order)
+            {
+                _sortedOutputs[j + 1] = _sortedOutputs[j];
+                j--;
+            }
+            _sortedOutputs[j + 1] = o;
+        }
+        return _sortedOutputs;
+    }
+
+    // the items of an output by z order, in place, the same as OrderBy (stable: ties keep their order in the list).
+    // the key is the z order in the high half and the place in the list in the low half, so equal z orders keep
+    // their places, and Array.Sort, which is not stable on its own, gives the same order OrderBy did.
+    private static void SortItemsByZ(List<RenderOutputItem> items)
+    {
+        var n = items.Count;
+        if (n < 2) return;
+        if (_sortKeys.Length < n)
+        {
+            var size = _sortKeys.Length;
+            while (size < n) size *= 2;
+            _sortKeys = new long[size];
+            _sortItems = new RenderOutputItem[size];
+        }
+        for (var i = 0; i < n; i++)
+        {
+            var x = items[i];
+            int z;
+            switch (x.type)
+            {
+                case RenderOutputItem.TYPE_SPRITE:
+                    z = SpriteSystem.sprites[x.index].zOrder;
+                    break;
+                case RenderOutputItem.TYPE_TEXT:
+                    z = TextSystem.textSprites[x.index].sprite.zOrder;
+                    break;
+                default:
+                    throw new InvalidOperationException("Invalid render item type.");
+            }
+            _sortKeys[i] = ((long)z << 32) | (uint)i;
+            _sortItems[i] = x;
+        }
+        Array.Sort(_sortKeys, _sortItems, 0, n);
+        for (var i = 0; i < n; i++) items[i] = _sortItems[i];
+    }
+
     public static void RenderAll2(SpriteBatch sb)
     {
-        var localOutputs = outputs.ToList().OrderBy(x => x.order).ToList();
+        var localOutputs = SortedOutputs();
 
         screenShakeOffsetTarget.X = (shakeRandom.NextSingle()-.5f) * screenShakeMag;
         screenShakeOffsetTarget.Y = (shakeRandom.NextSingle()-.5f) * screenShakeMag;
@@ -950,18 +1012,7 @@ public static class RenderSystem
             if (output.spritesOrderDirty)
             {
                 output.spritesOrderDirty = false;
-                output.orderedItems = output.orderedItems.OrderBy(x =>
-                {
-                    switch (x.type)
-                    {
-                        case RenderOutputItem.TYPE_SPRITE:
-                            return SpriteSystem.sprites[x.index].zOrder;
-                        case RenderOutputItem.TYPE_TEXT:
-                            return TextSystem.textSprites[x.index].sprite.zOrder;
-                        default:
-                            throw new InvalidOperationException("Invalid render item type.");
-                    }
-                }).ToList();
+                SortItemsByZ(output.orderedItems);
             }
 
             // draw all the sprites in this output...

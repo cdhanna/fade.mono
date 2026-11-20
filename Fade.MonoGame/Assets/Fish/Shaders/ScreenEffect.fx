@@ -183,6 +183,17 @@ float2 Cells;
 // bright, is lightened. 0 leaves them alone, and 1 is as light as they get.
 float HudGlow;
 
+// THE AFTERBURN of an undo (Chris, 2026-11-20: "a little image afterburn, or a little double vision almost"). the picture
+// that the flash took hangs on for a moment: the screen is seen twice, a little to either side, one warm and one cool,
+// and the two come together as it fades. see THE PICTURE in fish_headers_undo.
+//   x  how much of it there is, from 0 to 1. the game fades it out.
+//   y, z  how far apart the two are, across and down, as a part of the screen
+float4 Afterburn;
+#define BURN_WARM float3(1.0, 0.72, 0.5)
+#define BURN_COOL float3(0.55, 0.8, 1.0)
+#define BURN_MIX 0.42
+#define BURN_LIFT 0.07
+
 // how much darker the corners are, while a big moment is being shown. 0 is as they always are, and 1 is
 // as dark as they get. see THE BIG MOMENTS in fish_headers_teach.
 float Vignette;
@@ -551,6 +562,13 @@ float2 uv = texCoord;
 
     float2 texUv = uv + (p + rings.xy) * water;
     float4 tex = tex2D(SpriteTextureSampler, texUv);
+    if (Afterburn.x > 0.0)
+    {
+        float3 burnA = tex2D(SpriteTextureSampler, texUv + Afterburn.yz).rgb * BURN_WARM;
+        float3 burnB = tex2D(SpriteTextureSampler, texUv - Afterburn.yz).rgb * BURN_COOL;
+        float burn = saturate(Afterburn.x);
+        tex.rgb = lerp(tex.rgb, (burnA + burnB) * 0.5 + BURN_LIFT, burn * BURN_MIX);
+    }
     float hud = smoothstep(0.990, 0.998, dot(tex.rgb / max(length(tex.rgb), 0.001), HUD_BLUE)) * smoothstep(0.6, 0.78, tex.b);
     tex.rgb += HUD_LIFT * hud * HudGlow * water;
 

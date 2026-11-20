@@ -125,9 +125,15 @@ save_game:
     ` the seed of the game, and where its streams have got to. see fish_headers_seed.
     seedSave()
 
+    ` the bubbles, and which fish are in them. see THE SAVED GAME in fish_routines_bubbled.
+    bubbledSave()
+
     end pref batch
 
     SAVE_SIGNATURE = saveSignature()
+
+    ` and a copy of it, so that the move can be taken back. see UNDO in fish_headers_undo.
+    undoCapture()
 return
 
 
@@ -188,6 +194,7 @@ load_game:
         set sprite alpha CELLS(saveI).spriteId, 255
     next
     coralLoad()
+    bubbledLoad() `see THE SAVED GAME in fish_routines_bubbled
 
     SELECTION_POS.x = get pref(SAVE_PREF + 11)
     SELECTION_POS.y = get pref(SAVE_PREF + 12)
@@ -313,6 +320,10 @@ forget_saved_game:
     if forgetHandsOff then return
     set pref SAVE_PREF + 1, 0
     SAVE_SIGNATURE = -1
+
+    ` nor are the moves of that game there to be taken back. see UNDO in fish_headers_undo.
+    undoForget()
+    UNDO_ROUND = -1
 return
 
 
@@ -328,6 +339,16 @@ menu_resume_game:
 
     gosub reset_game
     gosub load_game
+
+    ` the moves of the game before were kept, in files of their own, and can be taken back still, if they are of the
+    ` game that was loaded (undoResume). it is saved again first, so that the copy is what a save says now, and not
+    ` the numbers that were read: a later save that says the same thing in another way would look like a move. that
+    ` save tells whether the copy the moves were at is this game; if not, they are forgotten, and what was loaded is
+    ` the first thing that can be gone back to. see KEPT OVER A RESTART in fish_headers_undo.
+    undoResume()
+    UNDO_RESUMING = 1
+    gosub save_game
+    UNDO_RESUMING = 0
 
     ` the saved coral is drawn and the fish put away, so that they can fall in once the water is clear. see THE ENTRANCE in fish_headers_entrance.
     gosub entrance_prepare
@@ -367,6 +388,14 @@ function saveSignature()
     signature = signature + QUESTS_DONE * 79
     signature = signature + FAST_STREAK * 113 + GAME_MODS * 127
     signature = signature + RAINBOW_BURST_COUNT * 131 + RAINBOW_BREED_COUNT * 137 `see fish_headers_rainbow
+
+    ` a move of the night is not counted, and a swap of a fish in a bubble is free, so the count of moves does not
+    ` give either of them away. these do. see THE MOVES OF THE NIGHT in fish_headers_tide, and fish_headers_bubbled.
+    signature = signature + TIDE_NIGHT_LEFT * 139 + BUBBLED_FREE_SWAPS * 149
+    ` and a walk that breaks the streak changes only the streak. it is saved at once, so that it is a step of undo,
+    ` with a white fish of its own (Chris, 2026-11-20). see fish_headers_hot and THE WHITE FISH in fish_headers_undo.
+    sigWalked = hotWalkedKept()
+    signature = signature + HOT_BONUS * 151 + sigWalked * 157
     sigExtinct = extinctSignature() `see fish_headers_extinct
     signature = signature + sigExtinct
     sigStack = qsSignature() `see THE STACK in fish_headers_qboard
@@ -441,9 +470,13 @@ endfunction
 ` says which button uses the move, and which row it gets in the list at the side of the board.
 ` the screen where a move gets put in a slot calls this, and load_game calls it to put the moves back.
 function grantMoveToSlot(abilityIndex, slot)
-    codecSeeCard(abilityIndex)
-    if abilityIndex = ABILITY_INDEX_MOVE_ROTATE
-        achieveUnlock("CARD_ROTATE")
+    ` while the move page is being tried out after an upgrade, nothing is taken yet: moveTaken does this when it is done.
+    ` see GOING BACK in fish_headers.
+    if EQUIP_TRIAL = 0
+        codecSeeCard(abilityIndex)
+        if abilityIndex = ABILITY_INDEX_MOVE_ROTATE
+            achieveUnlock("CARD_ROTATE")
+        endif
     endif
     moveBinding = MOVE_ABILITY_BINDINGS(slot)
     moveBinding.assigned = 1

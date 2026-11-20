@@ -252,6 +252,8 @@ global ACT_CONFIRM `picks the highlighted thing on a menu
 global ACT_INFO
 global ACT_PAUSE
 global ACT_BACK `backs out of a menu or a page: the pause key, or B on a controller
+global ACT_UNDO `takes the last move back: the left trigger, or [. see UNDO in fish_headers_undo.
+global ACT_REDO `puts it back again: the right trigger, or ]
 
 ` a move ability is held with a direction, the same way that the swap is. on a controller they are
 ` on b, x, y, and the two bumpers, and on a keyboard they are on z, x, c, v and b, so 5 is as many move
@@ -265,6 +267,14 @@ global dim ACT_ABILITY(MOVE_SLOT_COUNT)
 ` every time that it is taken, so it can be taken as many times as there are slots that start out shut.
 global MOVE_SLOT_START_COUNT = 3
 global MOVE_SLOTS_OPEN = 3
+
+` PASSIVE SLOTS (Chris, 2026-11-20). the list of passives at the side of the board ran up into the night clock, so
+` there are only so many passives: PASSIVE_SLOT_START_COUNT, and one more every time that the "tackle box" is taken,
+` which opens a slot for a move and one for a passive. nine rows is as many as fit under the night clock.
+` getPassiveSlots, in fish_routines_drop, works out how many are open from how many times the tackle box was taken,
+` so nothing more is saved. a new passive that has no room opens the passive inventory (MAKING ROOM, further down).
+global PASSIVE_SLOT_START_COUNT = 7
+global PASSIVE_SLOT_COUNT = 9
 
 ` which device the input icons were last set up for. -1 means that they have not been set up at all.
 global INPUT_ICON_DEVICE = -1
@@ -291,8 +301,8 @@ global INPUT_ICON_PAD_KIND = 0
 global DEBUG_ICON_FORCE = -1
 
 ` and the textures that the pictures go into, one for each button that the game shows:
-` b, x, y, the two bumpers, back, a, the d-pad, and start.
-global STEAM_GLYPH_COUNT = 9
+` b, x, y, the two bumpers, back, a, the d-pad, start, and the two triggers.
+global STEAM_GLYPH_COUNT = 11
 global dim TEX_STEAM_GLYPH(STEAM_GLYPH_COUNT)
 
 ` small pictures for the kinds of ability. the font uses these as icons too.
@@ -824,29 +834,103 @@ global dim CARD_CHOICE_OLD(10) `the cards that are being thrown away
 ` the page is in fish_routines_drop, and so is dropPassive, which does the dropping.
 global UPGRADE_DROP_TEXT_ID
 global UPGRADE_DROP_X = 0 `where the middle of the line is. setup_upgrade_wipe works it out.
-global DROP_ROW_MAX = 17 `a row for every passive that there can be, and the row that goes back
-global DROP_ROWS_PER_COLUMN = 6
-global DROP_ROW_WIDTH = 170
-global DROP_ROW_HEIGHT = 20
-global DROP_ROW_GAP = 2
-global DROP_COLUMN_GAP = 8
-global DROP_ROWS_TOP = 132
 global DROP_OPTION_WIDTH = 60 `how wide the outline around an answer is
-global DROP_ROW_COUNT = 0 `how many rows the page has, counting the one that goes back, which is the last
-global DROP_SELECTED = 0 `the row that is highlighted
+global DROP_SELECTED = 0 `the bubble that is highlighted: a socket, then the spare (when there is one), then "done"
 global DROP_CONFIRMING = 0 `1 while the player is being asked if they are sure
 global DROP_CONFIRM_YES = 0 `1 while "yes" is the answer that is highlighted
 global DROP_DONE = 0 `1 if the page was left by dropping a passive, and 0 if the player went back to the cards
 global DROP_FADE_TWEEN_ID `0 when the page is put away, and 1 when it is showing
-global dim DROP_ROW_CARD(17) `the passive that every row stands for, or -1 for the row that goes back
-global dim DROP_ROW_PANEL(17) `the dark panel of every row
-global dim DROP_ROW_NAME(17) `and the name on it
-global dim DROP_ROW_BORDER(17) as infoBorder
-global DROP_DESC_TEXT_ID `what the highlighted passive does
-global DROP_PROMPT_TEXT_ID `the question, which takes the place of that
+global DROP_PROMPT_TEXT_ID `unused since the bubbles: the question is in the panel
 global DROP_NO_TEXT_ID
 global DROP_YES_TEXT_ID
 global dim PASSIVE_INFO(16) `the spot that info mode has for every row of the list of passives, or 0 if the row has not had one in this game
+
+` THE PASSIVE INVENTORY (Chris, 2026-11-20: like the moves page). the passives are bubbles in sockets, two rows of
+` them, with the art floating inside and the name under it. an open slot with no passive is an empty socket. what the
+` highlighted bubble is, is in a panel at the bottom, the same as on the upgrade screen, so long words never run into
+` the bubbles. it has two jobs:
+` - DROPPING A PASSIVE (above): picking a bubble asks if it should be dropped.
+` - MAKING ROOM: a passive is taken while every slot is full. it waits in a bubble of its own at the left, "new", and
+`   picking a socket trades the two: the new one goes in, and the old one waits there instead, "leaving". "done" asks
+`   if the one that is waiting should be left behind, and then it is gone, the same as a passive that is dropped.
+`   leaving the new one behind is allowed too; the card is used up either way, the same as a move that is left.
+` a passive that cannot be dropped (seamless in a zen game, and bottom feeder while its second copy is the new one)
+` is dim, and picking it makes the "no" sound.
+#constant DROP_MODE_DROP 0
+#constant DROP_MODE_FULL 1
+global DROP_MODE = 0
+global PSB_MAX = 17 `a socket for every passive that a game can have (an old save can have more than the slots), and the spare
+global dim PSL_CARD(17) `the passive in every socket on the page, or -1. it is only given to the player when the page is done.
+global PSL_COUNT = 0 `how many sockets there are
+global PSL_SPARE = -1 `the passive in the spare bubble, or -1 when there is none (dropping)
+global PSL_NEW = -1 `the passive that was just taken, while making room
+global PSL_LAST = 0 `the bubble that was highlighted before going down to "done"
+global PSB_D = 40 `how big a bubble is
+global PSB_STEP = 66 `how far apart they are, across
+global PSB_ROW_A = 106 `the middles of the two rows
+global PSB_ROW_B = 170
+global PSB_SPARE_GAP = 26 `how much further the spare is from the sockets than they are from each other
+global PSB_DONE_Y = 214
+global PSB_DONE_W = 120
+global dim PSB_SOCKET(17)
+global dim PSB_BACK(17)
+global dim PSB_ART(17)
+global dim PSB_SPRITE(17)
+global dim PSB_NAME(17)
+global dim PSB_SEED#(17)
+global dim PSB_AT_X#(17) `where the bubble of each socket is drawn, chasing it, so that a trade glides
+global dim PSB_AT_Y#(17)
+global PSB_DONE_PANEL = 0
+global PSB_DONE_TEXT = 0
+global PSB_LABEL_OWNED = 0 `"inventory", over the sockets
+global PSB_LABEL_SPARE = 0 `"new" or "leaving", over the spare
+global PSB_MADE = 0
+
+` THE INVENTORY PANEL. the panel at the bottom of the moves page and of the passive inventory, which says what the
+` highlighted bubble is: a heading, and the words under it, which shrink until they fit. it is where the panel of the
+` upgrade screen is (CB_PANEL_Y). made in setup_passive_drop, drawn by invPanelDraw.
+global INV_PANEL_SPRITE = 0
+global INV_HEAD_TEXT = 0
+global INV_DESC_TEXT = 0
+global INV_PANEL_Y = 242
+global INV_PANEL_W = 420
+global INV_PANEL_H = 56
+global INV_HEAD_Y = 245
+global INV_DESC_Y = 262
+global INV_DESC_OFF = 0
+global INV_HEAD_ON = 1
+global INV_PANEL_AT = 0 `when the words last changed, so that new ones drop in
+global INV_PANEL_X = 0
+global INV_PANEL_BORDER as infoBorder
+global INV_SET_HEAD_ON = 1 `what inv_panel_bind puts in the panel
+global INV_SET_HEAD$ = " "
+global INV_SET_R = 190
+global INV_SET_G = 215
+global INV_SET_B = 255
+global INV_SET_DESC$ = " "
+global INV_ALPHA# = 0 `how much of the panel inv_panel_frame shows
+global PSB_DONE_BORDER as infoBorder
+global DROP_PROMPT$ = " " `the question, which goes in the panel
+
+` (Chris, 2026-11-20, the second pass)
+` - THE TAGS: every name under a bubble sits on a dark tag in the color of its kind, the same as the names of the cards
+`   on the upgrade screen (CB_TAG): blue for a passive, violet for a move.
+` - NEW: the card that was just taken has a little "new" badge on its bubble, wherever it is traded to. the spare says
+`   "leaving" once something else is waiting there instead.
+` - GOING BACK: making room and the move page open before the card is taken. the pause key (or the back button of the
+`   mouse) goes back to the cards, and nothing is taken or changed. ROOM_BACK says that this is what happened.
+` - THE INVENTORY (the pause menu, and info mode on a move) shows the passives too, in a row under the moves, with
+`   the number of slots. nothing can be done to them there; the panel says what the highlighted one is.
+#constant DROP_MODE_VIEW 2
+global dim PSB_TAG(17)
+global NEW_BADGE_TEXT = 0
+global NEW_BADGE_PILL = 0
+global ROOM_BACK = 0
+global PSB_VIEW_Y = 190 `the row of the passives on the inventory, under the moves
+global PSB_VIEW_D = 28
+global PSB_VIEW_STEP = 40
+global INV_TAG_SHADE# = .3 `how dark a tag is, and how much brighter the highlighted one is. see CB_TAG.
+global INV_TAG_LIFT# = .2
 
 ` FLOATING BUBBLES. the routines are in fish_routines_bubbles.
 global FLOAT_BUBBLE_COUNT = 300
@@ -985,12 +1069,14 @@ global EQUIP_AVAILABLE_TEXT_ID `the label next to the spare row
 ` that is picked up lifts, and its rim turns blue. the rest is as it was: pick one up, and pick another, and the two
 ` trade places. EQUIP_BUBBLES = 0 is the rows as they were.
 global EQUIP_BUBBLES = 1
-global EQB_Y = 170 `the middle of the bubbles
+` (2026-11-20) the page went up, to make room for the panel at the bottom (THE INVENTORY PANEL), which says what the
+` highlighted bubble is in place of the line over the bubbles, which could run into them
+global EQB_Y = 134 `the middle of the bubbles
 global EQB_D = 60 `how big a bubble is
 global EQB_STEP = 86 `how far apart they are
 global EQB_GAP = 24 `and how much further the bubble of the new move is from the slots
 global EQB_DONE_W = 120
-global EQB_DONE_Y = 254
+global EQB_DONE_Y = 214
 global EQB_LAST = 0 `the bubble that was highlighted last, to go back to from "done"
 global dim EQB_SPRITE(7)
 global dim EQB_BACK(7)
@@ -1003,6 +1089,21 @@ global dim EQB_LIFT#(7) `how far each is lifted, chasing whether it is picked up
 global dim EQB_SOCKET(7)
 global dim EQB_AT_X#(7) `where the bubble of the move in each row is drawn, chasing its socket
 global dim EQB_AT_Y#(7)
+global dim EQB_TAG(7) `the tag under the name. see THE TAGS.
+global EQUIP_NEW = -1 `the move that was just taken, which has the "new" badge, or -1
+global EQUIP_TRIAL = 0 `1 while the move page is open after an upgrade, and the player can still go back
+` GOING BACK from the move page puts every slot back the way it was when the page opened
+global dim EQUIP_SNAP_MOVE(10)
+global dim EQUIP_SNAP_LEFT(10)
+` THE INVENTORY with the passives under the moves: the moves are smaller, and higher, to make room
+global EQB_Y_FULL = 134
+global EQB_D_FULL = 60
+global EQB_Y_SMALL = 104
+global EQB_D_SMALL = 48
+global EQUIP_PS_ON = 0 `1 while the passives are on the page
+global EQUIP_PS_SEL = -1 `the passive that is highlighted, or -1 while the highlight is on the moves or on "done"
+global EQUIP_PS_LAST = 0 `the passive that was highlighted last
+global EQUIP_LABEL_X = 0 `where "moves" and "passives 4/7" end, to the left of their rows
 
 ` setup fish info allocations.
 global INFO_COUNT = 100 `allocate up a bunch of these things, and hope for the best. 
@@ -1234,6 +1335,9 @@ global dim MENU_BUTTON_BORDERS(2) as infoBorder
 ` everything is in the first group until it is put in another one. the music is in the music group.
 #constant SFX_GROUP_SFX 0
 #constant SFX_GROUP_MUSIC 1
+` sounds that are far off: a sound effect, at the volume of the sound effects, but with a room and an echo of its own
+` (THE WATER'S SOUND). the break of the streak bonus is in it (Chris, 2026-11-19: "more distant and echo sounding").
+#constant SFX_GROUP_FAR 2
 
 ` the options are kept between runs of the game, as preferences. these are the indexes they are kept under.
 ` they must not change, or an old prefs.json would be read as the wrong options.
@@ -1440,6 +1544,10 @@ global AFX_NIGHT = 1
 global AFX_MOOD = 1
 global AFX_UNDER = 1
 global AFX_BOOM_ECHO = 1
+global AFX_FAR = 1 `the far sounds (SFX_GROUP_FAR) are far off: muffled, in a big room, with an echo
+global AFX_FAR_HZ# = 1500 `where the far sounds are cut
+global AFX_FAR_ROOM# = .5 `how much of them is the room
+global AFX_FAR_ECHO# = .4 `and how much the echo
 global AFX_MUSIC_HZ# = 5500 `where the water cuts the music, by day
 global AFX_MUSIC_REV# = .18 `how much room the music has, by day
 global AFX_SFX_REV# = .1 `and the pops
@@ -1624,15 +1732,15 @@ global TUTORIAL_NUDGE_SPEED# = .005 `how fast. it goes up and down once in 6.28 
 
 ` THE HINTS. the three key hints of the game, and the shake that each one gives when the player does
 ` what it is about. the routines are in fish_routines_intro.
-global dim HINT_PART_TEXTS(5) `0 is moving, 1 is swapping, 2 is info mode (start over in a puzzle), 3 is undo, only in a puzzle, and 4 is leave, only on a quest's board
-global dim HINT_SHAKE_TWEENS(5)
+global dim HINT_PART_TEXTS(7) `0 is moving, 1 is swapping, 2 is info mode (start over in a puzzle), 3 is undo, only in a puzzle, 4 is leave, only on a quest's board, and 5 and 6 are the game's undo and redo (see THE HINT in fish_headers_undo)
+global dim HINT_SHAKE_TWEENS(7)
 global HINT_PART_GAP = 22 `how far apart they are, in pixels
 global HINT_SHAKE_MS = 220 `how long a shake lasts, in milliseconds
 global HINT_SHAKE_SIZE# = 2 `how far it goes to either side, in pixels
 global HINT_VISIBLE = 1 `0 while the hints are put away, which is while a menu is up
 global HINT_ONLY_INFO = 0 `1 while the hint for info mode is the only one of the three that shows, and it is bright
 global HINT_NO_INFO = 0 `1 while the hint for info mode is left out, which is while the little boards are played
-global dim HINT_PART_ALPHA#(5) `how see-through each one is now. they fade in and out, and this chases where it should be.
+global dim HINT_PART_ALPHA#(7) `how see-through each one is now. they fade in and out, and this chases where it should be.
 global HINT_PART_SHOWN_ALPHA = 140 `how see-through they are when they are there, out of 255. it is the same as the text of the other screens.
 global HINT_FADE_MS# = 160 `how long one takes to fade all the way in, or out, in milliseconds
 global HINT_FADE_LAST_MS = 0
@@ -1772,6 +1880,10 @@ global DEBUG_SPLASH_MS = 0 `when they came up
 global DEBUG_SPLASH_IN_MS = 180 `how long they take to pop up, in milliseconds
 global DEBUG_SPLASH_LIFE_MS = 1700 `how long they are there for, all told
 global DEBUG_SPLASH_OUT_MS = 450 `and how much of the end of that they fade away for
+` 1 when the game was started with -tuning on its command line (on Steam: Properties, Launch Options). it turns on only
+` the tuning keys (F3 and F4, the streak bonus), without debug mode's windows, and it does not mark the game as one that
+` had debug mode: they change how things look, not what is scored. debug mode has the tuning keys too.
+global TUNING_KEYS = 0
 global DEBUG_MODE = 0 `1 while debug mode is on: the debug windows, and the debug keys. the FISH_DEBUG environment variable turns it on from the start, and tapping out TUNA turns it on in any game, even a shipped one. see debugModeOn, and MORSE.
 global STEAM_DETAIL_CHECK = 4 `the check, which Steam's commands fill in. see "set steam leaderboard check".
 ` detail 5 says whether the quests of the game follow the log of upgrades, and how many of them. see
@@ -2781,6 +2893,7 @@ global CORAL_DEBUG_TEXT_ID
 ` once there is any coral, info mode has a spot for it. it takes the right side of the board. see coralPlaceInfo.
 global INFO_INDEX_CORAL = -1
 global SAVE_PREF_CORAL = 700 `where the patterns of the saved game are kept, with the rest of the saved game
+global CORAL_TRAIL_PREF = 60 `and the song being walked, after SAVE_PREF_CORAL: 4 numbers, then one for every step. see coralSave.
 
 ` DIAGONALS. the other hidden thing. nothing in the game says that it is there.
 ` fish that only touch at the corners are not a group, and they never pop. but when a swap leaves one of

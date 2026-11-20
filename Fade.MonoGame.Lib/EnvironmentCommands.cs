@@ -92,6 +92,56 @@ public partial class FadeMonoGameCommands
     }
 
     /// <summary>
+    /// <para>Returns <c>1</c> when the game was started with this word on its command line.</para>
+    /// <para><c>-name</c>, <c>--name</c> and <c>name</c> all count, in any case.</para>
+    /// </summary>
+    /// <remarks>
+    /// The command line is the list of words handed to the game when it starts: a shortcut can
+    /// add them, and so can the launch options of a game on Steam (right-click the game,
+    /// Properties, Launch Options). That works on every computer, which environment variables
+    /// set from Steam do not: on Windows, Steam's launch options cannot set one.
+    ///
+    /// The browser has no command line, so there this always returns <c>0</c>.
+    /// </remarks>
+    /// <example>
+    /// Say so when the game is started with <c>-cheats</c>:
+    /// <code>
+    /// font 1, "font"
+    ///
+    /// IF is launch arg set("cheats")
+    ///   text 1, 470, 200, 1, "cheats are on"
+    /// ENDIF
+    ///
+    /// do
+    ///   sync
+    /// loop
+    /// </code>
+    /// </example>
+    /// <param name="name">The word, without the dashes.</param>
+    /// <returns><c>1</c> if the game was started with it, <c>0</c> if not.</returns>
+    /// <seealso cref="IsEnvSet">is env set</seealso>
+    [FadeBasicCommand("is launch arg set")]
+    public static int IsLaunchArgSet(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return 0;
+        var want = name.Trim().TrimStart('-');
+        try
+        {
+            var args = Environment.GetCommandLineArgs();
+            for (var i = 1; i < args.Length; i++)
+            {
+                var arg = args[i].Trim().TrimStart('-');
+                if (string.Equals(arg, want, StringComparison.OrdinalIgnoreCase)) return 1;
+            }
+        }
+        catch (Exception)
+        {
+            // the browser has no command line
+        }
+        return 0;
+    }
+
+    /// <summary>
     /// <para>Sets an environment variable for the rest of this run of the game.</para>
     /// <para>An empty value removes the variable.</para>
     /// </summary>

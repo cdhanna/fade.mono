@@ -1,0 +1,302 @@
+remstart
+    PASSIVE SLOTS and THE PASSIVE INVENTORY. see fish_headers and fish_routines_drop.
+
+    passive_slots_shot is only looked at, and only runs when FISH_PS_SHOT is set:
+
+        $env:FISH_PS_SHOT = "1"; $env:FISH_PS_SHOT_OUT = "C:/proj/fade.mono/passive-shots"
+        Fade.MonoGame.exe --filter-uid fade::passive_slots_shot
+
+    it takes a passive with every slot full, trades it in, and leaves the old one; takes another, goes back to the
+    cards from the page, and takes it again; takes a move with every button full, to see the moves page with its
+    panel; and opens the inventory from the pause menu. FISH_LANG_SHOT can name a language.
+remend
+
+test passive_slots_start_at_seven_and_the_tackle_box_opens_more from fishBoard
+    assert getPassiveSlots() = PASSIVE_SLOT_START_COUNT, "a new game has the slots that it starts with"
+    assert PASSIVE_SLOT_START_COUNT = 7, "which is seven"
+    CARDS(ABILITY_INDEX_MOVE_SLOT).uses = 1
+    assert getPassiveSlots() = 8, "the tackle box opens one more"
+    CARDS(ABILITY_INDEX_MOVE_SLOT).uses = 2
+    assert getPassiveSlots() = 9, "every time that it is taken"
+    CARDS(ABILITY_INDEX_MOVE_SLOT).uses = 5
+    assert getPassiveSlots() = PASSIVE_SLOT_COUNT, "and never more than there are"
+    tMaxUses = CARDS(ABILITY_INDEX_MOVE_SLOT).maxUses
+    tPassiveRoom = PASSIVE_SLOT_COUNT - PASSIVE_SLOT_START_COUNT
+    assert tMaxUses = tPassiveRoom, "the tackle box can be taken as many times as there are passive slots to open"
+    end
+endtest
+
+test passive_slots_all_fit_under_the_night_clock from fishBoard
+    ` the top row of the list of passives, at its longest, is under the night clock and its spot in info mode
+    tTopRow = ABILITY_ROWS_Y - (PASSIVE_SLOT_COUNT - 1) * 18
+    tClockEnd = NC_NIGHT_Y + NC_NIGHT_TALL + 4
+    tFits = 0
+    if tTopRow > tClockEnd then tFits = 1
+    assert tFits = 1, "the last passive row is clear of the night clock"
+    end
+endtest
+
+test passive_slots_a_new_passive_needs_room_only_when_they_are_full from fishBoard
+    grantPassive(ABILITY_INDEX_THINK_BIGGER)
+    grantPassive(ABILITY_INDEX_JELLIES)
+    grantPassive(ABILITY_INDEX_BOTTLES)
+    grantPassive(ABILITY_INDEX_LISTEN)
+    grantPassive(ABILITY_INDEX_RAYS)
+    grantPassive(ABILITY_INDEX_CRABS)
+    assert passiveNeedsRoom(ABILITY_INDEX_TOLERANCE) = 0, "six passives leave a slot"
+
+    grantPassive(ABILITY_INDEX_BIRD_FEAST)
+    assert PASSIVE_COUNT = 7, "seven passives"
+    assert passiveNeedsRoom(ABILITY_INDEX_TOLERANCE) = 1, "and then a new one needs room"
+    assert passiveNeedsRoom(ABILITY_INDEX_JELLIES) = 0, "one that is owned only counts up, in its own row"
+    assert passiveNeedsRoom(ABILITY_INDEX_MOVE_BOMB3x3) = 0, "a move has slots of its own"
+    assert passiveNeedsRoom(ABILITY_INDEX_MOVE_BUNDLE) = 0, "and an instant needs none"
+
+    CARDS(ABILITY_INDEX_MOVE_SLOT).uses = 1
+    assert passiveNeedsRoom(ABILITY_INDEX_TOLERANCE) = 0, "the tackle box makes room"
+    end
+endtest
+
+test passive_slots_making_room_leaves_the_one_that_waits from fishBoard
+    grantPassive(ABILITY_INDEX_THINK_BIGGER)
+    grantPassive(ABILITY_INDEX_JELLIES)
+    grantPassive(ABILITY_INDEX_JELLIES)
+    grantPassive(ABILITY_INDEX_BOTTLES)
+
+    passiveTrade(ABILITY_INDEX_TOLERANCE, ABILITY_INDEX_JELLIES)
+
+    assert PASSIVE_COUNT = 3, "one went, and one came"
+    assert CARDS(ABILITY_INDEX_JELLIES).obtained = 0, "the one that was left is gone"
+    assert CARDS(ABILITY_INDEX_JELLIES).uses = 0, "every copy of it"
+    assert CARDS(ABILITY_INDEX_TOLERANCE).obtained = 1, "the new one is owned"
+    assert PASSIVE_BINDINGS(2).abilityIndex = ABILITY_INDEX_TOLERANCE, "at the end of the list, as a new passive is"
+
+    passiveTrade(ABILITY_INDEX_LISTEN, ABILITY_INDEX_LISTEN)
+    assert PASSIVE_COUNT = 3, "leaving the new one behind changes nothing"
+    assert CARDS(ABILITY_INDEX_LISTEN).obtained = 0, "and it is not taken"
+    end
+endtest
+
+test passive_slots_bottom_feeder_stays_for_its_second_copy from fishBoard
+    grantPassive(ABILITY_INDEX_BOTTOM_FEEDER)
+    grantPassive(ABILITY_INDEX_JELLIES)
+    DROP_MODE = DROP_MODE_FULL
+    PSL_NEW = ABILITY_INDEX_BOTTOM_FEEDER_2
+    assert psCanLet(ABILITY_INDEX_BOTTOM_FEEDER) = 0, "the second copy is nothing without the first, so it cannot go for it"
+    assert psCanLet(ABILITY_INDEX_JELLIES) = 1, "the others can"
+    DROP_MODE = DROP_MODE_DROP
+    assert psCanLet(ABILITY_INDEX_BOTTOM_FEEDER) = 1, "and dropping it is fine, which takes both"
+    GAME_ZEN = 1
+    assert psCanLet(ABILITY_INDEX_WRAP) = 0, "a zen game keeps seamless"
+    GAME_ZEN = 0
+    PSL_NEW = -1
+    end
+endtest
+
+test passive_slots_the_inventory_lays_out_two_rows from fishBoard
+    DROP_MODE = DROP_MODE_DROP
+    PSL_COUNT = 7
+    assert psCols() = 4, "seven sockets are four over three"
+    assert psItemY(3) = PSB_ROW_A, "the fourth is on the top row"
+    assert psItemY(4) = PSB_ROW_B, "and the fifth starts the next"
+    tMid = psItemX(0) + psItemX(3)
+    assert tMid = WORLD_WIDTH, "the top row is in the middle of the page"
+    tLowMid = psItemX(4) + psItemX(6)
+    assert tLowMid = WORLD_WIDTH, "and so is the bottom row"
+    assert psDoneIndex() = 7, "done comes after the sockets"
+
+    DROP_MODE = DROP_MODE_FULL
+    PSL_SPARE = ABILITY_INDEX_TOLERANCE
+    assert psDoneIndex() = 8, "making room, the spare comes before it"
+    tSpareLeft = 0
+    if psItemX(7) < psItemX(0) then tSpareLeft = 1
+    assert tSpareLeft = 1, "and the spare is at the left"
+    assert psItemCard(7) = ABILITY_INDEX_TOLERANCE, "with the new one in it"
+    tRight = psItemX(3) + PSB_D / 2
+    tInside = 0
+    if tRight < WORLD_WIDTH then tInside = 1
+    assert tInside = 1, "and it all fits on the page"
+    DROP_MODE = DROP_MODE_DROP
+    PSL_COUNT = 0
+    PSL_SPARE = -1
+    end
+endtest
+
+
+test passive_slots_shot from fishBoard
+    if val(env$("FISH_PS_SHOT")) = 0 then end
+    global tPsKey = -1
+    ` a press is read once, the way that a real one lasts a frame: the run to the next stop can go through a page
+    ` opening, and the page must not see the same press again
+    function tPsPressed(tPsAct)
+        tPsIs = 0
+        if tPsAct = tPsKey
+            tPsIs = 1
+            tPsKey = -1
+        endif
+    endfunction tPsIs
+    mock new action down(tPsAct)
+    endmock tPsPressed(tPsAct)
+
+    tPsOut$ = env$("FISH_PS_SHOT_OUT")
+    if tPsOut$ = "" then tPsOut$ = "passive-shots"
+    tPsLang$ = env$("FISH_LANG_SHOT")
+    tPsHasLang = 1
+    if tPsLang$ = "" then tPsHasLang = 0
+    if tPsHasLang
+        set language tPsLang$
+        applyLanguageFont()
+        reloadMenuStrings()
+    else
+        tPsLang$ = "en"
+    endif
+
+    grantPassive(ABILITY_INDEX_THINK_BIGGER)
+    grantPassive(ABILITY_INDEX_JELLIES)
+    grantPassive(ABILITY_INDEX_JELLIES)
+    grantPassive(ABILITY_INDEX_BOTTLES)
+    grantPassive(ABILITY_INDEX_LISTEN)
+    grantPassive(ABILITY_INDEX_RAYS)
+    grantPassive(ABILITY_INDEX_CONTAGIOUS_SMILE)
+    grantPassive(ABILITY_INDEX_BIRD_FEAST)
+    grantMoveToSlot(ABILITY_INDEX_MOVE_BOMB3x3, 0)
+    grantMoveToSlot(ABILITY_INDEX_MOVE_ROTATE, 1)
+    grantMoveToSlot(ABILITY_INDEX_MOVE_BUNDLE, 2)
+
+    CARD_BUBBLES = 1
+    SHOP_ENABLED = 0
+    tPsShot = 0
+
+    ` three times through the upgrade screen: a new passive, then another one that is gone back from first, and then
+    ` a new move
+    for tPsRound = 0 to 2
+        REQUEST_ABILITY_SELECTION = 1
+        ROUND_CUE_DONE = 1
+        for tPsF = 0 to 470
+            tPsKey = -1
+            ` the first card is made the one to take, once the cards are dealt
+            if tPsF = 190
+                if tPsRound = 0 then ABILITY_CHOICES(0).abilityIndex = ABILITY_INDEX_TOLERANCE
+                if tPsRound = 1 then ABILITY_CHOICES(0).abilityIndex = ABILITY_INDEX_CRABS
+                if tPsRound = 2 then ABILITY_CHOICES(0).abilityIndex = ABILITY_INDEX_MOVE_SONG
+                ABILITY_SELECTION_INDEX = 0
+            endif
+            if tPsF = 200 then tPsKey = ACT_CONFIRM
+            ` on the page: right, trade, down twice to "done", ask, and say yes
+            if tPsRound = 0
+                if tPsF = 300 then tPsKey = ACT_RIGHT
+                if tPsF = 320 then tPsKey = ACT_CONFIRM
+                if tPsF = 360 then tPsKey = ACT_DOWN
+                if tPsF = 370 then tPsKey = ACT_DOWN
+                if tPsF = 390 then tPsKey = ACT_CONFIRM
+                if tPsF = 420 then tPsKey = ACT_RIGHT
+                if tPsF = 435 then tPsKey = ACT_CONFIRM
+            endif
+            ` back to the cards, take it again, and then the same as before
+            if tPsRound = 1
+                if tPsF = 300 then tPsKey = ACT_BACK
+                if tPsF = 350 then tPsKey = ACT_CONFIRM
+                if tPsF = 380 then tPsKey = ACT_RIGHT
+                if tPsF = 395 then tPsKey = ACT_CONFIRM
+                if tPsF = 405 then tPsKey = ACT_DOWN
+                if tPsF = 410 then tPsKey = ACT_DOWN
+                if tPsF = 420 then tPsKey = ACT_CONFIRM
+                if tPsF = 440 then tPsKey = ACT_RIGHT
+                if tPsF = 455 then tPsKey = ACT_CONFIRM
+            endif
+            if tPsRound = 2
+                if tPsF = 300 then tPsKey = ACT_RIGHT
+                if tPsF = 340 then tPsKey = ACT_DOWN
+                if tPsF = 370 then tPsKey = ACT_CONFIRM
+                if tPsF = 400 then tPsKey = ACT_RIGHT
+                if tPsF = 420 then tPsKey = ACT_CONFIRM
+            endif
+
+            ` what to run to: the cards, until the page is up, and back on the cards for a while in round 1
+            tPsOnCards = 0
+            if tPsF < 200 then tPsOnCards = 1
+            if tPsRound = 1
+                if tPsF > 303
+                    if tPsF < 350 then tPsOnCards = 1
+                endif
+            endif
+            if tPsOnCards
+                runto shop_input
+            else
+                if tPsRound = 2
+                    runto frame_move_equip
+                else
+                    runto frame_passive_drop
+                endif
+            endif
+
+            tPsSnap = 0
+            if tPsF = 290 then tPsSnap = 1
+            if tPsRound = 1
+                if tPsF = 340 then tPsSnap = 1
+                if tPsF = 390 then tPsSnap = 1
+                if tPsF = 432 then tPsSnap = 1
+            else
+                if tPsF = 315 then tPsSnap = 1
+                if tPsF = 350 then tPsSnap = 1
+                if tPsF = 385 then tPsSnap = 1
+                if tPsF = 415 then tPsSnap = 1
+            endif
+            if tPsSnap
+                tPsShot = tPsShot + 1
+                tPsName$ = str$(tPsShot)
+                if tPsShot < 10 then tPsName$ = "0" + tPsName$
+                screenshot tPsOut$ + "/" + tPsLang$ + "_ps_" + tPsName$
+            endif
+            ` stop a little after the last answer: the page is only drawn while it goes away
+            tPsStop = 437
+            if tPsRound = 1 then tPsStop = 457
+            if tPsRound = 2 then tPsStop = 422
+            if tPsF >= tPsStop then exit
+        next
+        ` let the screen go, and the board come back
+        tPsKey = -1
+        for tPsW = 0 to 120
+            runto _loop
+        next
+    next
+    ` the tackle box opens an eighth slot, which is a faint dash over the list, and an empty socket on the inventory
+    CARDS(ABILITY_INDEX_MOVE_SLOT).uses = 1
+    for tPsW = 0 to 5
+        runto _loop
+    next
+    screenshot tPsOut$ + "/" + tPsLang$ + "_ps_board"
+
+    ` THE INVENTORY, from the pause menu: the moves, then down to the passives, and along them
+    tPsKey = ACT_PAUSE
+    runto frame_menu_render
+    tPsKey = -1
+    for tPsF = 0 to 60
+        runto frame_menu_render
+    next
+    tPsKey = ACT_DOWN
+    runto frame_menu_render
+    tPsKey = -1
+    for tPsF = 0 to 10
+        runto frame_menu_render
+    next
+    tPsKey = ACT_CONFIRM
+    runto frame_menu_render
+    tPsKey = -1
+    for tPsF = 0 to 90
+        if tPsF = 50 then tPsKey = ACT_DOWN
+        if tPsF = 65 then tPsKey = ACT_RIGHT
+        runto frame_move_equip
+        tPsKey = -1
+        if tPsF = 45
+            screenshot tPsOut$ + "/" + tPsLang$ + "_ps_inv_1"
+        endif
+        if tPsF = 60
+            screenshot tPsOut$ + "/" + tPsLang$ + "_ps_inv_2"
+        endif
+        if tPsF = 80
+            screenshot tPsOut$ + "/" + tPsLang$ + "_ps_inv_3"
+        endif
+    next
+    end
+endtest

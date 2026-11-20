@@ -357,6 +357,289 @@ public partial class FadeMonoGameCommands
     }
 
     /// <summary>
+    /// <para>Adds a range of preference indexes, both ends included, to what every snapshot of a set copies.</para>
+    /// <para>Say which ranges once, before the first <see cref="TakePrefSnapshot">take pref snapshot</see>.</para>
+    /// </summary>
+    /// <remarks>
+    /// A snapshot is a copy of some of the preferences. It is for an undo: a game that saves the game
+    /// in progress into the preferences can take a snapshot after every move, and put an old one back
+    /// with <see cref="RestorePrefSnapshot">restore pref snapshot</see>.
+    ///
+    /// Snapshots come in sets, named by you: each set has its own ranges and its own slots, so an undo
+    /// and a checkpoint, say, never get in each other's way. A name is 1 to 32 of a-z, 0-9 and _.
+    /// The first command that names a set makes it. There can be 16 sets.
+    ///
+    /// Adding a range throws away the set's snapshots that were taken before, since they do not cover
+    /// it. Adding the same range twice does nothing.
+    /// </remarks>
+    /// <example>
+    /// The game in progress is kept from 100 to 199:
+    /// <code>
+    /// pref snapshot range "undo", 100, 199
+    ///
+    /// do
+    ///   sync
+    /// loop
+    /// </code>
+    /// </example>
+    /// <param name="set">The name of the set.</param>
+    /// <param name="first">The first index to copy.</param>
+    /// <param name="last">The last index to copy.</param>
+    /// <seealso cref="TakePrefSnapshot">take pref snapshot</seealso>
+    /// <seealso cref="KeepPrefSnapshots">pref snapshots keep</seealso>
+    [FadeBasicCommand("pref snapshot range")]
+    public static void PrefSnapshotRange(string set, int first, int last)
+    {
+        PrefShots.AddRange(set, first, last);
+    }
+
+    /// <summary>
+    /// <para>Has <see cref="PrefSnapshotsSame">pref snapshots same</see> pass over a range of indexes of a set, both ends included.</para>
+    /// <para>The snapshots still copy those indexes, and still put them back.</para>
+    /// </summary>
+    /// <remarks>
+    /// For numbers that change on their own, without the player doing anything, like where something
+    /// drifting in the background is. Comparing them would make every snapshot look new.
+    /// </remarks>
+    /// <example>
+    /// Where the clouds are is kept with the game, but is not a change to it:
+    /// <code>
+    /// pref snapshot range "undo", 100, 199
+    /// pref snapshot ignore "undo", 150, 159
+    ///
+    /// do
+    ///   sync
+    /// loop
+    /// </code>
+    /// </example>
+    /// <param name="set">The name of the set.</param>
+    /// <param name="first">The first index to pass over.</param>
+    /// <param name="last">The last index to pass over.</param>
+    /// <seealso cref="PrefSnapshotsSame">pref snapshots same</seealso>
+    [FadeBasicCommand("pref snapshot ignore")]
+    public static void PrefSnapshotIgnore(string set, int first, int last)
+    {
+        PrefShots.AddIgnore(set, first, last);
+    }
+
+    /// <summary>
+    /// <para>Keeps a set's snapshots in files, so that they are still there the next time the game runs.</para>
+    /// <para><c>1</c> turns it on, and <c>0</c> turns it off and deletes the set's files.</para>
+    /// </summary>
+    /// <remarks>
+    /// Without this, snapshots are in memory only, and are gone when the game closes.
+    ///
+    /// Turning it on reads the snapshots that were kept before into the slots that are empty. Say the
+    /// set's ranges first: a kept snapshot of other ranges is thrown away. After that, every
+    /// <see cref="TakePrefSnapshot">take pref snapshot</see> writes the snapshot's file too, and
+    /// <see cref="ForgetPrefSnapshot">forget pref snapshot</see> deletes it.
+    ///
+    /// The files are in a folder beside the preferences file, named after it: prefs.json keeps them
+    /// in prefs.prefshots, one file for each snapshot. The engine names every file itself, from the
+    /// set and the slot, so this never reads or writes anything else. Nothing is written while the
+    /// preferences are sandboxed, and <see cref="ClearPrefs">clear prefs</see> deletes the folder.
+    /// </remarks>
+    /// <example>
+    /// An undo that is still there after a restart:
+    /// <code>
+    /// pref snapshot range "undo", 100, 199
+    /// pref snapshots keep "undo", 1
+    /// text 1, 470, 200, 1, "kept from last time: " + str$(pref snapshot exists("undo", 0))
+    ///
+    /// do
+    ///   sync
+    /// loop
+    /// </code>
+    /// </example>
+    /// <param name="set">The name of the set.</param>
+    /// <param name="on"><c>1</c> to keep its snapshots in files, <c>0</c> to stop.</param>
+    /// <seealso cref="PrefSnapshotRange">pref snapshot range</seealso>
+    /// <seealso cref="PrefSnapshotExists">pref snapshot exists</seealso>
+    [FadeBasicCommand("pref snapshots keep")]
+    public static void KeepPrefSnapshots(string set, int on)
+    {
+        PrefShots.Keep(set, on != 0);
+    }
+
+    /// <summary>
+    /// <para>Copies the ranges of a set into one of its slots.</para>
+    /// <para>Whatever the slot held before is replaced.</para>
+    /// </summary>
+    /// <remarks>
+    /// The copy is in memory, and in a file too when the set is kept (<see cref="KeepPrefSnapshots">pref snapshots keep</see>).
+    /// Slots are whole numbers from 0 to 65535, that you choose.
+    /// </remarks>
+    /// <example>
+    /// Take a copy, change a preference, and put the copy back:
+    /// <code>
+    /// pref snapshot range "undo", 100, 199
+    /// set pref 100, 5
+    /// take pref snapshot "undo", 0
+    /// set pref 100, 9
+    /// restore pref snapshot "undo", 0
+    ///
+    /// font 1, "font"
+    /// text 1, 470, 200, 1, "it is " + str$(get pref(100))
+    ///
+    /// do
+    ///   sync
+    /// loop
+    /// </code>
+    /// </example>
+    /// <param name="set">The name of the set.</param>
+    /// <param name="slot">Which slot to copy into.</param>
+    /// <seealso cref="RestorePrefSnapshot">restore pref snapshot</seealso>
+    /// <seealso cref="PrefSnapshotsSame">pref snapshots same</seealso>
+    [FadeBasicCommand("take pref snapshot")]
+    public static void TakePrefSnapshot(string set, int slot)
+    {
+        PrefShots.Take(set, slot);
+    }
+
+    /// <summary>
+    /// <para>Puts the copy in a slot of a set back, so that its ranges read as they did when it was taken.</para>
+    /// <para>Returns <c>1</c> if it did, and <c>0</c> if the slot is empty.</para>
+    /// </summary>
+    /// <remarks>
+    /// A preference in the ranges that was not set when the copy was taken is forgotten. The
+    /// preferences outside the ranges are left alone. The preferences file is written once.
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// pref snapshot range "undo", 100, 199
+    /// take pref snapshot "undo", 0
+    /// set pref 150, 3
+    /// restore pref snapshot "undo", 0
+    ///
+    /// font 1, "font"
+    /// text 1, 470, 200, 1, "set again: " + str$(pref exists(150))
+    ///
+    /// do
+    ///   sync
+    /// loop
+    /// </code>
+    /// </example>
+    /// <param name="set">The name of the set.</param>
+    /// <param name="slot">Which slot to put back.</param>
+    /// <returns><c>1</c> if the slot had a copy, <c>0</c> if not.</returns>
+    /// <seealso cref="TakePrefSnapshot">take pref snapshot</seealso>
+    [FadeBasicCommand("restore pref snapshot")]
+    public static int RestorePrefSnapshot(string set, int slot)
+    {
+        return PrefShots.Restore(set, slot) ? 1 : 0;
+    }
+
+    /// <summary>
+    /// <para>Checks whether two slots of a set hold the same copy.</para>
+    /// <para>Returns <c>1</c> if they do, and <c>0</c> if they differ or either is empty.</para>
+    /// </summary>
+    /// <remarks>
+    /// An undo uses this to tell a move that changed nothing from one that did, so that it does
+    /// not keep two copies of the same thing.
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// pref snapshot range "undo", 100, 199
+    /// take pref snapshot "undo", 0
+    /// take pref snapshot "undo", 1
+    ///
+    /// font 1, "font"
+    /// text 1, 470, 200, 1, "same: " + str$(pref snapshots same("undo", 0, 1))
+    ///
+    /// do
+    ///   sync
+    /// loop
+    /// </code>
+    /// </example>
+    /// <param name="set">The name of the set.</param>
+    /// <param name="slotA">One slot.</param>
+    /// <param name="slotB">The other slot.</param>
+    /// <returns><c>1</c> if they hold the same copy, <c>0</c> if not.</returns>
+    /// <seealso cref="TakePrefSnapshot">take pref snapshot</seealso>
+    [FadeBasicCommand("pref snapshots same")]
+    public static int PrefSnapshotsSame(string set, int slotA, int slotB)
+    {
+        return PrefShots.Same(set, slotA, slotB) ? 1 : 0;
+    }
+
+    /// <summary>
+    /// <para>Checks whether a slot of a set holds a copy.</para>
+    /// <para>Returns <c>1</c> if it does, and <c>0</c> if it is empty.</para>
+    /// </summary>
+    /// <remarks>
+    /// For a set that is kept (<see cref="KeepPrefSnapshots">pref snapshots keep</see>), to see which
+    /// copies came back from the last time the game ran.
+    /// </remarks>
+    /// <example>
+    /// <code>
+    /// pref snapshot range "undo", 100, 199
+    /// take pref snapshot "undo", 3
+    ///
+    /// font 1, "font"
+    /// text 1, 470, 200, 1, "slot 3: " + str$(pref snapshot exists("undo", 3))
+    ///
+    /// do
+    ///   sync
+    /// loop
+    /// </code>
+    /// </example>
+    /// <param name="set">The name of the set.</param>
+    /// <param name="slot">Which slot to look at.</param>
+    /// <returns><c>1</c> if the slot holds a copy, <c>0</c> if not.</returns>
+    /// <seealso cref="TakePrefSnapshot">take pref snapshot</seealso>
+    [FadeBasicCommand("pref snapshot exists")]
+    public static int PrefSnapshotExists(string set, int slot)
+    {
+        return PrefShots.Exists(set, slot) ? 1 : 0;
+    }
+
+    /// <summary>
+    /// <para>Throws away the copy in one slot of a set, and its file if the set is kept.</para>
+    /// </summary>
+    /// <example>
+    /// <code>
+    /// pref snapshot range "undo", 100, 199
+    /// take pref snapshot "undo", 0
+    /// forget pref snapshot "undo", 0
+    ///
+    /// do
+    ///   sync
+    /// loop
+    /// </code>
+    /// </example>
+    /// <param name="set">The name of the set.</param>
+    /// <param name="slot">Which slot to empty.</param>
+    /// <seealso cref="ForgetPrefSnapshots">forget pref snapshots</seealso>
+    [FadeBasicCommand("forget pref snapshot")]
+    public static void ForgetPrefSnapshot(string set, int slot)
+    {
+        PrefShots.Forget(set, slot);
+    }
+
+    /// <summary>
+    /// <para>Throws away every snapshot of a set, and their files if the set is kept. The ranges are kept.</para>
+    /// </summary>
+    /// <example>
+    /// A new game has nothing to undo:
+    /// <code>
+    /// pref snapshot range "undo", 100, 199
+    /// take pref snapshot "undo", 0
+    /// forget pref snapshots "undo"
+    ///
+    /// do
+    ///   sync
+    /// loop
+    /// </code>
+    /// </example>
+    /// <param name="set">The name of the set.</param>
+    /// <seealso cref="ForgetPrefSnapshot">forget pref snapshot</seealso>
+    [FadeBasicCommand("forget pref snapshots")]
+    public static void ForgetPrefSnapshots(string set)
+    {
+        PrefShots.ForgetAll(set);
+    }
+
+    /// <summary>
     /// <para>Returns the next preference index that is not taken, without taking it.</para>
     /// <para>That is one more than the highest index that has a number saved under it.</para>
     /// </summary>

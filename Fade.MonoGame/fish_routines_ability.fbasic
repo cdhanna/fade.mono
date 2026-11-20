@@ -730,7 +730,8 @@ handle_ability_instant_effect:
             PENDING_BOARD_EXPANSIONS = PENDING_BOARD_EXPANSIONS + 1
         endcase
         case ABILITY_INDEX_MOVE_SLOT
-            ` the new slot is empty, and the next move that gets picked goes straight into it
+            ` the new slot is empty, and the next move that gets picked goes straight into it. it opens a slot for a
+            ` passive too, but that one needs nothing done: getPassiveSlots counts the times that this was taken.
             if MOVE_SLOTS_OPEN < MOVE_SLOT_COUNT then MOVE_SLOTS_OPEN = MOVE_SLOTS_OPEN + 1
         endcase
         case ABILITY_INDEX_SHOW_TIME
@@ -985,7 +986,7 @@ handle_ability_selection:
     showInfoBorder(ABILITY_CURSOR, 1)
 
     ` the hint at the bottom of the screen explains the keys for this screen instead
-    set text INFO_HINT_TEXT_ID, loc$("ability.hint.take")
+    undoUpgradeHint() `with the undo key, while a move can be taken back. see THE UPGRADE SCREEN in fish_headers_undo.
     hintMode(0)
     order text INFO_HINT_TEXT_ID, ORDER_ABILITY_TEXT
 
@@ -1048,6 +1049,14 @@ handle_ability_selection:
         endif
 
         gosub shop_input
+
+        ` undo, before anything is picked: the screen goes, taking nothing, and the move that won the round is taken
+        ` back. see THE UPGRADE SCREEN in fish_headers_undo.
+        upUndoAsk = undoFromUpgrade()
+        if upUndoAsk
+            gosub upgrade_undo_close
+            exit
+        endif
 
         ` allow left/right input
         dir = 0
@@ -1296,6 +1305,43 @@ handle_ability_selection:
             endif
         endif
 
+        ` GOING BACK (fish_headers): a passive with every passive slot full, or a move with every button full, opens its
+        ` page before the card is taken, so that the player can still go back to the cards from there. when they do,
+        ` nothing was taken, and the screen stays up. when they are done, the page has already given them the card.
+        upRoomPage = 0
+        if upgradePicked
+            if UPGRADE_SKIP_SELECTED = 0
+                upRoomCard = ABILITY_CHOICES(ABILITY_SELECTION_INDEX).abilityIndex
+                if bookTaken >= 0 then upRoomCard = bookTaken
+                if CARDS(upRoomCard).abilityType = ABILITY_TYPE_PASSIVE
+                    upRoomNeeds = passiveNeedsRoom(upRoomCard)
+                    if upRoomNeeds then upRoomPage = 1
+                endif
+                if CARDS(upRoomCard).abilityType = ABILITY_TYPE_MOVE
+                    upRoomNeeds = moveNeedsRoom()
+                    if upRoomNeeds then upRoomPage = 2
+                endif
+            endif
+        endif
+        if upRoomPage > 0
+            selectedAbilityIndex = upRoomCard
+            hide text UPGRADE_SKIP_TEXT_ID `the page has its bubbles where these lines are
+            hide text UPGRADE_REROLL_TEXT_ID
+            hide text UPGRADE_DROP_TEXT_ID
+            shopShow(0)
+            if upRoomPage = 1
+                gosub handle_passive_full
+            else
+                gosub handle_move_equip
+            endif
+            if ROOM_BACK
+                shopShow(1)
+                upgradePicked = 0
+                upRoomPage = 0
+                bookTaken = -1
+            endif
+        endif
+
         if upgradePicked
             
             ` add the passive. when the line that takes nothing was picked, there is nothing to add,
@@ -1309,8 +1355,12 @@ handle_ability_selection:
                 ` write down what was picked, and on which move, for the table of high scores
                 logUpgrade(selectedAbilityIndex)
 
-                ` the bubble that the pick uses pops, on the card, before anything else. see THE PIPS.
-                if bookTaken < 0
+                ` the bubble that the pick uses pops, on the card, before anything else. see THE PIPS. not after a page
+                ` that made room: the cards went away for it.
+                upPops = 0
+                if bookTaken < 0 then upPops = 1
+                if upRoomPage > 0 then upPops = 0
+                if upPops
                     if CARD_BUBBLES
                         gosub card_bubble_pick
                     else
@@ -1340,8 +1390,12 @@ handle_ability_selection:
 
                 ` when it is a passive, all we need to do is add it the bindings
                 ` grantPassive is in fish_routines_save, because loading a saved game gives the passives back the same way
+                ` with every passive slot full, the passive inventory comes up to make room. see PASSIVE SLOTS in
+                ` fish_headers, and fish_routines_drop.
                 case ABILITY_TYPE_PASSIVE
-                    grantPassive(selectedAbilityIndex)
+                    if upRoomPage = 0
+                        grantPassive(selectedAbilityIndex)
+                    endif
                 endcase
 
                 ` when it is an instant, go handle it elsewhere, because it is a big old select statement itself...
@@ -1350,13 +1404,12 @@ handle_ability_selection:
                     gosub handle_ability_instant_effect
                 endcase
 
-                ` a move has to be put in a slot, and the player picks which. see fish_routines_equip.
+                ` a move has to be put in a slot. with one that is empty, it goes straight in; with none, the player
+                ` picked which already, on the page above. see fish_routines_equip.
                 case ABILITY_TYPE_MOVE
-                    hide text UPGRADE_SKIP_TEXT_ID `the page that comes next has rows where these lines are
-                    hide text UPGRADE_REROLL_TEXT_ID
-                    hide text UPGRADE_DROP_TEXT_ID
-                    shopShow(0)
-                    gosub handle_move_equip
+                    if upRoomPage = 0
+                        gosub handle_move_equip
+                    endif
                 endcase
             endselect
 
@@ -1409,6 +1462,57 @@ handle_ability_selection:
         sync
     loop
 
+return
+
+
+` an undo on the upgrade screen, before anything was picked. the cards go up and away, as when nothing is taken, the
+` screen fades, and the copy from before the move that won the round is put back. a redo brings the screen up again.
+` see THE UPGRADE SCREEN in fish_headers_undo.
+upgrade_undo_close:
+    if CARD_BUBBLES
+        cbLeaveLines = 1
+        gosub card_bubble_leave_all
+    endif
+    create basic tween INFO_FADE_TWEEN_ID, 1, 0, 400, 0
+    while is tween done(INFO_FADE_TWEEN_ID) < 1
+        gosub frame_ability_selection
+        sync
+    endwhile
+    hide sprite UPGRADE_COMPOSITE_SPRITE
+    hide text UPGRADE_SKIP_TEXT_ID
+    hide text UPGRADE_REROLL_TEXT_ID
+    hide text UPGRADE_DROP_TEXT_ID
+    UPGRADE_SKIP_SELECTED = 0
+    CB_CARDS_UP = 0
+    guideOff()
+    create basic tween INFO_FADE_TWEEN_ID, 0, 0, 1, 0
+    create basic tween ABILITY_SELECT_LABEL_FADE_TWEEN_ID, 0, 0, 1, 0
+    for i = 0 to choiceCount
+        create basic tween ABILITY_CHOICES(i).sizeTweenId, 0, 0, 1, 0
+    next
+    showInfoBorder(ABILITY_CURSOR, 0)
+    gosub frame_ability_selection
+
+    ` hand the hint back to the game
+    set text INFO_HINT_TEXT_ID, GAME_HINT$
+    reset text render target INFO_HINT_TEXT_ID
+    hintMode(1)
+    order text INFO_HINT_TEXT_ID, ORDER_HUD_TEXT
+    set text alpha INFO_HINT_TEXT_ID, 140
+
+    ` the upgrade screen's stretch of the steam timeline ends with nothing picked
+    if DEMO_MODE = 0
+        end steam timeline range STEAM_RANGE_UPGRADE
+    endif
+    gosub round_cue_end
+
+    ` and the move that won the round is taken back. the main loop counts the keys again on this frame, so it is
+    ` told that they were counted.
+    UNDO_KEYS_READ = 1
+    UNDO_WANT = 0
+    UNDO_GO_TO = UNDO_AT - 1
+    if UNDO_GO_TO < UNDO_OLDEST then UNDO_GO_TO = UNDO_OLDEST
+    gosub undo_go
 return
 
 
