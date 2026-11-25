@@ -55,6 +55,22 @@ float4 Trail3;
 #define TRAIL_BRIGHT 0.5
 #define TRAIL_WIDE 0.34
 
+// THE SPARKLES. the cells of a walk that is on its way to being a song glow the way that a hint makes them
+// glow, so that the two are seen to be the same. see fish_headers_coralsteps. Spark0 to Spark4 are the middles
+// of ten cells, in pixels, two in each, and SparkPow0 to SparkPow2 are how lit each one is, from 0 to 1.
+// SparkPow2.z is how lit the cell under the cursor is, and SparkPow2.w is 1 while they are fizzling away.
+// SparkCursor is where the cursor is drawn (xy), how far from the middle of a cell its glow reaches (z), and
+// how strongly a lit cell glows (w).
+float4 Spark0;
+float4 Spark1;
+float4 Spark2;
+float4 Spark3;
+float4 Spark4;
+float4 SparkPow0;
+float4 SparkPow1;
+float4 SparkPow2;
+float4 SparkCursor;
+
 // where the coral is, so that the specks of a hint can glow more over it. against the rock they are
 // hard to see otherwise. this is the same picture that CoralEffect.fx is given: a square for every cell
 // of the board that has coral on it. Board is where the board is: xy is its top left corner, in pixels,
@@ -78,6 +94,13 @@ float2 Cells;
 // how much brighter a speck gets when it is right where the thing is. a speck is 0.22 of this color
 // to start with, so 2.5 makes it about twelve times as bright.
 #define GLOW_SPECKS 2.5
+
+// THE STREAM of THE SPARKLES: how fast its specks run along the walk, in pixels a second, how far apart they are
+// along each of its three lanes, how far to either side of the line they can be, in pixels, and how bright they are
+#define STREAM_SPEED 14.0
+#define STREAM_GAP 7.0
+#define STREAM_WIDE 4.0
+#define STREAM_BRIGHT 0.9
 
 #define SnowColor   float3(0.620, 0.780, 0.820)
 
@@ -188,6 +211,88 @@ float trail(float2 px)
 	return most * TRAIL_BRIGHT;
 }
 
+// how lit this pixel is by one cell of THE SPARKLES: a square, the shape of a cell, the same as glowAt
+float sparkCell(float2 px, float2 at, float p)
+{
+	float2 off = abs(px - at);
+	float dist = max(off.x, off.y);
+	float edge = max(SparkCursor.z, 1.0);
+	return (1.0 - smoothstep(edge * 0.8, edge, dist)) * p;
+}
+
+// THE STREAM of THE SPARKLES: specks that run along the line through the middles of the lit cells, from where the
+// walk started to the cursor, so that the path itself can be seen (Chris, 2026-11-21: it should be clear that a path
+// has been made). each piece of the line, from a cell to the next, is worked out on its own. `along` is how far along
+// the whole line the piece starts, so the specks run on from one piece into the next without a jump. a step around
+// the edge of the board, in a zen game, has no specks.
+float streamPiece(float2 px, float2 a, float2 b, float pa, float pb, inout float along)
+{
+	float2 ab = b - a;
+	float len = length(ab);
+	float from = along;
+	along += len;
+	float step1 = max(SparkCursor.z, 1.0) * 2.0;
+	if (len < 0.5 || len > step1 * 1.5 || pa + pb <= 0.0)
+		return 0.0;
+	float2 dir = ab / len;
+	float2 rel = px + 0.5 - a;
+	float t = dot(rel, dir);
+	float side = dir.x * rel.y - dir.y * rel.x;
+	if (t < 0.0 || t > len || abs(side) > STREAM_WIDE + 2.0)
+		return 0.0;
+
+	// a few lanes of specks, each a little faster than the last. a speck has a slot of the lane of its own, and a
+	// place in it, and a way to one side of the line, that are its own. it glides from pixel to pixel.
+	float most = 0.0;
+	for (int lane = 0; lane < 3; lane++)
+	{
+		float u = from + t - Time * STREAM_SPEED * (1.0 + 0.3 * lane) - lane * 2.7;
+		float k = floor(u / STREAM_GAP);
+		float2 seed = float2(k, lane * 37.0 + 5.0);
+		float mid = k * STREAM_GAP + STREAM_GAP * (0.3 + 0.4 * hash(seed));
+		float off = (hash(seed + 11.0) - 0.5) * 2.0 * STREAM_WIDE * (0.4 + 0.6 * lane / 2.0);
+		float hit = saturate(1.0 - abs(u - mid)) * saturate(1.0 - abs(side - off));
+		most = max(most, hit * (0.55 + 0.45 * hash(seed + 23.0)));
+	}
+	return most * lerp(pa, pb, t / len);
+}
+
+float stream(float2 px)
+{
+	float along = 0.0;
+	float most = streamPiece(px, Spark0.xy, Spark0.zw, SparkPow0.x, SparkPow0.y, along);
+	most = max(most, streamPiece(px, Spark0.zw, Spark1.xy, SparkPow0.y, SparkPow0.z, along));
+	most = max(most, streamPiece(px, Spark1.xy, Spark1.zw, SparkPow0.z, SparkPow0.w, along));
+	most = max(most, streamPiece(px, Spark1.zw, Spark2.xy, SparkPow0.w, SparkPow1.x, along));
+	most = max(most, streamPiece(px, Spark2.xy, Spark2.zw, SparkPow1.x, SparkPow1.y, along));
+	most = max(most, streamPiece(px, Spark2.zw, Spark3.xy, SparkPow1.y, SparkPow1.z, along));
+	most = max(most, streamPiece(px, Spark3.xy, Spark3.zw, SparkPow1.z, SparkPow1.w, along));
+	most = max(most, streamPiece(px, Spark3.zw, Spark4.xy, SparkPow1.w, SparkPow2.x, along));
+	most = max(most, streamPiece(px, Spark4.xy, Spark4.zw, SparkPow2.x, SparkPow2.y, along));
+	// while they fizzle away, the specks flicker out, the same as the glow
+	float crackle = step(hash(floor(px / 3.0) + floor(Time * 14.0) * 1.7), 0.15 + 0.85 * most);
+	return most * lerp(1.0, crackle, SparkPow2.w) * SparkCursor.w;
+}
+
+// how lit this pixel is by THE SPARKLES, as strong as the glow of a hint is. while they fizzle away, more and
+// more of the little patches of them go dark, and flicker, as they fade.
+float sparkles(float2 px)
+{
+	float most = sparkCell(px, Spark0.xy, SparkPow0.x);
+	most = max(most, sparkCell(px, Spark0.zw, SparkPow0.y));
+	most = max(most, sparkCell(px, Spark1.xy, SparkPow0.z));
+	most = max(most, sparkCell(px, Spark1.zw, SparkPow0.w));
+	most = max(most, sparkCell(px, Spark2.xy, SparkPow1.x));
+	most = max(most, sparkCell(px, Spark2.zw, SparkPow1.y));
+	most = max(most, sparkCell(px, Spark3.xy, SparkPow1.z));
+	most = max(most, sparkCell(px, Spark3.zw, SparkPow1.w));
+	most = max(most, sparkCell(px, Spark4.xy, SparkPow2.x));
+	most = max(most, sparkCell(px, Spark4.zw, SparkPow2.y));
+	most = max(most, sparkCell(px, SparkCursor.xy, SparkPow2.z));
+	float crackle = step(hash(floor(px / 3.0) + floor(Time * 14.0) * 1.7), 0.15 + 0.85 * most);
+	return most * lerp(1.0, crackle, SparkPow2.w) * SparkCursor.w;
+}
+
 // 1 if the cell of the board that this pixel is in has coral on it, and less while the coral is growing in
 float coralUnder(float2 px)
 {
@@ -218,8 +323,22 @@ float4 MainPS(float2 uv : TEXCOORD0) : COLOR0
 	// they are whiter as well as brighter.
 	float glow = glowAt(px);
 
-	// and it brings out a few more of its own, only where it is. they drift the way that it is going.
-	specks += snow(px - Flow, 11.0, float2(0.5, 1.0), 300.0, 0.4, 1.0) * saturate(glow) * 0.6;
+	// and so do the specks of a walk that is on its way to being a song, the same way. see THE SPARKLES.
+	// a lit cell glows the way that a hint does as it passes, more softly. and since the specks that drift
+	// through it come and go, it keeps a few faint ones of its own that stay where they are and breathe
+	// slowly, so the whole of the trail shows for as long as the walk lasts (Chris, 2026-11-21: softer,
+	// and they should stick around for the full trail; a busy scatter of them was too much)
+	// the specks of its own flow along the walk, from where it started to the cursor, and round its corners
+	// (Chris, 2026-11-21: they should look to flow along the path)
+	float spark = sparkles(px);
+	float hint = glow;
+	glow += spark;
+	float streamed = stream(px);
+	bright += streamed * STREAM_BRIGHT;
+	glow += streamed;
+
+	// and the hint brings out a few more of its own, only where it is. they drift the way that it is going.
+	specks += snow(px - Flow, 11.0, float2(0.5, 1.0), 300.0, 0.4, 1.0) * saturate(hint) * 0.6;
 	bright += specks * glow * GLOW_SPECKS * (1.0 + GLOW_OVER_CORAL * coralUnder(px));
 
 	// with the "listen" card, the thing leaves a trail of light behind it, along the path that it took.

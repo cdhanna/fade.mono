@@ -153,7 +153,7 @@ load_textures:
     ` fish 11 to 15. see THE QUEST KINDS in fish_headers_quests.
     texture free texture id(TEX_KRILL), "Fish/Textures/Quests/Krill"
     texture free texture id(TEX_SEAWEED), "Fish/Textures/Quests/Seaweed"
-    texture free texture id(TEX_SAND_DOLLAR), "Fish/Textures/Quests/SandDollar"
+    texture free texture id(TEX_SAND_DOLLAR), "Fish/Textures/Art32/Rock_b" `the rock of a lesson, in the number of the sand dollar, which no quest has now. see A WHOLE BOARD in fish_headers_lesson.
     texture free texture id(TEX_TURTLE), "Fish/Textures/Quests/Turtle"
     texture free texture id(TEX_GLASS_FISH), "Fish/Textures/Quests/GlassFish"
     QUEST_SOLID_FROM = TEX_SEAWEED
@@ -183,7 +183,7 @@ load_textures:
     FISH_COLORS(getFishColorIndex(TEX_BOTTLE)) = rgb(150, 220, 180)
     FISH_COLORS(getFishColorIndex(TEX_KRILL)) = rgb(255, 150, 130)
     FISH_COLORS(getFishColorIndex(TEX_SEAWEED)) = rgb(90, 200, 110)
-    FISH_COLORS(getFishColorIndex(TEX_SAND_DOLLAR)) = rgb(240, 225, 170)
+    FISH_COLORS(getFishColorIndex(TEX_SAND_DOLLAR)) = rgb(128, 137, 152) `the rock`
     FISH_COLORS(getFishColorIndex(TEX_TURTLE)) = rgb(90, 180, 110)
     FISH_COLORS(getFishColorIndex(TEX_GLASS_FISH)) = rgb(200, 225, 240)
     FISH_COLORS(getFishColorIndex(TEX_DIVER)) = rgb(245, 196, 62)
@@ -310,6 +310,13 @@ load_textures:
     texture reserve texture id(CARDS(ABILITY_INDEX_MOVE_SHUFFLE).artTexId), "Fish/Textures/Cards/shuffle"
     texture reserve texture id(CARDS(ABILITY_INDEX_MOVE_BIG_SWAP).artTexId), "Fish/Textures/Cards/big_swap"
     texture reserve texture id(CARDS(ABILITY_INDEX_MOVE_HOPPER).artTexId), "Fish/Textures/Cards/hopper"
+    ` see FOUR MORE CARDS in fish_headers_fourcards
+    texture reserve texture id(CARDS(ABILITY_INDEX_MOVE_DIAGONAL).artTexId), "Fish/Textures/Cards/diagonal"
+    texture reserve texture id(CARDS(ABILITY_INDEX_MOVE_VANISH).artTexId), "Fish/Textures/Cards/vanish"
+    texture reserve texture id(CARDS(ABILITY_INDEX_MOVE_REWIND).artTexId), "Fish/Textures/Cards/rewind"
+    texture reserve texture id(CARDS(ABILITY_INDEX_STREAK_DELAY).artTexId), "Fish/Textures/Cards/streak_delay"
+    texture reserve texture id(CARDS(ABILITY_INDEX_MOVE_EASY_PLAY).artTexId), "Fish/Textures/Cards/easy_play"
+    texture reserve texture id(CARDS(ABILITY_INDEX_MOVE_SNATCH).artTexId), "Fish/Textures/Cards/snatch"
 
 return
 
@@ -453,7 +460,7 @@ setup_score:
     PROGRESS_BARS(0) = SCORE_BAR
 
     ` the part of the bar that points charge up in, before the bar takes them in, and the bar that fills
-    ` toward more multiplier, on top of the full one. see THE CHARGE in fish_headers_charge, and OVERFLOW in fish_headers.
+    ` toward bars that knock moves off, on top of the full one. see THE CHARGE in fish_headers_charge, and OVERFLOW in fish_headers.
     gosub setup_charge
 
     ` global SCORE_SLIDE_BACKDROP_SPRITE
@@ -642,6 +649,7 @@ update_frame:
     TITLE_BAR_W = SCORE_SIZE.x
     gosub frame_round_title `the title of the round bar says how far the round has got. see THE TITLE in fish_headers_cardbubble.
     gosub frame_round_cue `the round bar says that the round is done. see THE CUE in fish_headers_cardbubble.
+    gosub frame_party `the fish cheer in a wave, and fireworks go off. after the cue, which says when it is over. see fish_headers_party.
     gosub frame_combo_label `the count of what is landing, under the bar. see fish_headers_combolabel.
     perf lap 15
     gosub frame_free_moves
@@ -665,6 +673,7 @@ update_frame:
     cursorShowStep() `the cursor pops in after a board, and fades in info mode. see fish_headers_cursorshow.
     gosub frame_spot `the list of what is on the board, in info mode. see fish_headers_spot.
     rotateDrawBox() `the outline of the box of a "rotate". see fish_headers_fast.
+    diagonalLean() `the cursor leaning while a "diagonal" waits. see fish_headers_fourcards.
     perf lap 21
     gosub frame_hints
     gosub frame_guide `the angler, as the guide of the first dive. see fish_headers_guide.
@@ -991,6 +1000,22 @@ frame_fish_fx:
             SCHOOL_SHOWN#(i) = SCHOOL_SHOWN#(i) + (schoolFxWant# - SCHOOL_SHOWN#(i)) * SCHOOL_TURN_STEP#
         endif
         yaw# = yaw# + SCHOOL_SHOWN#(i) * 3.14159
+
+        ` a rock is made up by a shader of its own, from the number of its cell. see ROCKS ARE MADE UP in fish_headers_lesson.
+        rockHere = 0
+        if c.value = TEX_SAND_DOLLAR
+            if ROCK_FX_ID > 0 then rockHere = 1
+        endif
+        if rockHere <> CELL_ROCK_FX(i)
+            CELL_ROCK_FX(i) = rockHere
+            if rockHere
+                set sprite effect c.spriteId, ROCK_FX_ID
+            else
+                set sprite effect c.spriteId, FISH_FX_ID
+            endif
+        endif
+        if rockHere then stackShown# = i + 1
+
         set sprite all texcoord1 c.spriteId, pitch#, yaw#, stackShown#, fishSize#
 
         ` the fish goes to its place in the QR code, and gets smaller. see TUNA in fish_headers.
@@ -1284,8 +1309,13 @@ frame_score:
         create basic tween SCORE_BAR.progressTweenId, tweenVal(SCORE_BAR.progressTweenId), 1, 90, 0
     endif
 
-    ` the points past the end of a full bar go toward more multiplier. see OVERFLOW in fish_headers.
+    ` the points past the end of a full bar go toward bars that knock moves off. see OVERFLOW in fish_headers.
     stepOverflow()
+
+    ` every bar of the overflow is a bar of its own, and pushes the rest down. once the round is all in, the won ones
+    ` shoot to the count of the moves. see THE STACK and THE PAYBACK in fish_headers_party.
+    stackStep()
+    payStep()
 
     ` the points that have landed charge up, until the bar takes them in. see THE CHARGE in fish_headers_charge.
     stepCharge()
@@ -1308,9 +1338,29 @@ frame_score:
             ` the last round of the Steam demo has no upgrade screen. the bar stays full, and
             ` handle_steam_demo_over brings up its page. see THE STEAM DEMO in fish_headers_steamdemo.
             roundDemoOver = steamDemoStops()
+
+            ` THE PAYBACK: first, the won bars of the overflow shoot to the count of the moves, and the party starts.
+            ` the fish only dance when the upgrade screen is coming, because the board is only still then.
+            ` see fish_headers_party.
+            partyWave = 1
+            if roundWasLast then partyWave = 0
+            if roundDemoOver then partyWave = 0
+            if GAME_ZEN then partyWave = 0
+            partyOath = fastOath()
+            if partyOath then partyWave = 0
+            if DEMO_MODE then partyWave = 0
+            partyBusy = payHolds(partyWave)
+            if partyBusy
+                ` while it waits, none of the three below happens: this says "the demo is over", which the first
+                ` one is kept from saying, and the other two need it not to be
+                roundWasLast = 0
+                roundDemoOver = 1
+            endif
             if roundWasLast = 0 and roundDemoOver
-                STEAM_DEMO_OVER = 1
-                SCORE_BAR_HOLD = 2
+                if partyBusy = 0
+                    STEAM_DEMO_OVER = 1
+                    SCORE_BAR_HOLD = 2
+                endif
             endif
             if roundWasLast
                 ` that was the last round, so the game is over. handle_game_end, in fish_routines_menu, says so.
@@ -1429,14 +1479,25 @@ frame_score:
             barPunchUp = 0
         endif
 
+        ` the bars of the overflow push it down. see THE STACK in fish_headers_party.
+        barTopY = bar.pos.y + STACK_MAIN_DY
+
         ` the empty part of the bar pulses as it gets near full
         barBackTall# = bar.size.y * barStretch#
         size sprite bar.backgroundSpriteId, bar.size.x, barBackTall#
-        position sprite bar.backgroundSpriteId, bar.pos.x + barShakeX, bar.pos.y + barShakeY - (barBackTall# - bar.size.y) / 2
-        barShadowDraw(bar.shadowLeftId, bar.shadowBottomId, bar.pos.x + barShakeX, bar.pos.y + barShakeY - (barBackTall# - bar.size.y) / 2, bar.size.x, barBackTall#)
+        position sprite bar.backgroundSpriteId, bar.pos.x + barShakeX, barTopY + barShakeY - (barBackTall# - bar.size.y) / 2
+        barShadowDraw(bar.shadowLeftId, bar.shadowBottomId, bar.pos.x + barShakeX, barTopY + barShakeY - (barBackTall# - bar.size.y) / 2, bar.size.x, barBackTall#)
         color sprite bar.backgroundSpriteId, chargeBackColor(barFill#)
 
-        barMidY# = bar.pos.y + bar.size.y / 2 + barShakeY
+        ` and the numbers under it, and the label under those, which goes by where they are
+        if STACK_MAIN_DY <> STACK_NUM_DY
+            STACK_NUM_DY = STACK_MAIN_DY
+            barNumY = barTopY + bar.size.y
+            barNumY = barNumY - 2
+            set text position bar.textNumId, bar.pos.x + bar.size.x, barNumY
+        endif
+
+        barMidY# = barTopY + bar.size.y / 2 + barShakeY
         barFillTall# = bar.size.y - 2
         barFrontTall# = barFillTall# * barStretch# + barPunchUp * 2
         size sprite bar.foregroundSpriteId, bankWidth#, barFrontTall#
@@ -1447,7 +1508,7 @@ frame_score:
         chargeDrawSegment(bar.pos.x + 1 + bankWidth# + barShakeX, chargeWidth#, barMidY#, chargeSegTall#, chargeLift#)
 
         ` the glint that runs to the end of the bar, and then is its front as it takes a charge in
-        chargeDrawGlint(bar.pos.x + 1 + barShakeX, bar.pos.x + 1 + bankWidth# + barShakeX, bar.pos.y + 1 + barShakeY)
+        chargeDrawGlint(bar.pos.x + 1 + barShakeX, bar.pos.x + 1 + bankWidth# + barShakeX, barTopY + 1 + barShakeY)
 
         span = bar.endVal - bar.startVal
         ` a bar that is being held full says that it is full, and not how far past the end the score went
@@ -1480,10 +1541,14 @@ frame_score:
         ` the number of the charge rides the end of it, clear of these numbers
         chargeStepText(bar.pos.x + 1 + scoreWidth#, bar.pos.x + bar.size.x - BAR_LABEL_WIDE# - 6)
 
-        ` the overflow is drawn over the full bar, and shakes and stretches along with it. see THE OVERFLOW
+        ` the overflow is a bar of its own, on top of the stack, where the round bar was, and the ones that were won are
+        ` under it. they shake and stretch along with the round bar. see THE STACK in fish_headers_party, and THE OVERFLOW
         ` GETS THE SAME in fish_headers_charge.
+        stackDraw(bar.pos.x, bar.size.x, barShakeX, barShakeY)
         overWidth# = (bar.size.x - 2.0) * OVERFLOW_FILL#
-        chargeDrawOverflow(bar.pos.x + 1 + barShakeX, overWidth#, barMidY#, barFillTall# * barStretch# + overPunchUp * 2)
+        overMidY# = bar.pos.y + bar.size.y / 2 + barShakeY
+        CHARGE_OVER_KEEP# = STACK_TOP_A#
+        chargeDrawOverflow(bar.pos.x + 1 + barShakeX, overWidth#, overMidY#, barFillTall# * barStretch# + overPunchUp * 2)
     next
 
 
@@ -1825,7 +1890,9 @@ handle_combos:
             if COMBO_GROUPS_STALE
                 comboCountGroups(groupId)
             endif
-            if COMBO_GROUP_SIZE(g) < requiredComboCount
+            ` (a pair that an easy play made is big enough. see EASY PLAY in fish_headers_fourcards.)
+            groupNeedSize = easyPlayNeed(g, requiredComboCount)
+            if COMBO_GROUP_SIZE(g) < groupNeedSize
                 if COMBO_GROUP_FORCED(g) = 0 then groupIdle = 1
             endif
         endif
@@ -1870,8 +1937,10 @@ handle_combos:
         next
 
         ` a group with a fish on coral in it has to be bigger to pop. a forced pop goes whatever its size.
-        comboNeed = requiredComboCount
-        if comboOnCoral then comboNeed = requiredComboCount + CORAL_GROUP_EXTRA
+        ` and a group that an easy play put a fish into needs only a pair. see EASY PLAY in fish_headers_fourcards.
+        comboNeedBase = easyPlayNeed(g, requiredComboCount)
+        comboNeed = comboNeedBase
+        if comboOnCoral then comboNeed = comboNeedBase + CORAL_GROUP_EXTRA
         comboCount = comboWhole
         if comboForced then comboCount = comboWhole + 99
 
@@ -1879,7 +1948,7 @@ handle_combos:
         ` whether it pops does not matter. see A SWAP THAT MAKES A MATCH in fish_routines_glow.
         if comboForced = 0
             if comboSwapped
-                if comboWhole >= requiredComboCount
+                if comboWhole >= comboNeedBase
                     GLOW_SWAP_VALID = 1
                     SCHOOL_SWAP_VALID = 1
                     if comboCarried then SCHOOL_CARRIED_MATCHED = 1
@@ -1890,7 +1959,7 @@ handle_combos:
         ` a group that the last swap put together, which only the coral kept from popping. the multiplier
         ` does not hold that swap against the player. see CORAL in fish_headers.
         if comboCount < comboNeed
-            if comboWhole >= requiredComboCount
+            if comboWhole >= comboNeedBase
                 if comboSwapped then CORAL_HELD_GROUPS = CORAL_HELD_GROUPS + 1
             endif
         endif
@@ -1935,6 +2004,10 @@ handle_combos:
         ` the belly up fish of the waste bucket score more
         groupBonus = 1
         if groupForce = FORCE_BUCKET then groupBonus = WASTE_BUCKET_BONUS
+        ` a forced group pays the same for every fish, and does not climb the way that a group that matched does.
+        ` see FORCED POPS PAY FLAT in fish_headers.
+        groupFlat = 0
+        if comboForced then groupFlat = FORCED_POINTS_PER_FISH
 
         ` a rainbow fish beside a group sends a pulse into one of its cells once its fish are gone, and the
         ` fish that ends up there is a rainbow fish. see AND THEY BREED in fish_headers_rainbow.
@@ -2056,6 +2129,7 @@ handle_combos:
                 while singLeft > 0
                     singLeft = singLeft - 1
                     scoreAdd += 10
+                    if groupFlat then scoreAdd = groupFlat
                     singPoints = singPoints + scoreAdd * SCORE_MULTIPLIER * SCHOOL_STAKES * CORAL_SCORE_BONUS
                 endwhile
 
@@ -2166,6 +2240,7 @@ handle_combos:
                     y = getCellY(cell.coord.y)
                 }
                 scoreAdd += 10
+                if groupFlat then scoreAdd = groupFlat
                 scorePoints = scoreAdd * SCORE_MULTIPLIER * SCHOOL_STAKES * groupBonus * coralScore `see THE MULTIPLIER in fish_headers
                 ` this one is gone by the time the next fish of the stack pops, so that each of them
                 ` gets a text of its own to be read
@@ -2232,6 +2307,10 @@ handle_combos:
             create basic tween SHAKE_TWEEN_ID, 0, SHAKE_POP_AMOUNT#, 350, ghostWait
             set tween type SHAKE_TWEEN_ID, 1
             set screen shake bounce .5
+            ` a bomb shakes it much harder. see THE IMPACT WAVE in fish_headers_fourcards.
+            if groupForce = FORCE_BOMB
+                impactShake(ghostWait)
+            endif
 
             ` spawn score text
             txtPos as vec = {
@@ -2239,6 +2318,7 @@ handle_combos:
                 y = getCellY(cell.coord.y)
             }
             scoreAdd += 10
+            if groupFlat then scoreAdd = groupFlat
             ` a rainbow fish is worth more. see THE RAINBOW FISH in fish_headers_rainbow.
             cellRainbow = rainbowFishScore(i - 1)
             cellWorth = scoreAdd + cellRainbow
@@ -2326,6 +2406,8 @@ handle_combos:
     for i = 0 to CELL_COUNT - 1
         CELLS(i).comboForce = 0
     next
+    ` and the pairs of an easy play have had their look. see EASY PLAY in fish_headers_fourcards.
+    easyPlayLookDone()
 
     ` the glow steps for the swap that led to this look, if it made a match. see fish_headers_glow.
     glowJudgeSwap()
@@ -2386,6 +2468,7 @@ handle_combos:
         REQUEST_COMBO_CHECK = 0
         SEABED_COMBO = 0
         RAINBOW_NO_BREED = 0 `the board has settled, so groups bring rainbow fish again. see fish_headers_rainbow.
+        RAINBOW_HOME_CELL = -1 `and the swap that set these pops off is over. see THE HOME OF A NEW ONE.
         KNOWN_FILL_VALUE = 0 `a "known fill" swap that popped nothing has nothing to fill
         TUTORIAL_SCORE_HOLD = 0 `the fish that brought the bar of the round in have all popped, so the next ones score
 
@@ -2427,6 +2510,8 @@ handle_combos:
                 if CELLS(i + CELL_COLUMN_COUNT).comboBlownUp then nextToPop = 1
             endif
 
+            ` and only a fish with no stack yet. see STACKS in fish_headers.
+            if c.stack >= CONTAGIOUS_SMILE_DEPTH then nextToPop = 0
             if nextToPop
                 tryStackFish(i, getContagiousSmileChance(), 150, ABILITY_INDEX_CONTAGIOUS_SMILE)
             endif
@@ -2556,7 +2641,7 @@ handle_combos:
                 ` tutorial, which has gaps in it: the new fish comes in where the old one was.
                 if TUTORIAL_BOARD = 0 then emptyCount = emptyCount + 1
                 if PUZZLE_ON then emptyCount = emptyCount + 1 `the fish of a puzzle do fall
-                if QB_ON then emptyCount = emptyCount + 1 `and so do the fish of a quest board. see fish_headers_qboard.
+                if QB_ON and LESSON_ON = 0 then emptyCount = emptyCount + 1 `and so do the fish of a quest board. see fish_headers_qboard. a lesson's fall in, as the game's do.
             else
                 ` save that the cell needs to move so many units DOWN 
                 CELLS(index).comboDownShift = emptyCount
@@ -2580,7 +2665,7 @@ handle_combos:
 
         fallMs = 500
         if PUZZLE_ON then fallMs = PUZZLE_FALL_MS
-        if QB_ON then fallMs = PUZZLE_FALL_MS
+        if QB_ON and LESSON_ON = 0 then fallMs = PUZZLE_FALL_MS
         create basic tween cell.comboDownShiftTweenId, getCellY(cell.coord.y), getCellY(cell.coord.y + cell.comboDownShift), fallMs, 0
         set tween easing cell.comboDownShiftTweenId, EASING_BOUNCE
     next
@@ -2695,6 +2780,14 @@ handle_combos:
                 CELLS(i-1).value = tutorialNewFish(i - 1)
             else
                 CELLS(i-1).value = getImpossibleRandomValueForCell(i - 1)
+                ` a lesson keeps the kind that it is about out of what falls in, but for extinction. see A WHOLE BOARD in fish_headers_lesson.
+                if LESSON_ON
+                    lessonFillTries = 0
+                    while CELLS(i-1).value = LESSON_NO_FILL and lessonFillTries < 12
+                        CELLS(i-1).value = getImpossibleRandomValueForCell(i - 1)
+                        lessonFillTries = lessonFillTries + 1
+                    endwhile
+                endif
             endif
 
             ` after a "known fill" swap, the new fish are all the kind that was moved. see KNOWN FILL in fish_headers.
@@ -2721,7 +2814,7 @@ handle_combos:
 
         delay = cell.coord.x * 20 + (CELL_ROW_COUNT - cell.coord.y)*20
         if PUZZLE_ON then delay = 0 `nothing is coming in, so nothing is waited for
-        if QB_ON then delay = 0
+        if QB_ON and LESSON_ON = 0 then delay = 0
 
         ` a new fish that drops in may come down to the bottom row
         if cell.comboBlownUp > 0

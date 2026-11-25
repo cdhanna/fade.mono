@@ -102,6 +102,7 @@ setup_qboard:
     order sprite QS_SWIM_SPRITE, ORDER_QUEST_ICON
     hide sprite QS_SWIM_SPRITE
     QS_SPRITES_MADE = 1
+    gosub setup_lesson `the lessons are played on a quest board. see fish_headers_lesson.
 return
 
 
@@ -155,6 +156,11 @@ endfunction
 ` done is left by taking what it gives, in its talk, so it cannot be left this way.
 function qbQuit()
     if QB_PHASE <> 2 then exitfunction
+    ` a lesson has no way out. on its exam the key teaches it again. see THERE IS NO WAY OUT and THE EXAM in fish_headers_lesson.
+    if LESSON_ON
+        lessonGiveUp()
+        exitfunction
+    endif
     if QB_WON then exitfunction
     if QUEST_ACCEPT_MS >= 0 then exitfunction `the swap onto the X, or onto the one who talks, is playing
     if QD_ON then qdBubbleClose()
@@ -266,6 +272,12 @@ function qbSwapIn()
     TIDE_NIGHT = QB_NIGHT_WANT
     TIDE_DAWN_UNTIL = 0
 
+    ` a lesson's board is laid by the lesson. see fish_headers_lesson.
+    if LESSON_ON
+        lessonSwapIn()
+        exitfunction
+    endif
+
     ` the puzzle, on a board of its own size
     if QB_LEVEL_OF(QB_QUEST) < 1 then QB_LEVEL_OF(QB_QUEST) = 1
     QB_LEVEL = QB_LEVEL_OF(QB_QUEST)
@@ -328,17 +340,28 @@ function qbLay()
     for qblP = 0 to 2
         QB_PEARL_LIT(qblP) = 0
     next
+    ` SHAPE UP: none of the shapes are done
+    for qblS = 0 to QB_SHAPE_MOST
+        QB_SHAPE_DONE(qblS) = 0
+        QB_SHAPE_POP_MS(qblS) = -1
+    next
     QB_CLEAR_FROM = qbFishLeft()
     QB_STUCK_DUE = 0
     QB_LOST = 0
     QB_WON = 0
     QB_UNDO_N = 0
+    QB_UNDO_TOP = 0
+    QB_REDO_WANT = 0
     qbShowProgress()
 
     ` the cursor was out on the pickup, and comes in on the quest board, on the floor in the middle
     QUEST_CURSOR_OUT = 0
     SELECTION_POS.x = QB_W / 2
     SELECTION_POS.y = QB_H - 1
+    ` a lesson's fish face the way that its board says. see fish_headers_lesson.
+    if LESSON_ON
+        lessonFaces()
+    endif
 endfunction
 
 
@@ -391,6 +414,10 @@ function qbShowProgress()
     endif
     if qbspK = QB_KIND_TURNS or qbspK = QB_KIND_DANCE
         questProgress(QB_TURN_AT, QB_STEPS)
+    endif
+    if qbspK = QB_KIND_SHAPES
+        qbspShapes = qbShapesDone(0)
+        questProgress(qbspShapes, QB_SHAPE_N)
     endif
 endfunction
 
@@ -754,8 +781,12 @@ function qbGiveBack()
     SELECTION_POS.y = QB_KEEP_CURSOR / CELL_COLUMN_COUNT
 
     ` a puzzle that was done is a quest that is finished, on the game's board, and it gives what it said that
-    ` it would. see THE STACK.
-    qsBack()
+    ` it would. see THE STACK. a lesson has no quest, and puts back what it kept. see fish_headers_lesson.
+    if LESSON_ON
+        lessonBack()
+    else
+        qsBack()
+    endif
 endfunction
 
 
@@ -878,6 +909,10 @@ function qbEvent(qbeEv, qbeA, qbeB)
         if QB_HAS(QB_KIND_GLASS) = 1 and QB_LOST = 0
             qbGlassLook()
         endif
+        ` SHAPE UP: every group that pops is looked at as a shape
+        if QB_HAS(QB_KIND_SHAPES) = 1 and QB_LOST = 0
+            qbShapeLookGame()
+        endif
         ` a ringed fish that pops is lost
         if QB_HAS(QB_KIND_PROTECT) = 1 and QB_LOST = 0
             for qbeR = 1 to QB_PROT_N
@@ -930,6 +965,10 @@ function qbEvent(qbeEv, qbeA, qbeB)
                 if qbeLeftOk = 0 then qbeWin = 0
             endif
             if QB_HAS(QB_KIND_TURNS) = 1 and QB_TURN_AT < QB_STEPS then qbeWin = 0
+            if QB_HAS(QB_KIND_SHAPES) = 1
+                qbeShapes = qbShapesDone(0)
+                if qbeShapes < QB_SHAPE_N then qbeWin = 0
+            endif
             if QB_HAS(QB_KIND_DANCE) = 1
                 qbeGoal = qbGoalOf(QB_KIND_DANCE)
                 if qbeGoal = 1 and QB_TURN_AT < QB_STEPS then qbeWin = 0
@@ -1027,6 +1066,9 @@ function qbEvent(qbeEv, qbeA, qbeB)
         endif
         if QB_HAS(QB_KIND_DANCE) = 1
             qbDrawDance()
+        endif
+        if QB_HAS(QB_KIND_SHAPES) = 1
+            qbDrawShapes()
         endif
         ` the two cells that the ghost is moving glow its color while it moves them
         if QB_HAS(QB_KIND_ECHO) = 1 and QB_ECHO_ANIM_MS >= 0
@@ -1151,7 +1193,7 @@ function qbSayLost(qbslWhy)
         questTalkSay(qbslWho, lockey$("questtalk.hatch.q2.slipped"))
     endif
     if qbslWhy = 3
-        questTalkSay(qbslWho, lockey$("questtalk.shark.q2.eaten"))
+        questTalkSay(qbslWho, lockey$("questtalk.shark.q2.eaten.bet"))
     endif
     if qbslWhy = 4
         if qbslWho = QUEST_SHARK
@@ -1180,6 +1222,9 @@ function qbSayLost(qbslWhy)
         endif
         if qbslWho = QUEST_SEQUENCE
             questTalkSay(qbslWho, lockey$("questtalk.sequence.q2.stuck"))
+        endif
+        if qbslWho = QUEST_SHAPES
+            questTalkSay(qbslWho, lockey$("questtalk.constellation.q2.stuck"))
         endif
     endif
     ` 5 Crystal shattered, 6 a ringed fish popped
@@ -1216,16 +1261,49 @@ function qbUndoPush()
     if QB_HAS(QB_KIND_LANTERN) = 1
         QB_UNDO_EXTRA(QB_UNDO_N) = QB_LAMP + QB_PEARL_LIT(0) * 1000 + QB_PEARL_LIT(1) * 2000 + QB_PEARL_LIT(2) * 4000
     endif
+    qbShapeBits()
+    QB_UNDO_SHAPES(QB_UNDO_N) = 0
+    for qbuS = 1 to QB_SHAPE_MOST
+        if QB_SHAPE_DONE(qbuS) = 1 then QB_UNDO_SHAPES(QB_UNDO_N) = QB_UNDO_SHAPES(QB_UNDO_N) + QB_POW2(qbuS)
+    next
     QB_UNDO_CURSOR(QB_UNDO_N) = SELECTION_POS.x + SELECTION_POS.y * CELL_COLUMN_COUNT
     QB_UNDO_LOST(QB_UNDO_N) = QB_LOST
+    if LESSON_ON
+        lessonUndoPush(QB_UNDO_N)
+    endif
     QB_UNDO_N = QB_UNDO_N + 1
+    QB_UNDO_TOP = QB_UNDO_N `what could be put back is forgotten. see ON A BOARD OF ITS OWN in fish_headers_undo.
 endfunction
 
 
-` the last swap never happened
+` the last swap never happened. the first undo keeps the board as it is, for a redo, if it is still.
 function qbUndo()
     if QB_UNDO_N = 0 then exitfunction
+    if QB_UNDO_N >= QB_UNDO_TOP
+        qbunBusy = REQUEST_COMBO_CHECK + LIVE_MOVE_ACTIVE + COMBO_PHASE
+        if qbunBusy = 0 and QB_UNDO_ALL = 0
+            qbUndoPush()
+            QB_UNDO_N = QB_UNDO_N - 1
+        else
+            QB_UNDO_TOP = QB_UNDO_N
+        endif
+    endif
     QB_UNDO_N = QB_UNDO_N - 1
+    qbUndoRestore()
+    undoBoardFlash()
+endfunction
+
+` it happened after all: the copy after the one the board is at. see ON A BOARD OF ITS OWN in fish_headers_undo.
+function qbRedo()
+    if QB_UNDO_N + 1 >= QB_UNDO_TOP then exitfunction
+    QB_UNDO_N = QB_UNDO_N + 1
+    QB_UNDO_ALL = 0
+    qbUndoRestore()
+    undoBoardFlash()
+endfunction
+
+` the board as copy QB_UNDO_N has it
+function qbUndoRestore()
     qbunBase = QB_UNDO_N * 100
     qbunLast = CELL_COUNT - 1
     for qbunI = 0 to qbunLast
@@ -1243,6 +1321,9 @@ function qbUndo()
         QUEST_MARK(qbunI) = (qbunV / 100) mod 100
         QUEST_SPOT(qbunI) = (qbunV / 10000) mod 100
     next
+    if LESSON_ON
+        lessonUndoBack(QB_UNDO_N)
+    endif
     for qbunE = 1 to QB_EGGS
         qbunEgg = QB_UNDO_EGGS(QB_UNDO_N * 8 + qbunE)
         QB_EGG_LEFT(qbunE) = qbunEgg mod 1000
@@ -1268,6 +1349,10 @@ function qbUndo()
     ` Crystal is out if she is not there, and the swap that is taken back was not her breaking
     QB_GLASS_OUT = 0
     if qbunGlass < 0 and QB_HAS(QB_KIND_GLASS) = 1 then QB_GLASS_OUT = 1
+    qbShapeBits()
+    for qbunS = 1 to QB_SHAPE_MOST
+        QB_SHAPE_DONE(qbunS) = (QB_UNDO_SHAPES(QB_UNDO_N) / QB_POW2(qbunS)) mod 2
+    next
     QB_SHARK_DONE = QB_UNDO_DONE(QB_UNDO_N)
     QB_SHARK_SWAPS = 0
     QB_SHARK_TO = -1
@@ -1292,10 +1377,10 @@ function qbPlayStep()
         if new action down(ACT_ABILITY(0))
             QB_UNDO_WANT = QB_UNDO_WANT + 1
         endif
-        ` and so does the game's own undo key. see UNDO in fish_headers_undo.
-        if new action down(ACT_UNDO)
-            QB_UNDO_WANT = QB_UNDO_WANT + 1
-        endif
+        ` and so do the game's own undo and redo keys, held down too. see ON A BOARD OF ITS OWN in fish_headers_undo.
+        qbpKeys = undoKeysRead()
+        if qbpKeys > 0 then QB_UNDO_WANT = QB_UNDO_WANT + 1
+        if qbpKeys < 0 then QB_REDO_WANT = QB_REDO_WANT + 1
         ` the quest board has no info mode, and its key starts over (frame_info_toggle)
         if new action down(ACT_INFO)
             QB_AGAIN_WANT = 1
@@ -1305,6 +1390,10 @@ function qbPlayStep()
             qbQuit()
             if QB_PHASE <> 2 then exitfunction
         endif
+    endif
+    ` a test has none of those keys. see TESTING OUT in fish_headers_lesson.
+    if LESSON_ON
+        lessonKeys()
     endif
     ` the ghost's swap slides before anything else happens. see THE GHOST'S SWAP IS SEEN.
     if QB_ECHO_ANIM_MS >= 0
@@ -1325,7 +1414,11 @@ function qbPlayStep()
         if QB_WON = 0 and QB_LOST = 0
             qbpLeft = qbAnyMoveLeft()
             if qbpLeft = 0
-                qbLose(-1, "", 4)
+                if LESSON_ON
+                    lessonStuck()
+                else
+                    qbLose(-1, "", 4)
+                endif
             endif
         endif
     endif
@@ -1340,12 +1433,19 @@ function qbPlayStep()
         ` and the cursor goes back to where it came in (Chris, 2026-11-16: Wick's light counts its steps from there)
         SELECTION_POS.x = QB_W / 2
         SELECTION_POS.y = QB_H - 1
+        if LESSON_ON
+            lessonCursorHome()
+        endif
         position sprite SELECTION_SPRITE, getCellX(SELECTION_POS.x), getCellY(SELECTION_POS.y)
         questProgress(0, QB_EGGS)
     endif
     if QB_UNDO_WANT > 0
         QB_UNDO_WANT = QB_UNDO_WANT - 1
         qbUndo()
+    endif
+    if QB_REDO_WANT > 0
+        QB_REDO_WANT = QB_REDO_WANT - 1
+        qbRedo()
     endif
     ` a puzzle that is done waits for the player to take what it gives. see A PUZZLE THAT IS DONE.
     if QB_WON and QD_ON = 0
@@ -1505,6 +1605,10 @@ function qgResolve(qgrStep)
                 endif
             endif
         next
+        ` SHAPE UP: the groups of this look, judged as shapes, before they go
+        if QB_HAS(QB_KIND_SHAPES) = 1
+            qgShapeLook()
+        endif
         qgrPopped = 0
         for qgrI = 0 to qgrLast
             if QB_GKILL(qgrI)
@@ -1742,6 +1846,9 @@ function qgCheck()
     QB_GJOINED = 0
     QB_GECHO = 0
     QB_GGLASS_OUT = 0
+    for qgcS = 0 to QB_SHAPE_MOST
+        QB_GSHAPE_DONE(qgcS) = 0
+    next
     qgcGlassFrom = qgFind(TEX_GLASS_FISH)
     for qgcStep = 1 to QB_STEPS
         qgcOk = qgPlayStep(qgcStep)
@@ -1765,6 +1872,11 @@ function qgCheck()
         if qgcLeft = 0 then exitfunction 0
     endif
     if QB_HAS(QB_KIND_ECHO) = 1 and QB_GECHO < QB_ECHO_NEED then exitfunction 0
+    ` every shape was popped
+    if QB_HAS(QB_KIND_SHAPES) = 1
+        qgcShapes = qbShapesDone(1)
+        if qgcShapes < QB_SHAPE_N then exitfunction 0
+    endif
 endfunction 1
 
 ` one swap of the answer, played on the board that is being checked, with everything that it sets off: the pops,
@@ -2819,9 +2931,10 @@ function qbBuildRank(qbbrKind)
     if qbbrKind = QB_KIND_GLASS then qbbr = 4
     if qbbrKind = QB_KIND_DANCE then qbbr = 5
     if qbbrKind = QB_KIND_WAKE then qbbr = 6
-    if qbbrKind = QB_KIND_CLEAR then qbbr = 7
-    if qbbrKind = QB_KIND_PROTECT then qbbr = 8
-    if qbbrKind = QB_KIND_TURNS then qbbr = 9
+    if qbbrKind = QB_KIND_SHAPES then qbbr = 7 `SHAPE UP only builds: the ones under it are laid on its answer
+    if qbbrKind = QB_KIND_CLEAR then qbbr = 8
+    if qbbrKind = QB_KIND_PROTECT then qbbr = 9
+    if qbbrKind = QB_KIND_TURNS then qbbr = 10
 endfunction qbbr
 
 ` 1 when the two kinds of puzzle could be played at once. not: the same one twice, two that only build, a ringed
@@ -2869,6 +2982,7 @@ function qbPairNot(qbpnA, qbpnB)
     if qbpnLo = QB_KIND_CLEAR and qbpnHi = QB_KIND_DANCE then qbpnIs = 1
     if qbpnLo = QB_KIND_WAKE and qbpnHi = QB_KIND_PROTECT then qbpnIs = 1
     if qbpnLo = QB_KIND_SHARK and qbpnHi = QB_KIND_CLEAR then qbpnIs = 1 `fell back a level 10 times in 36, Finn starting anywhere on the top three rows or not
+    if qbpnLo = QB_KIND_WAKE and qbpnHi = QB_KIND_SHAPES then qbpnIs = 1 `could not be made 3 times in 36 (2026-11-23)
 endfunction qbpnIs
 
 ` the nth pair that can be made, of the quests that come, for the debug window, into DEBUG_PAIR_A and DEBUG_PAIR_B.
@@ -3063,6 +3177,7 @@ function qbPuzzleKind(qbpkQuest)
     if qbpkQuest = QUEST_LANTERN then qbpk = QB_KIND_LANTERN
     if qbpkQuest = QUEST_CONTINUOUS then qbpk = QB_KIND_CLEAR
     if qbpkQuest = QUEST_SEQUENCE then qbpk = QB_KIND_TURNS
+    if qbpkQuest = QUEST_SHAPES then qbpk = QB_KIND_SHAPES
 endfunction qbpk
 
 ` how many swaps Finn has to be kept from at a level, and how long a glow lasts. the talks say them too.
@@ -3239,6 +3354,16 @@ function qbMakeTry(qbmQuest, qbmLevel)
         QB_H = 7
         QB_DECOYS = 0
     endif
+    ` SHAPE UP: more shapes, still ones and ones in order, on a taller board. see fish_headers_qshapes.
+    if QB_MODE = QB_KIND_SHAPES
+        QB_EGGS = 0
+        QB_RAINBOW_N = 0 `a shape is a group of a kind
+        QB_H = 7
+        if qbmTier >= 3 then QB_H = 8
+        if qbmTier >= 6 then QB_H = 9
+        QB_DECOYS = 4 + qbmTier * 3
+        if QB_DECOYS > 24 then QB_DECOYS = 24
+    endif
     QB_SHARK_START = 0
     ` the arrows of the Dance count only groups of a kind, so a pair with her has no rainbow fish
     if QB_MODE2 = QB_KIND_DANCE then QB_RAINBOW_N = 0
@@ -3254,6 +3379,11 @@ function qbMakeTry(qbmQuest, qbmLevel)
         QB_KIND(qbmK) = QB_KIND(qbmJ)
         QB_KIND(qbmJ) = qbmSwap
     next
+
+    ` the shapes are picked once for the level, and every try is made for them
+    if QB_MODE = QB_KIND_SHAPES
+        qbShapesPlan(qbmTier)
+    endif
 
     QB_MADE_TRIES = 0
     qbmDone = 0
@@ -3282,6 +3412,11 @@ function qbMakeTry(qbmQuest, qbmLevel)
         if QB_MODE = QB_KIND_PROTECT then QB_STEPS = 4 + qbmTier
         if QB_MODE = QB_KIND_LANTERN then QB_STEPS = 4 + qbmTier
         if QB_MODE = QB_KIND_CLEAR then QB_STEPS = 4 + qbmTier
+        ` SHAPE UP: a swap for every shape, and a few lines of three among them
+        if QB_MODE = QB_KIND_SHAPES
+            QB_STEPS = QB_SHAPE_N + 1 + qbmTier / 3
+            qbShapeSteps()
+        endif
         ` for Wake, the three that light the path, from the left, the middle and the right, in any order
         qbmSeg1 = 0
         qbmSeg2 = 3
@@ -3413,10 +3548,16 @@ function qbMakeTry(qbmQuest, qbmLevel)
             qbmTry = 0
             while qbmStepOk = 0 and qbmTry < 30
                 ` Dash's board ends empty, so its last swap has nothing beside it to break a group with: it pops two
+                qbmShape = 0
+                if QB_MODE = QB_KIND_SHAPES then qbmShape = QB_SHAPE_STEP(qbmStep)
                 if QB_MODE = QB_KIND_CLEAR and qbmStep = QB_STEPS
                     qbmStepOk = qgUnswapPair(qbmStep)
                 else
-                    qbmStepOk = qgUnswap(qbmStep, qbmEgg, qbmForce)
+                    if qbmShape > 0
+                        qbmStepOk = qgUnshape(qbmStep, qbmShape)
+                    else
+                        qbmStepOk = qgUnswap(qbmStep, qbmEgg, qbmForce)
+                    endif
                 endif
                 qbmTry = qbmTry + 1
             endwhile
@@ -3592,6 +3733,9 @@ endfunction 1
 
 ` every frame: the board turns over. halfway, while it is edge on, it changes sides.
 function stepQboard()
+    if LESSON_ON
+        lessonFrame()
+    endif
     qbPlayStep()
     qsStep()
     qdStep(game ms())
@@ -3834,8 +3978,7 @@ function qsRewardRoll(qsrrId, qsrrLevel)
         endif
     endif
     ` the pool of the step. a light is only worth having while there is room to keep it, and somebody to ask.
-    qsrrLightOk = 1
-    if ANGLER_BANKED >= ANGLER_BANK_MAX then qsrrLightOk = 0
+    qsrrLightOk = 0 `there are no lights to keep any more, and asking is free. see LESSONS in fish_headers_lesson.
     qsrrGone = puzzleGone()
     if qsrrGone then qsrrLightOk = 0
     QS_POOL_N = 0
@@ -4350,12 +4493,13 @@ function qsReady(qsrdN)
     if qsrdN = 5 then qsrd = QUEST_PROTECTED
     if qsrdN = 6 then qsrd = QUEST_CONTINUOUS
     if qsrdN = 7 then qsrd = QUEST_SEQUENCE `Tempo. see THE TURNS.
-    ` Echo, whose ghost was dropped (Chris, 2026-11-16: "echo as a quest isn't working well for me"), and who dances
-    ` now. see THE DANCE.
-    if qsrdN = 8 then qsrd = QUEST_ECHO
+    ` Stella, in the place of Echo's dance (Chris, 2026-11-23). see SHAPE UP in fish_headers_qshapes.
+    if qsrdN = 8 then qsrd = QUEST_SHAPES
     ` past QS_READY_N: it has a puzzle, but it does not come. only the debug window offers it.
     ` Lantern (Chris, 2026-11-16: "lets drop it for now")
     if qsrdN = 9 then qsrd = QUEST_LANTERN
+    ` Echo's dance (Chris, 2026-11-23: "the quest where we need to match move direction is silly, and we should cut it")
+    if qsrdN = 10 then qsrd = QUEST_ECHO
     ` Totem had a puzzle here once. it is gone (Chris, 2026-11-16: "I don't like the totem quest").
 endfunction qsrd
 
@@ -4842,6 +4986,7 @@ function qsQuestName(qsqnId)
     if qsqnId = QUEST_CONTINUOUS then qsqn$ = loc$("quest.q2.name.continuous")
     if qsqnId = QUEST_SEQUENCE then qsqn$ = loc$("quest.q2.name.sequence")
     if qsqnId = QUEST_ECHO then qsqn$ = loc$("quest.q2.name.echo")
+    if qsqnId = QUEST_SHAPES then qsqn$ = loc$("quest.q2.name.constellation")
 endfunction qsqn$
 
 ` the name of a pair, or of a quest alone
@@ -5406,7 +5551,9 @@ function qsTiltStep()
     if abs(qstOut - QS_OUT#) < .01 then QS_OUT# = qstOut
 
     ` the turn over owns the fish while it plays, from wherever the tilt had got to (qbEnter)
-    if QB_PHASE > 0 or QB_SPIN_MS >= 0 then exitfunction
+    if QB_SPIN_MS >= 0 then exitfunction
+    ` a lesson's board is up the whole lesson (QB_PHASE 2), and Ava's ladder tilts it the same as the game's does
+    if QB_PHASE > 0 and LESSON_ON = 0 then exitfunction
     qstWant = qstOut
     ` or away from a rung of the ladder that the cursor is out on. see THE BOARD TILTS AWAY in fish_headers_extinct.
     qstSide = 1
@@ -5719,6 +5866,7 @@ function qdSpeaker(qdsQuest)
     if qdsQuest = QUEST_LANTERN then qdsWho = QUEST_LANTERN
     if qdsQuest = QUEST_CONTINUOUS then qdsWho = QUEST_CONTINUOUS
     if qdsQuest = QUEST_SEQUENCE then qdsWho = QUEST_SEQUENCE
+    if qdsQuest = QUEST_SHAPES then qdsWho = QUEST_SHAPES
 endfunction qdsWho
 
 ` what can be asked: the question, and its answer. the keys are written out, one quest at a time.
@@ -5746,7 +5894,7 @@ function qdScript(qdscQuest)
         QD_ASK_SAME(2) = 0
         QD_ANS$(2) = loc$("questtalk.shark.q2.ans.pop")
         QD_ASK$(3) = loc$("questtalk.shark.q2.ask.miss")
-        QD_ANS$(3) = loc$("questtalk.shark.q2.ans.miss")
+        QD_ANS$(3) = loc$("questtalk.shark.q2.ans.miss.bet")
         QD_ASK$(4) = loc$("questtalk.shark.q2.ask.leave")
         QD_ANS$(4) = loc$("questtalk.shark.q2.ans.leave")
     endif
@@ -5769,6 +5917,7 @@ function qdScript(qdscQuest)
     if qdscWho = QUEST_LANTERN then qdscNew = 1
     if qdscWho = QUEST_CONTINUOUS then qdscNew = 1
     if qdscWho = QUEST_SEQUENCE then qdscNew = 1
+    if qdscWho = QUEST_SHAPES then qdscNew = 1
     if qdscNew
         QD_ASK$(1) = loc$("quest.q2.ask.game")
         QD_ANS$(1) = loc$("quest.q2.ans.game")
@@ -5801,6 +5950,10 @@ function qdScript(qdscQuest)
     if qdscWho = QUEST_SEQUENCE
         QD_ASK$(2) = loc$("questtalk.sequence.q2.ask.how")
         QD_ANS$(2) = loc$("questtalk.sequence.q2.ans.how")
+    endif
+    if qdscWho = QUEST_SHAPES
+        QD_ASK$(2) = loc$("questtalk.constellation.q2.ask.how")
+        QD_ANS$(2) = loc$("questtalk.constellation.q2.ans.how")
     endif
 endfunction
 
@@ -5849,6 +6002,10 @@ function qdRule(qdruQuest)
         qdQueue(loc$("questtalk.sequence.q2.rule"))
         qdQueue(loc$("questtalk.sequence.q2.rule2"))
     endif
+    if qdruWho = QUEST_SHAPES
+        qdQueue(loc$("questtalk.constellation.q2.rule"))
+        qdQueue(loc$("questtalk.constellation.q2.rule2.arrow"))
+    endif
 endfunction
 
 ` the rules of a quest as words, at its level: its two lines, the way that it says them in its talk. the codex has them.
@@ -5872,7 +6029,7 @@ function qdIntro(qdiQuest, qdiMet, qdiReward$)
     if qdiLevel < 1 then qdiLevel = 1
     if qdiMet = 0
         if qdiWho = QUEST_HATCH then qdQueue(loc$("questtalk.hatch.q2.hello"))
-        if qdiWho = QUEST_SHARK then qdQueue(loc$("questtalk.shark.q2.hello"))
+        if qdiWho = QUEST_SHARK then qdQueue(loc$("questtalk.shark.q2.hello.bet"))
         if qdiWho = QUEST_WAKE then qdQueue(loc$("questtalk.wake.q2.hello"))
         if qdiWho = QUEST_GLASS_FISH then qdQueue(loc$("questtalk.glassfish.q2.hello"))
         if qdiWho = QUEST_PROTECTED then qdQueue(loc$("questtalk.protected.q2.hello"))
@@ -5880,10 +6037,11 @@ function qdIntro(qdiQuest, qdiMet, qdiReward$)
         if qdiWho = QUEST_LANTERN then qdQueue(loc$("questtalk.lantern.q2.hello"))
         if qdiWho = QUEST_CONTINUOUS then qdQueue(loc$("questtalk.continuous.q2.hello"))
         if qdiWho = QUEST_SEQUENCE then qdQueue(loc$("questtalk.sequence.q2.hello2"))
+        if qdiWho = QUEST_SHAPES then qdQueue(loc$("questtalk.constellation.q2.hello"))
         qdRule(qdiQuest)
     else
         if qdiWho = QUEST_HATCH then qdQueue(loc$("questtalk.hatch.q2.again"))
-        if qdiWho = QUEST_SHARK then qdQueue(loc$("questtalk.shark.q2.again"))
+        if qdiWho = QUEST_SHARK then qdQueue(loc$("questtalk.shark.q2.again.bet"))
         if qdiWho = QUEST_WAKE then qdQueue(loc$("questtalk.wake.q2.again"))
         if qdiWho = QUEST_GLASS_FISH then qdQueue(loc$("questtalk.glassfish.q2.again"))
         if qdiWho = QUEST_PROTECTED then qdQueue(loc$("questtalk.protected.q2.again"))
@@ -5891,6 +6049,7 @@ function qdIntro(qdiQuest, qdiMet, qdiReward$)
         if qdiWho = QUEST_LANTERN then qdQueue(loc$("questtalk.lantern.q2.again"))
         if qdiWho = QUEST_CONTINUOUS then qdQueue(loc$("questtalk.continuous.q2.again"))
         if qdiWho = QUEST_SEQUENCE then qdQueue(loc$("questtalk.sequence.q2.again"))
+        if qdiWho = QUEST_SHAPES then qdQueue(loc$("questtalk.constellation.q2.again"))
     endif
     qdOffer(qdiQuest, qdiReward$)
 endfunction
@@ -5906,15 +6065,26 @@ function qdOffer(qdofQuest, qdofReward$)
     qdofDance = qbDanceFor(qdofLevel)
     qdofClear = qbClearMaxFor(qdofLevel)
     qdofTurns = qbTurnsFor(qdofLevel)
+    qdofShapes = qbShapesFor(qdofLevel)
+    qdofOrder = qbShapesOrderFor(qdofLevel)
     if QD_IN_PAIR
         qdofShark = QB_STEPS
         qdofProt = QB_PROT_N
         qdofDance = QB_STEPS
         qdofClear = QB_CLEAR_MAX
         qdofTurns = QB_STEPS
+        qdofShapes = QB_SHAPE_N
+        qdofOrder = QB_SHAPE_ORDER
+    endif
+    if qdofWho = QUEST_SHAPES
+        if qdofOrder = 1
+            qdQueue(loc$("questtalk.constellation.q2.offer.order", "count", qdofShapes, "reward", qdofReward$))
+        else
+            qdQueue(loc$("questtalk.constellation.q2.offer", "count", qdofShapes, "reward", qdofReward$))
+        endif
     endif
     if qdofWho = QUEST_HATCH then qdQueue(loc$("questtalk.hatch.q2.offer", "reward", qdofReward$))
-    if qdofWho = QUEST_SHARK then qdQueue(loc$("questtalk.shark.q2.offer", "count", qdofShark, "reward", qdofReward$))
+    if qdofWho = QUEST_SHARK then qdQueue(loc$("questtalk.shark.q2.offer.bet", "count", qdofShark, "reward", qdofReward$))
     if qdofWho = QUEST_WAKE then qdQueue(loc$("questtalk.wake.q2.offer", "reward", qdofReward$))
     if qdofWho = QUEST_GLASS_FISH then qdQueue(loc$("questtalk.glassfish.q2.offer", "reward", qdofReward$))
     if qdofWho = QUEST_PROTECTED then qdQueue(loc$("questtalk.protected.q2.offer", "count", qdofProt, "reward", qdofReward$))
@@ -5937,13 +6107,14 @@ function qdPairIntro(qdpiQuest, qdpiPair, qdpiReward$, qdpiReward2$)
     QD_QUEUE_WHO = qdpiWho
     if QD_MET(qdpiQuest) = 0
         if qdpiWho = QUEST_HATCH then qdQueue(loc$("questtalk.hatch.q2.hello"))
-        if qdpiWho = QUEST_SHARK then qdQueue(loc$("questtalk.shark.q2.hello"))
+        if qdpiWho = QUEST_SHARK then qdQueue(loc$("questtalk.shark.q2.hello.bet"))
         if qdpiWho = QUEST_WAKE then qdQueue(loc$("questtalk.wake.q2.hello"))
         if qdpiWho = QUEST_GLASS_FISH then qdQueue(loc$("questtalk.glassfish.q2.hello"))
         if qdpiWho = QUEST_PROTECTED then qdQueue(loc$("questtalk.protected.q2.hello"))
         if qdpiWho = QUEST_ECHO then qdQueue(loc$("questtalk.echo.q2.dance.hello"))
         if qdpiWho = QUEST_CONTINUOUS then qdQueue(loc$("questtalk.continuous.q2.hello"))
         if qdpiWho = QUEST_SEQUENCE then qdQueue(loc$("questtalk.sequence.q2.hello2"))
+        if qdpiWho = QUEST_SHAPES then qdQueue(loc$("questtalk.constellation.q2.hello"))
     endif
     qdQueue(loc$("questtalk.q2.pair.both", "who", loc$(QTALK_WHO$(qdpiWho2))))
     qdRule(qdpiQuest)
@@ -5960,7 +6131,7 @@ endfunction
 function qdWonLine(qdwlQuest)
     qdwlWho = qdSpeaker(qdwlQuest)
     qdwl$ = loc$("questtalk.hatch.q2.won")
-    if qdwlWho = QUEST_SHARK then qdwl$ = loc$("questtalk.shark.q2.won")
+    if qdwlWho = QUEST_SHARK then qdwl$ = loc$("questtalk.shark.q2.won.bet")
     if qdwlWho = QUEST_WAKE then qdwl$ = loc$("questtalk.wake.q2.won")
     if qdwlWho = QUEST_GLASS_FISH then qdwl$ = loc$("questtalk.glassfish.q2.won")
     if qdwlWho = QUEST_PROTECTED then qdwl$ = loc$("questtalk.protected.q2.won")
@@ -5968,6 +6139,7 @@ function qdWonLine(qdwlQuest)
     if qdwlWho = QUEST_LANTERN then qdwl$ = loc$("questtalk.lantern.q2.won")
     if qdwlWho = QUEST_CONTINUOUS then qdwl$ = loc$("questtalk.continuous.q2.won")
     if qdwlWho = QUEST_SEQUENCE then qdwl$ = loc$("questtalk.sequence.q2.won")
+    if qdwlWho = QUEST_SHAPES then qdwl$ = loc$("questtalk.constellation.q2.won")
 endfunction qdwl$
 
 

@@ -216,6 +216,8 @@ process_input:
     if ENTRANCE_ON then return
     ` nor while the round bar says that the round is done. see THE CUE in fish_headers_cardbubble.
     if ROUND_CUE_ON then return
+    ` nor while the bars of the overflow shoot to the count. see THE PAYBACK in fish_headers_party.
+    if PAY_ON then return
 
     collectInput()
 
@@ -232,6 +234,15 @@ process_input:
         if rotateOver
             gosub rotate_finish
             return
+        endif
+    endif
+
+    ` the wait of a "diagonal" for its second way is over when its button is let go. it was no move.
+    ` see DIAGONAL in fish_headers_fourcards.
+    if DIAG_ON
+        diagOver = diagonalWaitOver()
+        if diagOver
+            diagonalCancel()
         endif
     endif
 
@@ -399,6 +410,79 @@ process_input:
                 endif
             endif
 
+            ` "diagonal" keeps the first way, and swaps on a second one across it. see DIAGONAL in fish_headers_fourcards.
+            if moveAbility.moveValue = [MOVE_DIAGONAL]
+                if moveAbility.movesLeft <= 0
+                    diagWant = diagonalWants(move.moveBindingIndex, swapDir.x, swapDir.y)
+                    if diagWant = 2
+                        diagDx = DIAG_FIRST_X + swapDir.x
+                        diagDy = DIAG_FIRST_Y + swapDir.y
+                        diagonalCancel()
+                        diagSquid = diagonalSquidStops(diagDx, diagDy)
+                        liveStarted = 0
+                        if diagSquid = 0
+                            liveStarted = startLiveMove(diagDx, diagDy, 1)
+                        endif
+                        if liveStarted
+                            MOVE_CARD_SWAP = 1 `never held against the multiplier. see MOVE_CARD_SWAP.
+                            DIAG_LAST_X = diagDx
+                            DIAG_LAST_Y = diagDy
+                            MOVE_ABILITY_BINDINGS(move.moveBindingIndex).movesLeft = moveAbility.resetTimer
+                            gosub update_ability_texts
+                        endif
+                        create basic tween MOVE_ABILITY_BINDINGS(move.moveBindingIndex).useShakeTweenId, 1, 0, 500, 0
+                    endif
+                    ` (the first way does not shake the row: that looked like the move could not be made)
+                    return
+                endif
+            endif
+
+            ` "easy play" and "snatch" are swaps like any other, with something more to them. see TWO MORE in
+            ` fish_headers_fourcards.
+            twoMoreSwap = 0
+            if moveAbility.moveValue = [MOVE_EASY_PLAY] then twoMoreSwap = 1
+            if moveAbility.moveValue = [MOVE_SNATCH] then twoMoreSwap = 1
+            if twoMoreSwap
+                if moveAbility.movesLeft <= 0
+                    liveStarted = startLiveMove(swapDir.x, swapDir.y, 1)
+                    if liveStarted
+                        MOVE_CARD_SWAP = 1 `never held against the multiplier. see MOVE_CARD_SWAP.
+                        if moveAbility.moveValue = [MOVE_EASY_PLAY]
+                            EASY_PLAY_ARMED = 1
+                        else
+                            LIVE_MOVE_STAYS = 1
+                        endif
+                        MOVE_ABILITY_BINDINGS(move.moveBindingIndex).movesLeft = moveAbility.resetTimer
+                        gosub update_ability_texts
+                    endif
+                    create basic tween MOVE_ABILITY_BINDINGS(move.moveBindingIndex).useShakeTweenId, 1, 0, 500, 0
+                    return
+                endif
+            endif
+
+            ` "rewind" is not a move. it makes the other moves ready, or does nothing, and the cursor stays.
+            ` see REWIND in fish_headers_fourcards.
+            if moveAbility.moveValue = [MOVE_REWIND]
+                if moveAbility.movesLeft <= 0
+                    rewindGave = doRewind(move.moveBindingIndex)
+                    if rewindGave <= 0
+                        create basic tween MOVE_ABILITY_BINDINGS(move.moveBindingIndex).shakeTweenId, 1, 0, 500, 0
+                    endif
+                    return
+                endif
+            endif
+
+            ` "vanish" has nothing to pop on the diver. it is not used, and its row shakes to say so.
+            if moveAbility.moveValue = [MOVE_VANISH]
+                if moveAbility.movesLeft <= 0
+                    if CELLS(getCellIndex(SELECTION_POS)).value = TEX_DIVER
+                        create basic tween MOVE_ABILITY_BINDINGS(move.moveBindingIndex).useShakeTweenId, 1, 0, 500, 0
+                        liveStarted = startLiveMove(swapDir.x, swapDir.y, 0)
+                        return
+                    endif
+                endif
+            endif
+
             ` "rotate" is walked: every step with its button held is a step of the walk, and the cursor
             ` takes it like any other. a second turn is the end of the walk, and so is letting go of the
             ` button, which is seen at the top of this routine. see ROTATE in fish_headers_fast.
@@ -452,6 +536,10 @@ process_input:
                     case [MOVE_BIG_SWAP]
                         doBigSwap(SELECTION_POS, swapDir)
                     endcase
+                    ` see FOUR MORE CARDS in fish_headers_fourcards
+                    case [MOVE_VANISH]
+                        doVanish(SELECTION_POS, swapDir)
+                    endcase
                     case [MOVE_ROBOT]
                         doRobot(SELECTION_POS, swapDir)
 
@@ -466,6 +554,7 @@ process_input:
                 ` shake the row of the move that just got used. this starts after the move has played out,
                 ` because the moves animate without drawing the rest of the frame, so it would not be seen before.
                 create basic tween MOVE_ABILITY_BINDINGS(move.moveBindingIndex).useShakeTweenId, 1, 0, 500, 0
+                CORAL_SPECIAL_ENDS = 1 `see A SPECIAL ENDS A SONG in fish_headers
             else
                 ` the move is not ready yet, so shake its cooldown number, and the clock above the numbers
                 create basic tween MOVE_ABILITY_BINDINGS(move.moveBindingIndex).shakeTweenId, 1, 0, 500, 0
@@ -491,6 +580,8 @@ process_input:
                     return
                 endif
                 usedAbility = 1
+                CORAL_SPECIAL_ENDS = 0 `a quest board's shift is not a card
+                undoBoardMoveStarts() `see ON A BOARD OF ITS OWN in fish_headers_undo
                 qbUndoPush()
                 if swapDir.y = 0
                     doShift(SELECTION_POS, swapDir)
@@ -513,8 +604,15 @@ process_input:
 
         ` only a special move gets to here. it stopped the game until it had played out.
 
-        ` a special move is not a step of a hidden pattern, so the steps so far are forgotten. see CORAL in fish_headers.
-        coralTrailClear()
+        ` a special move is not a step of a hidden pattern. but made from the last cell of one, it ends it the way a swap
+        ` does: if it pops anything, the song is sung. see A SPECIAL ENDS A SONG in fish_headers. either way the
+        ` steps so far are forgotten.
+        if CORAL_SPECIAL_ENDS
+            coralSwapMade(SELECTION_POS.x, SELECTION_POS.y)
+        else
+            coralTrailClear()
+        endif
+        CORAL_SPECIAL_ENDS = 0
 
         REQUEST_COMBO_CHECK = 1
 

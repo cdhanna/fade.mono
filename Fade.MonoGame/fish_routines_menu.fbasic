@@ -227,6 +227,9 @@ setup_menu:
     MENU_ITEMS(MENU_ITEM_LEAVE_QUEST) = {
         ready = 1
     }
+    MENU_ITEMS(MENU_ITEM_LESSONS) = {
+        ready = 1
+    }
 
     MENU_ITEMS(MENU_ITEM_SET_LANGUAGE) = {
         ready = 1
@@ -322,6 +325,7 @@ setup_menu:
 
     set sfx group volume SFX_GROUP_SFX, OPTION_SOUND * .1
     set sfx group volume SFX_GROUP_FAR, OPTION_SOUND * .1
+    set sfx group volume SFX_GROUP_SONG, OPTION_SOUND * .1
     applyMusicVolume()
     ` a window, but the player picked fullscreen. (started fullscreen and they want it: nothing to do.)
     if OPTION_FULLSCREEN = 1
@@ -835,7 +839,18 @@ menu_pick:
         ` off of the quest's board, the way that its X goes. see THE WAY OUT in fish_headers_qboard.
         case MENU_ITEM_LEAVE_QUEST
             gosub menu_close_pause
-            qbQuit()
+            ` a lesson's board is left from the pause menu at any time. see THE WAY OUT in fish_headers_lesson.
+            if LESSON_ON
+                lessonLeave()
+            else
+                qbQuit()
+            endif
+        endcase
+
+        ` she comes with the lessons that are unlocked, once the pause menu has gone. see THE LESSONS PAGE in fish_headers_lesson.
+        case MENU_ITEM_LESSONS
+            gosub menu_close_pause
+            LESSON_MENU_DUE = 1
         endcase
 
         case MENU_ITEM_MOVES
@@ -1112,6 +1127,7 @@ return
 
 ` the pause key was pressed in the game
 menu_open_pause:
+    coralSwellHush() `the swells are only let go of on the frames of the game. see THE SWELLS in fish_headers_coralsteps.
     questTalkStop() `the game stands still under the menu, and the box would too
     ` the game is saved as it is paused, in case the window gets closed from the pause menu
     gosub save_game
@@ -1821,6 +1837,10 @@ function setMenuPage(page)
             if PUZZLE_ON
                 if i = MENU_ITEM_NEW_GAME or i = MENU_ITEM_CODEC then onPage = 0
             endif
+            ` nor in the first dive, which has not got to the codex yet, nor to any cards (Chris, 2026-11-24)
+            if TUTORIAL_STAGE > 0
+                if i = MENU_ITEM_CODEC then onPage = 0
+            endif
         endif
 
         ` in showcase mode a visitor must not close the game on the stand, so the main menu has no "Quit".
@@ -1836,6 +1856,9 @@ function setMenuPage(page)
             if page = MENU_PAGE_PAUSE then skip
         endif
         if i = MENU_ITEM_LEAVE_QUEST
+            if page = MENU_PAGE_PAUSE then skip
+        endif
+        if i = MENU_ITEM_LESSONS
             if page = MENU_PAGE_PAUSE then skip
         endif
 
@@ -1893,18 +1916,35 @@ function setMenuPage(page)
             if page = MENU_PAGE_PAUSE
                 if i = MENU_ITEM_RESUME
                     if QB_PHASE = 2 and QB_WON = 0
+                        ` on a lesson's board it is "Leave Lesson". see THE WAY OUT in fish_headers_lesson.
+                        if LESSON_ON
+                            MENU_ITEMS(MENU_ITEM_LEAVE_QUEST).name$ = loc$("menu.leave.lesson")
+                            MENU_ITEMS(MENU_ITEM_LEAVE_QUEST).desc$ = loc$("menu.leave.lesson.desc")
+                        else
+                            MENU_ITEMS(MENU_ITEM_LEAVE_QUEST).name$ = loc$("menu.leave.quest")
+                            MENU_ITEMS(MENU_ITEM_LEAVE_QUEST).desc$ = loc$("menu.leave.quest.desc")
+                        endif
+                        set text MENU_ITEMS(MENU_ITEM_LEAVE_QUEST).textId, MENU_ITEMS(MENU_ITEM_LEAVE_QUEST).name$
                         MENU_PAGE_ITEMS(MENU_PAGE_LENGTH) = MENU_ITEM_LEAVE_QUEST
                         MENU_PAGE_LENGTH = MENU_PAGE_LENGTH + 1
                         showMenuItemText(MENU_ITEM_LEAVE_QUEST)
                     else
                         hideMenuItemText(MENU_ITEM_LEAVE_QUEST)
                     endif
-                    if PUZZLE_ON
+                    if PUZZLE_ON or TUTORIAL_STAGE > 0
                         hideMenuItemText(MENU_ITEM_MOVES)
                     else
                         MENU_PAGE_ITEMS(MENU_PAGE_LENGTH) = MENU_ITEM_MOVES
                         MENU_PAGE_LENGTH = MENU_PAGE_LENGTH + 1
                         showMenuItemText(MENU_ITEM_MOVES)
+                    endif
+                    menuLessons = lessonMenuOn()
+                    if menuLessons
+                        MENU_PAGE_ITEMS(MENU_PAGE_LENGTH) = MENU_ITEM_LESSONS
+                        MENU_PAGE_LENGTH = MENU_PAGE_LENGTH + 1
+                        showMenuItemText(MENU_ITEM_LESSONS)
+                    else
+                        hideMenuItemText(MENU_ITEM_LESSONS)
                     endif
                 endif
             endif
@@ -2468,6 +2508,8 @@ function loadMenuStrings()
     MENU_ITEMS(MENU_ITEM_MOVES).desc$ = loc$("menu.moves.desc")
     MENU_ITEMS(MENU_ITEM_LEAVE_QUEST).name$ = loc$("menu.leave.quest")
     MENU_ITEMS(MENU_ITEM_LEAVE_QUEST).desc$ = loc$("menu.leave.quest.desc")
+    MENU_ITEMS(MENU_ITEM_LESSONS).name$ = loc$("menu.lessons")
+    MENU_ITEMS(MENU_ITEM_LESSONS).desc$ = loc$("menu.lessons.desc")
 
     MENU_ITEMS(MENU_ITEM_DEMO_STORE).name$ = loc$("menu.demo.store")
     MENU_ITEMS(MENU_ITEM_DEMO_STORE).desc$ = loc$("menu.demo.store.desc")
@@ -2507,6 +2549,7 @@ function changeMenuOption(item, change)
             ` every sound that is not music is in this group, so this turns all of them up or down
             set sfx group volume SFX_GROUP_SFX, OPTION_SOUND * .1
             set sfx group volume SFX_GROUP_FAR, OPTION_SOUND * .1 `and the far ones are sound effects too
+            set sfx group volume SFX_GROUP_SONG, OPTION_SOUND * .1 `and the swells of a coral song
         endcase
 
         case MENU_ITEM_SET_MUSIC

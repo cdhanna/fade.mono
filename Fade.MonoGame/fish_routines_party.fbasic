@@ -1,0 +1,2010 @@
+goto routines_party_exit
+
+remstart
+    THE END OF A ROUND: THE STACK, THE PAYBACK and THE PARTY. see fish_headers_party for the rules.
+    - setup_party makes the bars of the stack, the bars that fly, the sparks and their sounds.
+    - partyTierWon() is told by stepOverflow (fish_funcs) that a bar of the overflow has been won.
+    - payReset() is called by resetOverflow, and syncOverflow says that the bars it found are not in the stack.
+    - stackStep() and payStep() run on every frame, from frame_score, and stackDraw() draws the stack.
+    - payHolds() is asked by frame_score, once the board has settled at the end of a round, whether to wait.
+    - frame_party runs on every frame of the game, from update_frame: the wave of the fish, and the fireworks.
+    this file comes after fish_routines in the project, because it reads the board (CELLS, CELL_SIZE), which
+    setup_grid declares there.
+remend
+
+setup_party:
+    ` the bars of the stack. they are drawn under the round bar and what fills the overflow, in the target of the
+    ` bar, so that THE STRING bends them along with it. see THE STRING in fish_headers_charge.
+    for prtI = 0 to STACK_ROWS - 1
+        STACK_SHADOW_L(prtI) = makeBarShadow()
+        STACK_SHADOW_B(prtI) = makeBarShadow()
+        order sprite STACK_SHADOW_L(prtI), ORDER_HUD_TEXT - 1
+        order sprite STACK_SHADOW_B(prtI), ORDER_HUD_TEXT - 1
+        prtSprite = 0
+        reserve sprite id(prtSprite)
+        sprite prtSprite, SCORE_POS.x, SCORE_POS.y, TEX_PIXEL
+        set sprite offset prtSprite, 0, 0
+        size sprite prtSprite, 0, 0
+        order sprite prtSprite, -1
+        set sprite render target prtSprite, TARGET_BAR
+        STACK_BACK(prtI) = prtSprite
+        prtSprite = 0
+        reserve sprite id(prtSprite)
+        sprite prtSprite, SCORE_POS.x, SCORE_POS.y, TEX_PIXEL
+        set sprite offset prtSprite, 0, 0
+        size sprite prtSprite, 0, 0
+        order sprite prtSprite, -1
+        set sprite render target prtSprite, TARGET_BAR
+        STACK_FILL(prtI) = prtSprite
+        STACK_Y#(prtI) = SCORE_POS.y
+        STACK_V#(prtI) = 0
+    next
+    STACK_MAIN_Y# = SCORE_POS.y
+    STACK_MAIN_V# = 0
+    STACK_LAST_MS = game ms()
+
+    ` the bars that shoot to the count. they are not bent by the string, so they are on the screen.
+    for prtI = 0 to STACK_ROWS - 1
+        prtSprite = 0
+        reserve sprite id(prtSprite)
+        sprite prtSprite, 0, 0, TEX_PIXEL
+        set sprite offset prtSprite, 0, 0
+        size sprite prtSprite, 0, 0
+        order sprite prtSprite, ORDER_HUD_TEXT + 1
+        hide sprite prtSprite
+        PAY_FLY_SPRITE(prtI) = prtSprite
+        PAY_FLY_ON(prtI) = 0
+        PAY_FLY_PHASE(prtI) = 0
+        ` the other half of the plus that the ball is drawn as
+        prtSprite = 0
+        reserve sprite id(prtSprite)
+        sprite prtSprite, 0, 0, TEX_PIXEL
+        set sprite offset prtSprite, 0, 0
+        size sprite prtSprite, 0, 0
+        order sprite prtSprite, ORDER_HUD_TEXT + 1
+        hide sprite prtSprite
+        PAY_BALL_SPRITE(prtI) = prtSprite
+    next
+
+    ` THROUGH THE WATER: what the fireworks are drawn to, and the sprite that draws it over the screen, wobbling
+    reserve render target id(TARGET_FW)
+    render target TARGET_FW
+    set render target background color TARGET_FW, rgb(0, 0, 0, 0)
+    reserve effect id(FW_FX_ID)
+    effect FW_FX_ID, "Fish/Shaders/FireworkWaterEffect"
+    reserve sprite id(FW_VIEW_SPRITE)
+    sprite FW_VIEW_SPRITE, 0, 0, render target texture(TARGET_FW)
+    set sprite offset FW_VIEW_SPRITE, 0, 0
+    size sprite FW_VIEW_SPRITE, WORLD_WIDTH, WORLD_HEIGHT
+    set sprite effect FW_VIEW_SPRITE, FW_FX_ID
+    order sprite FW_VIEW_SPRITE, ORDER_FIREWORKS
+
+    ` THE INK OF A FIREWORK
+    reserve effect id(FW_INK_FX_ID)
+    effect FW_INK_FX_ID, "Fish/Shaders/FireworkInkEffect"
+    ` the big, slow fireworks behind the sparks, made first so that they are drawn under them. see THE BIG ONES.
+    for prtI = 0 to FW_ANIM_MAX - 1
+        prtSprite = 0
+        reserve sprite id(prtSprite)
+        if FW_INK
+            sprite prtSprite, 0, 0, TEX_PIXEL
+        else
+            sprite prtSprite, 0, 0, TEX_SMOKE_2
+        endif
+        set sprite offset prtSprite, .5, .5
+        size sprite prtSprite, 64, 64
+        if FW_INK
+            set sprite effect prtSprite, FW_INK_FX_ID
+        endif
+        order sprite prtSprite, ORDER_FIREWORKS
+        set sprite render target prtSprite, TARGET_FW
+        hide sprite prtSprite
+        FW_ANIM_SPRITE(prtI) = prtSprite
+        FW_ANIM_ON(prtI) = 0
+    next
+    FW_ANIM_ROW_OF(0) = 2 `the star of rays
+    FW_ANIM_ROW_OF(1) = 8 `a ring that opens up
+    FW_ANIM_ROW_OF(2) = 13 `a star of sparkles
+    FW_ANIM_ROW_OF(3) = 14 `a ring with spikes
+    FW_ANIM_ROW_OF(4) = 15 `a ring of sparkles
+
+    ` the bar that was not won, as it goes. see THE ONE THAT WAS NOT WON.
+    reserve sprite id(LEAVE_BACK_SPRITE)
+    sprite LEAVE_BACK_SPRITE, 0, 0, TEX_PIXEL
+    set sprite offset LEAVE_BACK_SPRITE, 0, 0
+    order sprite LEAVE_BACK_SPRITE, ORDER_HUD_TEXT
+    hide sprite LEAVE_BACK_SPRITE
+    reserve sprite id(LEAVE_FILL_SPRITE)
+    sprite LEAVE_FILL_SPRITE, 0, 0, TEX_PIXEL
+    set sprite offset LEAVE_FILL_SPRITE, 0, 0
+    order sprite LEAVE_FILL_SPRITE, ORDER_HUD_TEXT
+    hide sprite LEAVE_FILL_SPRITE
+
+    ` the sparks of the fireworks
+    for prtI = 0 to FW_MAX - 1
+        prtSprite = 0
+        reserve sprite id(prtSprite)
+        sprite prtSprite, 0, 0, TEX_PIXEL
+        set sprite offset prtSprite, .5, .5
+        size sprite prtSprite, 2, 2
+        order sprite prtSprite, ORDER_FIREWORKS
+        set sprite render target prtSprite, TARGET_FW
+        hide sprite prtSprite
+        FW_SPRITE(prtI) = prtSprite
+        FW_ON(prtI) = 0
+    next
+    FW_LAST_MS = game ms()
+
+    ` far off pops, for the little ones. they are the pops of the schools that swim far off.
+    FW_SFX(0) = tideLoadSound("Fish/Audio/school-pop-far-1", SFX_GROUP_SFX, 0)
+    FW_SFX(1) = tideLoadSound("Fish/Audio/school-pop-far-2", SFX_GROUP_SFX, 0)
+    ` the booms of the big ones: depth charges, near and far in turn. see BOOM in fish_headers_party.
+    for prtI = 0 to FW_BOOM_COUNT - 1
+        FW_BOOM_SFX(prtI) = tideLoadSound("Fish/Audio/fw-depth-" + str$(prtI + 1), SFX_GROUP_SFX, 0)
+    next
+
+    ` THE TUNE: THE POOL, with the bands of its melodies, and THE PARTY'S NOTES. see fish_headers_party.
+    partyPoolSetup()
+    partyNotesSetup()
+    ` THE ONES WITH THEM, by the oomf
+    PARTY_WITH(1) = 1
+    PARTY_WITH(2) = 1
+    PARTY_WITH(3) = 2
+
+
+` THE PARTY, on every frame of the game: the wave of the fish, and the fireworks. see fish_headers_party.
+frame_party:
+    ` the fireworks play on through the wave of bubbles that brings the upgrade screen in, and under it:
+    ` updateBubbles steps them, and it runs under the upgrade screen too. the game does not come back here until
+    ` the upgrade screen has gone.
+    ` the dance goes on from here, and from frame_ability_selection once the bubbles that bring the upgrade screen
+    ` in have started, so that it goes on under them (Chris, 2026-11-22). it is not stepped by fireworksStep,
+    ` since updateBubbles is called before the board is made, and so it cannot reach CELLS. see THE FISH DANCE TO THE TUNE.
+    if PARTY_WAVE
+        gosub party_wave_step
+    endif
+return
+
+
+
+` the fish dance to THE TUNE, every other one on every other beat. see THE FISH DANCE TO THE TUNE in fish_headers_party.
+party_wave_step:
+    pwNow = game ms()
+    pwAge = pwNow - PARTY_AT
+    pwCols = CELL_COLUMN_COUNT
+    ` it goes on until the squash of the last note of THE TUNE. see THE FISH DANCE TO THE TUNE.
+    pwStage = PARTY_OOMF
+    pwSteps = PARTY_DANCE_BEATS
+    pwEnd = PARTY_TUNE_LAND_MS + PARTY_TUNE_LEAD_MS
+    pwEnd = pwEnd + PARTY_LAND_MS
+
+    pwStop = 0
+    if pwAge >= pwEnd then pwStop = 1
+    if PARTY_STOP_WANT then pwStop = 1
+    if LIVE_MOVE_ACTIVE then pwStop = 1
+
+    if pwStop
+        ` every fish goes back to its cell, and frame_scale_wave gives it back its size on the next frame
+        PARTY_WAVE = 0
+        PARTY_STOP_WANT = 0
+        for pwI = 0 to CELL_COUNT - 1
+            pwX = getCellX(CELLS(pwI).coord.x)
+            pwY = getCellY(CELLS(pwI).coord.y)
+            position sprite CELLS(pwI).spriteId, pwX, pwY
+        next
+        return
+    endif
+
+    ` a fish hops as high on a board that has grown, next to its cells, as on the first one
+    pwCell# = CELL_SIZE
+    pwHopPx# = PARTY_HOP_PX# * pwCell# / 28.0
+    pwHopPx# = pwHopPx# * (.85 + .15 * pwStage)
+    pwHopMs# = PARTY_TUNE_BEAT_MS
+    pwLandMs# = PARTY_LAND_MS
+    ` the board sways, there and back over two beats
+    pwSwayT# = pwAge - PARTY_TUNE_LEAD_MS
+    pwSwayT# = pwSwayT# - PARTY_DANCE_FIRST_MS
+    pwSwayT# = pwSwayT# / pwHopMs#
+    pwSway# = 0
+    if pwSwayT# > -1
+        pwSway# = sin(pwSwayT# * 3.14159) * PARTY_SWAY_PX# * pwCell# / 28.0
+    endif
+    ` THE STEPS: every fish's turn in the dance, once, as it starts
+    if PARTY_FISH_TURN(0) < 0
+        for pwI = 0 to CELL_COUNT - 1
+            if pwI < 400
+                PARTY_FISH_TURN(pwI) = partyDanceTurn(PARTY_STEP, CELLS(pwI).coord.x, CELLS(pwI).coord.y, CELLS(pwI).value, pwCols, CELL_ROW_COUNT)
+            endif
+        next
+    endif
+    for pwI = 0 to CELL_COUNT - 1
+        pwCol = CELLS(pwI).coord.x
+        pwRow = CELLS(pwI).coord.y
+        pwUp# = 0
+        pwFlat# = 0
+        pwTurn = PARTY_FISH_TURN(pwI)
+        for pwS = 0 to pwSteps - 1
+            ` a fish hops on the beats of its turn in THE STEPS of this party, and all of them on the last one. it
+            ` goes up a beat before, and lands on it.
+            pwMine = 0
+            if pwS mod PARTY_DANCE_TURNS = pwTurn then pwMine = 1
+            if pwS = pwSteps - 1 then pwMine = 1
+            pwT = pwAge - PARTY_TUNE_LEAD_MS
+            pwT = pwT - PARTY_DANCE_FIRST_MS
+            pwT = pwT - pwS * PARTY_TUNE_BEAT_MS
+            pwT = pwT + PARTY_TUNE_BEAT_MS
+            if pwMine = 0 then pwT = -1
+            if pwT >= 0
+                ` higher on a note than on a rest, and highest on the last note
+                pwHigh# = PARTY_DANCE_REST#
+                if PARTY_BEAT_NOTE(pwS) then pwHigh# = 1
+                if pwS = pwSteps - 1 then pwHigh# = PARTY_DANCE_LAST#
+                if pwT < PARTY_TUNE_BEAT_MS
+                    pwQ# = pwT
+                    pwQ# = pwQ# / pwHopMs#
+                    pwUp# = sin(pwQ# * 3.14159) * pwHigh#
+                else
+                    ` and it squashes as it lands
+                    pwLandT = pwT - PARTY_TUNE_BEAT_MS
+                    if pwLandT < PARTY_LAND_MS
+                        pwQ# = pwLandT
+                        pwQ# = pwQ# / pwLandMs#
+                        pwFlat# = sin(pwQ# * 3.14159)
+                    endif
+                endif
+                ` the column lets out bubbles as it goes up. (it played a note too, a step higher for each column, until
+                ` THE TUNE took its place.)
+                if pwRow = 0
+                    if pwCol < 32
+                        pwSay = pwS * 32 + pwCol
+                        if pwSay > 383 then pwSay = 383
+                        if PARTY_SOUNDED(pwSay) = 0
+                            PARTY_SOUNDED(pwSay) = 1
+                            for pwB = 0 to 1
+                                pwBubRow = rnd(CELL_ROW_COUNT)
+                                spawnBubblesOnLayer(getCellX(pwCol), getCellY(pwBubRow), CELL_SIZE / 3, 1, 0, rgb(255, 255, 255), ORDER_FLOAT_BUBBLES, CB_QUIET, 200, getBoardBubbleScale())
+                            next
+                        endif
+                    endif
+                endif
+            endif
+        next
+
+        ` a fish in a bubble, and the diver, stay where they are: what is drawn with them would be left behind
+        pwSkip = 0
+        if BUBBLED_AT(pwI) then pwSkip = 1
+        if DIVER_ON
+            if DIVER_AT = pwI then pwSkip = 1
+        endif
+        if pwSkip = 0
+            pwX = getCellX(pwCol)
+            pwY = getCellY(pwRow)
+            pwLift# = pwUp# * pwHopPx#
+            position sprite CELLS(pwI).spriteId, pwX + pwSway#, pwY - pwLift#
+            pwSize# = tweenVal(CELLS(pwI).scaleWaveTweenId) * CELL_ART_SIZE * CORAL_SIT#(pwI)
+            if pwUp# > 0
+                ` it stretches up as it goes
+                pwStretch# = pwUp#
+                if pwStretch# > 1 then pwStretch# = 1
+                pwWide# = pwSize# * (1 - .16 * pwStretch#)
+                pwTall# = pwSize# * (1 + .24 * pwStretch#)
+                size sprite CELLS(pwI).spriteId, pwWide#, pwTall#
+            endif
+            if pwFlat# > 0
+                pwWide# = pwSize# * (1 + .22 * pwFlat#)
+                pwTall# = pwSize# * (1 - .2 * pwFlat#)
+                size sprite CELLS(pwI).spriteId, pwWide#, pwTall#
+            endif
+        endif
+    next
+return
+
+
+routines_party_exit:
+
+
+` ---- THE POOL, made by celebration-samples/render_party_pool.py. do not change it here: change the script,
+` and run it again. see THE POOL in fish_headers_party.
+function partyPoolSetup()
+    PARTY_INST_LOUD#(INSTRUMENT_BELL) = 0.300
+    PARTY_INST_LOUD#(INSTRUMENT_PLUCK) = 0.250
+    PARTY_INST_LOUD#(INSTRUMENT_SWELL) = 0.150
+    PARTY_INST_LOUD#(INSTRUMENT_CHOIR) = 0.150
+    PARTY_INST_LOUD#(INSTRUMENT_WAIL) = 0.130
+    PARTY_LAYER_DUCK#(0) = 1.000
+    PARTY_LAYER_DUCK#(1) = 1.000
+    PARTY_LAYER_DUCK#(2) = 0.880
+    PARTY_LAYER_DUCK#(3) = 0.800
+    PARTY_LAYER_DUCK#(4) = 0.750
+    PARTY_LAYER_DUCK#(5) = 0.720
+    partyPoolChordTones(0, 53, 57, 60) `F
+    partyPoolChordTones(1, 58, 62, 65) `Bb
+    partyPoolChordTones(2, 60, 64, 67) `C
+    partyPoolChordTones(3, 62, 65, 69) `Dm
+    partyPoolChordTones(4, 55, 58, 62) `Gm
+    partyPoolChordTones(5, 57, 60, 64) `Am
+    partyPoolChordTones(6, 57, 61, 64) `A
+    ` clair turn
+    partyPoolMelody(0, 408, INSTRUMENT_BELL, 2, 1, 0, 1.475, "clair-turn")
+    partyPoolNotes(77, 79, 77, -1, 81, -1, 84, -2)
+    partyPoolChords(1, 1, 2, 0, 0, -2, -2, -2)
+    ` arabesque
+    partyPoolMelody(1, 221, INSTRUMENT_PLUCK, 4, 2, 0, 1.585, "arabesque")
+    partyPoolNotes(77, 79, 74, 77, 72, 74, 69, 72)
+    partyPoolNotes(67, 69, 65, 69, 64, -1, -1, -1)
+    partyPoolNotes(-1, -1, 62, -2, -2, -2, -2, -2)
+    partyPoolChords(1, 0, 0, 2, 1, 1, -2, -2)
+    ` raindrop
+    partyPoolMelody(2, 353, INSTRUMENT_BELL, 4, 2, 0, 1.314, "raindrop")
+    partyPoolNotes(81, -1, -1, 77, 72, -1, -1, -1)
+    partyPoolNotes(74, -1, -1, -1, -1, -1, 76, 77)
+    partyPoolNotes(79, -2, -2, -2, -2, -2, -2, -2)
+    partyPoolChords(0, 0, 1, 0, 1, -2, -2, -2)
+    ` reverie
+    partyPoolMelody(3, 300, INSTRUMENT_BELL, 4, 2, 0, 1.368, "reverie")
+    partyPoolNotes(72, -1, -1, -1, -1, 70, 69, 70)
+    partyPoolNotes(72, -1, -1, 77, -1, 76, 74, 76)
+    partyPoolNotes(77, -1, -1, 81, -2, -2, -2, -2)
+    partyPoolChords(0, 1, 0, 2, 0, 0, -2, -2)
+    ` gymnopedie
+    partyPoolMelody(4, 400, INSTRUMENT_SWELL, 4, 1, 0, 2.383, "gymnopedie")
+    partyPoolNotes(81, 84, 82, 81, 76, 74, 76, 77)
+    partyPoolNotes(72, -1, -1, -1, -1, -1, 69, -2)
+    partyPoolChords(0, 1, 0, 0, 0, -2, -2, -2)
+    ` elise
+    partyPoolMelody(5, 353, INSTRUMENT_BELL, 2, 2, 0, 1.645, "elise")
+    partyPoolNotes(81, 82, 81, -1, -1, -1, 81, 82)
+    partyPoolNotes(81, -1, 76, -1, 79, -1, 77, -1)
+    partyPoolNotes(74, -2, -2, -2, -2, -2, -2, -2)
+    partyPoolChords(3, 3, 3, 3, 3, 6, 4, 3)
+    partyPoolChords(3, 3, -2, -2, -2, -2, -2, -2)
+    ` londonderry
+    partyPoolMelody(6, 442, INSTRUMENT_CHOIR, 4, 1, 1, 1.921, "londonderry")
+    partyPoolNotes(64, 65, 67, 69, -1, -1, 67, 69)
+    partyPoolNotes(74, 72, 69, -2, -2, -2, -2, -2)
+    partyPoolChords(2, 0, 1, 0, 0, -2, -2, -2)
+endfunction
+` ---- the end of THE POOL
+
+
+` how many of the won bars of the overflow are in the stack
+function stackWonCount()
+    swcWon = OVERFLOW_TIER - STACK_GONE
+    if swcWon < 0 then swcWon = 0
+    if swcWon > STACK_ROWS then swcWon = STACK_ROWS
+endfunction swcWon
+
+
+` 1 when the bar that is filling toward the next one shows, at the top of the stack
+function stackTopWanted()
+    stwWant = 0
+    if SCORE_BAR_HOLD > 0
+        if OVERFLOW_TIER < OVERFLOW_TIER_MAX
+            if OVERFLOW_TIER > 0 then stwWant = 1
+            if OVERFLOW_POINTS > 0 then stwWant = 1
+        endif
+    endif
+    ` it fades away as the won ones shoot to the count
+    if PAY_ON then stwWant = 0
+    if PAY_DONE then stwWant = 0
+endfunction stwWant
+
+
+` where every bar of the stack belongs on this frame, and the spring that takes it there. frame_score calls this.
+function stackStep()
+    ssNow = game ms()
+    ssGone = ssNow - STACK_LAST_MS
+    STACK_LAST_MS = ssNow
+    if ssGone < 0 then ssGone = 0
+    if ssGone > 100 then ssGone = 100
+
+    ssWon = stackWonCount()
+    ssTop = stackTopWanted()
+    ssFade# = ssGone
+    ssFade# = ssFade# / 140.0
+    if ssTop
+        STACK_TOP_A# = STACK_TOP_A# + ssFade#
+        if STACK_TOP_A# > 1
+            STACK_TOP_A# = 1
+        endif
+    else
+        STACK_TOP_A# = STACK_TOP_A# - ssFade#
+        if STACK_TOP_A# < 0
+            STACK_TOP_A# = 0
+        endif
+    endif
+    ssRows = ssWon + ssTop
+    ` the one that was not won keeps its place until it has gone. see THE ONE THAT WAS NOT WON.
+    if LEAVE_ON
+        if ssTop = 0 then ssRows = ssRows + 1
+    endif
+
+    ` in steps of 16 ms, so that it springs the same however fast the frames come
+    STACK_ACC = STACK_ACC + ssGone
+    while STACK_ACC >= 16
+        STACK_ACC = STACK_ACC - 16
+        ssWant# = SCORE_POS.y + ssRows * STACK_PITCH
+        STACK_MAIN_V# = STACK_MAIN_V# * STACK_DAMP# + (ssWant# - STACK_MAIN_Y#) * STACK_SPRING#
+        STACK_MAIN_Y# = STACK_MAIN_Y# + STACK_MAIN_V#
+        ssR = 0
+        while ssR < ssWon
+            ` the newest is on top, and the first one won is at the bottom, on the full bar
+            ssAbove = ssRows - ssR
+            ssAbove = ssAbove - 1
+            ssWant# = SCORE_POS.y + ssAbove * STACK_PITCH
+            STACK_V#(ssR) = STACK_V#(ssR) * STACK_DAMP# + (ssWant# - STACK_Y#(ssR)) * STACK_SPRING#
+            STACK_Y#(ssR) = STACK_Y#(ssR) + STACK_V#(ssR)
+            ssR = ssR + 1
+        endwhile
+    endwhile
+
+    ssDown# = STACK_MAIN_Y# - SCORE_POS.y
+    ssDown# = ssDown# + .5
+    STACK_MAIN_DY = ssDown#
+    if ssDown# < 0
+        STACK_MAIN_DY = 0
+    endif
+endfunction
+
+
+` the bars of the stack, on this frame: the won ones, and the back of the one that is filling, at the top.
+` the fill of that one is drawn by chargeDrawOverflow. frame_score calls this, as it draws the round bar.
+function stackDraw(sdX, sdW, sdShakeX, sdShakeY)
+    sdKeep# = HUD_KEEP# * HUD_KEEP_BAR#
+    sdWon = stackWonCount()
+    sdNow# = game ms()
+    sdTall = SCORE_SIZE.y
+    for sdR = 0 to STACK_ROWS - 1
+        sdBack = STACK_BACK(sdR)
+        sdFill = STACK_FILL(sdR)
+        sdMode = 0
+        if sdR < sdWon then sdMode = 1
+        ` the one on top is drawn by the payback while it snaps into a ball. see THE PAYBACK.
+        if STACK_HIDE_TOP
+            if sdR = sdWon - 1 then sdMode = 0
+        endif
+        if sdR = sdWon
+            if STACK_TOP_A# > 0 then sdMode = 2
+        endif
+
+        if sdMode = 0
+            size sprite sdBack, 0, 0
+            size sprite sdFill, 0, 0
+            size sprite STACK_SHADOW_L(sdR), 0, 0
+            size sprite STACK_SHADOW_B(sdR), 0, 0
+        endif
+
+        if sdMode = 1
+            sdY# = STACK_Y#(sdR) + .5
+            sdY = sdY#
+            sdY = sdY + sdShakeY
+            sdBx = sdX + sdShakeX
+            size sprite sdBack, sdW, sdTall
+            position sprite sdBack, sdBx, sdY
+            color sprite sdBack, rgb(32, 64, 128, 128 * sdKeep#)
+            barShadowDraw(STACK_SHADOW_L(sdR), STACK_SHADOW_B(sdR), sdBx, sdY, sdW, sdTall)
+            ` a won one is full, in the color of its tier, and a light band runs along it
+            sdBand# = .5 + .5 * sin(sdNow# / 260.0 + sdR * 1.7)
+            sdMix# = .12 + .22 * sdBand#
+            sdCr = chargeLerp(CHARGE_OVER_R(sdR), 255, sdMix#)
+            sdCg = chargeLerp(CHARGE_OVER_G(sdR), 255, sdMix#)
+            sdCb = chargeLerp(CHARGE_OVER_B(sdR), 255, sdMix#)
+            size sprite sdFill, sdW - 2, sdTall - 2
+            position sprite sdFill, sdBx + 1, sdY + 1
+            color sprite sdFill, rgb(sdCr, sdCg, sdCb, 255 * sdKeep#)
+        endif
+
+        if sdMode = 2
+            sdY = SCORE_POS.y + sdShakeY
+            sdBx = sdX + sdShakeX
+            size sprite sdBack, sdW, sdTall
+            position sprite sdBack, sdBx, sdY
+            color sprite sdBack, rgb(32, 64, 128, 128 * sdKeep# * STACK_TOP_A#)
+            barShadowDraw(STACK_SHADOW_L(sdR), STACK_SHADOW_B(sdR), sdBx, sdY, sdW, sdTall)
+            color sprite STACK_SHADOW_L(sdR), rgb(0, 0, 0, 110 * STACK_TOP_A#)
+            color sprite STACK_SHADOW_B(sdR), rgb(0, 0, 0, 110 * STACK_TOP_A#)
+            size sprite sdFill, 0, 0
+        endif
+        if sdMode = 1
+            color sprite STACK_SHADOW_L(sdR), rgb(0, 0, 0, 110 * sdKeep#)
+            color sprite STACK_SHADOW_B(sdR), rgb(0, 0, 0, 110 * sdKeep#)
+        endif
+    next
+endfunction
+
+
+` a bar of the overflow has been won, and OVERFLOW_TIER is how many have been now. it knocks its moves off of the
+` count, which does not show it until the bar shoots over there. see THE PAYBACK in fish_headers_party.
+function partyTierWon(ptwTier)
+    ptwMoves = OVERFLOW_MOVES_FIRST
+    ptwN = 1
+    while ptwN < ptwTier
+        ptwMoves = ptwMoves * 2
+        ptwN = ptwN + 1
+    endwhile
+    if ptwMoves > CURRENT_MOVE_COUNT then ptwMoves = CURRENT_MOVE_COUNT
+    if ptwMoves < 0 then ptwMoves = 0
+
+    ptwBefore = CURRENT_MOVE_COUNT
+    if ptwMoves > 0
+        registerMove(0 - ptwMoves)
+    endif
+    ptwPaid = ptwBefore - CURRENT_MOVE_COUNT
+    if ptwPaid < 0 then ptwPaid = 0
+
+    ptwSlot = ptwTier - 1
+    if ptwSlot >= 0
+        if ptwSlot < STACK_ROWS
+            OVERFLOW_MOVES_PAID(ptwSlot) = ptwPaid
+        endif
+    endif
+    if ptwPaid > 0
+        PAY_OWED = PAY_OWED + ptwPaid
+        PAY_SHOWN = -1
+        payShowMoves()
+    endif
+
+    ` the bar that was filling is a won one now, right where it was, at the top. the rest get pushed down.
+    ptwRow = ptwTier - STACK_GONE
+    ptwRow = ptwRow - 1
+    if ptwRow >= 0
+        if ptwRow < STACK_ROWS
+            STACK_Y#(ptwRow) = SCORE_POS.y
+            STACK_V#(ptwRow) = 0
+        endif
+    endif
+    ` and a new one comes in on top, empty, so it starts from nothing
+    STACK_TOP_A# = 0
+endfunction
+
+
+` the count shows the moves, but for the ones that a bar has knocked off and that have not got there yet
+function payShowMoves()
+    psmWant = CURRENT_MOVE_COUNT + PAY_OWED
+    if psmWant <> PAY_SHOWN
+        PAY_SHOWN = psmWant
+        set text MOVE_COUNT_TEXT_ID, str$(psmWant)
+    endif
+endfunction
+
+
+` nothing has been won past the end of the bar. resetOverflow, in fish_funcs, calls this.
+function payReset()
+    for prI = 0 to STACK_ROWS - 1
+        OVERFLOW_MOVES_PAID(prI) = 0
+        if PAY_FLY_ON(prI)
+            PAY_FLY_ON(prI) = 0
+            hide sprite PAY_FLY_SPRITE(prI)
+            hide sprite PAY_BALL_SPRITE(prI)
+        endif
+        PAY_FLY_PHASE(prI) = 0
+    next
+    STACK_GONE = 0
+    STACK_HIDE_TOP = 0
+    PAY_TICK_LEFT = 0
+    if LEAVE_ON
+        LEAVE_ON = 0
+        hide sprite LEAVE_BACK_SPRITE
+        hide sprite LEAVE_FILL_SPRITE
+    endif
+    PAY_ON = 0
+    PAY_DONE = 0
+    PARTY_ON = 0
+    PARTY_TUNE_WANT = 0
+    PARTY_TUNE_HOLD_UNTIL = 0
+    PARTY_SAW_SCHOOL = 0
+    PARTY_SAW_CORAL = 0
+    PARTY_SAW_RAINBOW = 0
+    if PARTY_WAVE then PARTY_STOP_WANT = 1
+    if PAY_OWED > 0
+        PAY_OWED = 0
+        PAY_SHOWN = -1
+        payShowMoves()
+    endif
+    if PAY_PUNCHING
+        PAY_PUNCHING = 0
+        size text y MOVE_COUNT_TEXT_ID, HUD_NUM_TALL#
+    endif
+endfunction
+
+
+` the board has settled at the end of a round. 1 while the bars of the overflow are still going to the count, and the
+` round has to wait. the first time it is asked, it sets them off. once they are all in, the party starts.
+` `phWave` is 1 when the upgrade screen is coming, so that the fish can dance. frame_score asks.
+function payHolds(phWave)
+    if PAY_DONE = 0
+        if PAY_ON = 0
+            PAY_ON = 1
+            PAY_AT = game ms()
+            PAY_COUNT = stackWonCount()
+            PAY_NEXT = 0
+            PAY_LANDED = 0
+            PAY_NEXT_AT = PAY_AT + PAY_FIRST_MS
+            PAY_TICK_LEFT = 0
+            PAY_WAVE_WANT = phWave
+            ` the one that was filling, and did not fill, goes first
+            if STACK_TOP_A# > .05
+                leaveStart()
+                phLeaveMs = LEAVE_SHRINK_MS + LEAVE_WIND_MS + LEAVE_ZIP_MS
+                PAY_NEXT_AT = PAY_AT + phLeaveMs + 200
+                PAY_DONE_AT = PAY_AT + phLeaveMs + PAY_END_MS
+            endif
+        endif
+    endif
+    phBusy = PAY_ON
+endfunction phBusy
+
+
+` the party starts: the wave of the fish, and the fireworks far off
+function partyStart(psWave)
+    PARTY_ON = 1
+    PARTY_AT = game ms()
+    PARTY_WAVE = psWave
+    PARTY_STOP_WANT = 0
+    ` THE STEPS: a dance that the party before did not have
+    psStepWas = PARTY_STEP
+    PARTY_STEP = rnd(PARTY_STEP_COUNT - 1)
+    if PARTY_STEP >= psStepWas then PARTY_STEP = PARTY_STEP + 1
+    if PARTY_STEP_FORCE >= 0 then PARTY_STEP = PARTY_STEP_FORCE
+    PARTY_DANCE_TURNS = partyDanceTurns(PARTY_STEP)
+    PARTY_FISH_TURN(0) = -1
+    for psI = 0 to 383
+        PARTY_SOUNDED(psI) = 0
+    next
+    ` THE TUNE of this round: its melody, its oomf, and its notes, with its layers. see fish_headers_party.
+    PARTY_MELODY = partyPickMelody()
+    PARTY_OOMF = partyOomf()
+    partyBuildTune()
+    PARTY_TUNE_WANT = psWave
+    PARTY_TUNE_HOLD_UNTIL = 0
+    if psWave
+        ` the upgrade screen waits for it to land. see THE TUNE FINISHES.
+        PARTY_TUNE_HOLD_UNTIL = PARTY_AT + PARTY_TUNE_LEAD_MS
+        PARTY_TUNE_HOLD_UNTIL = PARTY_TUNE_HOLD_UNTIL + PARTY_TUNE_LAND_MS
+        PARTY_TUNE_HOLD_UNTIL = PARTY_TUNE_HOLD_UNTIL + PARTY_TUNE_AFTER_MS
+        ` the tune of the game that is playing stops, and the bright chord comes in under this one and stays. the
+        ` music holds off until it has rung out. see THE MUSIC HOLDS OFF.
+        MELODY_PLAYING = -1
+        PARTY_TUNE_UNTIL = PARTY_TUNE_LAND_MS + PARTY_TUNE_LEAD_MS
+        PARTY_TUNE_UNTIL = PARTY_TUNE_UNTIL + PARTY_TUNE_RING_MS
+        PARTY_TUNE_UNTIL = PARTY_TUNE_UNTIL + PARTY_AT
+        if MUSIC_CHORD_MS < PARTY_TUNE_UNTIL then MUSIC_CHORD_MS = PARTY_TUNE_UNTIL
+        ` and a tune that starts on its own waits a little more after it, the way that it does after the praise
+        if MELODY_AUTO_MS < PARTY_TUNE_UNTIL + MELODY_GAP_MIN / 2 then MELODY_AUTO_MS = PARTY_TUNE_UNTIL + MELODY_GAP_MIN / 2
+        if MUSIC_CHORD <> MUSIC_CHORD_BB
+            setMusicChord(MUSIC_CHORD_BB, 1.5)
+        endif
+    endif
+    partyAimShots()
+endfunction
+
+
+` THE FIREWORKS GO OFF ON ITS NOTES: a big one on the note that each chord starts on, and on the last note, which the
+` first one is kept for; a little one on each note in between; and THE ONES WITH THEM with the big ones. each is sent
+` up so that it bursts on its note. the big ones go off in turns, on the left and the right, and not too near the top.
+function partyAimShots()
+    pasM = PARTY_MELODY
+    pasFirst = PARTY_POOL_FIRST(pasM)
+    pasSpan = PARTY_POOL_SPAN(pasM)
+    pasLand = PARTY_POOL_LEN(pasM) - 1
+    for pasI = 0 to FW_SHOT_SLOTS - 1
+        FW_SHOT_STATE(pasI) = 2
+        FW_SHOT_SMALL(pasI) = 0
+    next
+    partyShotBig(0, pasLand)
+    pasBig = 1
+    pasSmall = 0
+    for pasK = 0 to pasLand - 1
+        pasNote = PARTY_POOL_NOTE(pasFirst + pasK)
+        if pasNote >= 0
+            pasOnChord = pasK mod pasSpan
+            pasDone = 0
+            if pasOnChord = 0
+                if pasBig < FW_SHOTS
+                    partyShotBig(pasBig, pasK)
+                    pasBig = pasBig + 1
+                    pasDone = 1
+                endif
+            endif
+            if pasDone = 0
+                if pasSmall < FW_SMALL_SHOTS
+                    pasSlot = FW_SHOTS + pasSmall
+                    partyShotSmall(pasSlot, pasK)
+                    pasSmall = pasSmall + 1
+                endif
+            endif
+        endif
+    next
+    ` THE ONES WITH THEM: up at the same moment as their big one, anywhere across, the other side of the screen first
+    pasWith = PARTY_WITH(PARTY_OOMF)
+    for pasI = 0 to FW_SHOTS - 1
+        for pasW = 0 to FW_WITH_MAX - 1
+            pasSlot = pasI * FW_WITH_MAX
+            pasSlot = FW_WITH_FIRST + pasSlot + pasW
+            FW_SHOT_AT(pasSlot) = FW_SHOT_AT(pasI) + rnd(50)
+            if FW_SHOT_X(pasI) < 285
+                FW_SHOT_X(pasSlot) = 300 + rnd(250)
+            else
+                FW_SHOT_X(pasSlot) = 20 + rnd(250)
+            endif
+            if pasW = 1
+                FW_SHOT_X(pasSlot) = 90 + rnd(390)
+            endif
+            FW_SHOT_Y(pasSlot) = 60 + rnd(130)
+            FW_SHOT_SMALL(pasSlot) = 2
+            FW_SHOT_STATE(pasSlot) = FW_SHOT_STATE(pasI)
+            if pasW >= pasWith then FW_SHOT_STATE(pasSlot) = 2
+        next
+    next
+endfunction
+
+
+` a big firework, sent up so that it bursts on a step of THE TUNE
+function partyShotBig(psbSlot, psbStep)
+    FW_SHOT_AT(psbSlot) = psbStep * PARTY_TUNE_STEP_MS
+    FW_SHOT_AT(psbSlot) = FW_SHOT_AT(psbSlot) + PARTY_TUNE_LEAD_MS
+    FW_SHOT_AT(psbSlot) = FW_SHOT_AT(psbSlot) - FW_RISE_MS
+    if psbSlot mod 2 = 0
+        FW_SHOT_X(psbSlot) = 24 + rnd(230)
+    else
+        FW_SHOT_X(psbSlot) = 316 + rnd(230)
+    endif
+    FW_SHOT_Y(psbSlot) = 70 + rnd(110)
+    FW_SHOT_SMALL(psbSlot) = 0
+    FW_SHOT_STATE(psbSlot) = 0
+endfunction
+
+
+` one of THE LITTLE ONES, on a step of THE TUNE, anywhere across, a little lower, further off
+function partyShotSmall(pssSlot, pssStep)
+    FW_SHOT_AT(pssSlot) = pssStep * PARTY_TUNE_STEP_MS
+    FW_SHOT_AT(pssSlot) = FW_SHOT_AT(pssSlot) + PARTY_TUNE_LEAD_MS
+    FW_SHOT_AT(pssSlot) = FW_SHOT_AT(pssSlot) - FW_SMALL_RISE_MS
+    FW_SHOT_X(pssSlot) = 30 + rnd(510)
+    FW_SHOT_Y(pssSlot) = 100 + rnd(110)
+    FW_SHOT_SMALL(pssSlot) = 1
+    FW_SHOT_STATE(pssSlot) = 0
+endfunction
+
+
+` the melody of this round's party: the bright ones of THE POOL in turn, round by round, and the coral's for a round
+` where coral grew. it goes by the round, not by chance, so that a seeded game is not changed by it.
+function partyPickMelody()
+    ppmPick = CURRENT_ROUND mod PARTY_POOL_BRIGHT
+    if ppmPick < 0 then ppmPick = 0
+    if PARTY_SAW_CORAL then ppmPick = PARTY_POOL_BRIGHT
+endfunction ppmPick
+
+
+` the OOMF of this round's party: a third more for each third of the game that has gone, and one more for two bars of
+` the overflow won in the round. a game that goes on past its rounds stays at the most.
+function partyOomf()
+    poOomf = 1
+    if GAME_ROUND_CAP > 0
+        poOomf = CURRENT_ROUND * 3
+        poOomf = poOomf / GAME_ROUND_CAP
+        poOomf = poOomf + 1
+    endif
+    if PAY_COUNT >= PARTY_OOMF_BARS then poOomf = poOomf + 1
+    if poOomf > 3 then poOomf = 3
+    if poOomf < 1 then poOomf = 1
+endfunction poOomf
+
+
+` THE NOTES OF THE TUNE, for PARTY_MELODY at PARTY_OOMF, with the layers of the round. tune_events in
+` celebration-samples/render_party_pool.py builds the same notes, to listen to and to make the bands loud enough by:
+` if this changes, change that.
+function partyBuildTune()
+    pbM = PARTY_MELODY
+    pbFirst = PARTY_POOL_FIRST(pbM)
+    pbLand = PARTY_POOL_LEN(pbM) - 1
+    pbSpan = PARTY_POOL_SPAN(pbM)
+    pbCF = PARTY_POOL_CHORD_FIRST(pbM)
+    pbCN = PARTY_POOL_CHORDS(pbM)
+    pbInst = PARTY_POOL_INST(pbM)
+    pbLast = PARTY_POOL_NOTE(pbFirst + pbLand)
+    pbLanding = PARTY_POOL_CHORD(pbCF + pbCN - 1)
+    PARTY_TUNE_STEP_MS = PARTY_POOL_STEP_MS(pbM)
+    PARTY_TUNE_LAND_MS = pbLand * PARTY_TUNE_STEP_MS
+    ` THE LAYERS of the round
+    pbSchool = PARTY_SAW_SCHOOL
+    pbCoral = PARTY_SAW_CORAL
+    pbRainbow = PARTY_SAW_RAINBOW
+    pbNight = TIDE_NIGHT
+    pbHot = 0
+    if HOT_BONUS >= PARTY_HOT_LAYER then pbHot = 1
+    pbLayers = pbSchool + pbCoral
+    pbLayers = pbLayers + pbRainbow
+    pbLayers = pbLayers + pbNight
+    pbLayers = pbLayers + pbHot
+    if pbLayers > 5 then pbLayers = 5
+    PARTY_TUNE_GAIN# = PARTY_POOL_GAIN#(pbM) * PARTY_LAYER_DUCK#(pbLayers)
+    PARTY_EV_COUNT = 0
+
+    ` the melody
+    for pbK = 0 to pbLand
+        pbN = PARTY_POOL_NOTE(pbFirst + pbK)
+        if pbN >= 0
+            partyEv(pbK * 2, pbInst, pbN, 1.0)
+        endif
+    next
+    ` the landing, warm: its last note again an octave down, and the chord
+    partyEv(pbLand * 2, INSTRUMENT_PLUCK, pbLast - 12, .75)
+    for pbT = 0 to 2
+        partyEv(pbLand * 2, INSTRUMENT_SWELL, PARTY_CHORD_TONE(pbLanding * 3 + pbT), .6)
+    next
+    ` a soft chord under it, at every change
+    for pbC = 0 to pbCN - 1
+        pbAt = pbC * pbSpan
+        if pbAt < pbLand
+            pbChord = PARTY_POOL_CHORD(pbCF + pbC)
+            for pbT = 0 to 2
+                partyEv(pbAt * 2, INSTRUMENT_SWELL, PARTY_CHORD_TONE(pbChord * 3 + pbT), .4)
+            next
+        endif
+    next
+    ` OOMF 2: the melody an octave down too (and the bass and the kick, which are THE BAND)
+    if PARTY_OOMF >= 2
+        for pbK = 0 to pbLand
+            pbN = PARTY_POOL_NOTE(pbFirst + pbK)
+            if pbN >= 0
+                partyEv(pbK * 2, INSTRUMENT_PLUCK, pbN - 12, .45)
+            endif
+        next
+    endif
+    ` OOMF 3: a choir on the chords, and on the landing with a bell on top of it (and the shaker, the timpani and
+    ` the cymbal, which are THE BAND)
+    if PARTY_OOMF >= 3
+        for pbC = 0 to pbCN - 1
+            pbAt = pbC * pbSpan
+            if pbAt < pbLand
+                pbChord = PARTY_POOL_CHORD(pbCF + pbC)
+                for pbT = 1 to 2
+                    partyEv(pbAt * 2, INSTRUMENT_CHOIR, PARTY_CHORD_TONE(pbChord * 3 + pbT), .5)
+                next
+            endif
+        next
+        for pbT = 0 to 2
+            partyEv(pbLand * 2, INSTRUMENT_CHOIR, PARTY_CHORD_TONE(pbLanding * 3 + pbT), .8)
+        next
+        partyEv(pbLand * 2, INSTRUMENT_BELL, pbLast + 12, .5)
+    endif
+    ` a school: the choir sings the melody
+    if pbSchool
+        for pbK = 0 to pbLand
+            pbN = PARTY_POOL_NOTE(pbFirst + pbK)
+            if pbN >= 0
+                partyEv(pbK * 2, INSTRUMENT_CHOIR, pbN, .8)
+            endif
+        next
+    endif
+    ` coral: the swell answers its last three notes, a step and a half behind
+    if pbCoral
+        pbGot = 0
+        for pbJ = 0 to pbLand
+            pbK = pbLand - pbJ
+            pbN = PARTY_POOL_NOTE(pbFirst + pbK)
+            if pbN >= 0
+                if pbGot < 3
+                    pbGot = pbGot + 1
+                    pbHalf = pbK * 2
+                    pbHalf = pbHalf + 3
+                    partyEv(pbHalf, INSTRUMENT_SWELL, pbN, .7)
+                endif
+            endif
+        next
+    endif
+    ` a rainbow fish: the bell shimmers up the chords, two octaves up, in eighths
+    if pbRainbow
+        for pbK = 0 to pbLand - 1
+            pbChord = partyChordAt(pbK)
+            pbT = pbK mod 3
+            pbN = PARTY_CHORD_TONE(pbChord * 3 + pbT) + 24
+            partyEv(pbK * 2, INSTRUMENT_BELL, pbN, .5)
+            pbT = pbK + 1
+            pbT = pbT mod 3
+            pbN = PARTY_CHORD_TONE(pbChord * 3 + pbT) + 24
+            partyEv(pbK * 2 + 1, INSTRUMENT_BELL, pbN, .35)
+        next
+    endif
+    ` night: the melody echoed an octave down, a step behind, and the wail on the first chord and the landing
+    if pbNight
+        for pbK = 0 to pbLand
+            pbN = PARTY_POOL_NOTE(pbFirst + pbK)
+            if pbN >= 0
+                pbHalf = pbK * 2
+                pbHalf = pbHalf + 2
+                partyEv(pbHalf, INSTRUMENT_PLUCK, pbN - 12, .35)
+            endif
+        next
+        pbChord = PARTY_POOL_CHORD(pbCF)
+        for pbT = 1 to 2
+            partyEv(0, INSTRUMENT_WAIL, PARTY_CHORD_TONE(pbChord * 3 + pbT), .4)
+        next
+        for pbT = 1 to 2
+            partyEv(pbLand * 2, INSTRUMENT_WAIL, PARTY_CHORD_TONE(pbLanding * 3 + pbT), .45)
+        next
+    endif
+    ` a hot streak: a pluck runs up and down the chords in eighths
+    if pbHot
+        for pbK = 0 to pbLand - 1
+            pbChord = partyChordAt(pbK)
+            pbN = PARTY_CHORD_TONE(pbChord * 3) + 12
+            partyEv(pbK * 2, INSTRUMENT_PLUCK, pbN, .35)
+            pbT = pbK mod 2
+            pbT = pbT + 1
+            pbN = PARTY_CHORD_TONE(pbChord * 3 + pbT) + 12
+            partyEv(pbK * 2 + 1, INSTRUMENT_PLUCK, pbN, .28)
+        next
+    endif
+    PARTY_EV_LEFT = PARTY_EV_COUNT
+    partyDanceBeats()
+endfunction
+
+
+` 1 once THE TUNE of the party has landed and rung, or when there is none: the cue can end, and the upgrade screen
+` come. see THE TUNE FINISHES.
+function partyTuneFinished()
+    ptfDone = 0
+    ptfNow = game ms()
+    if ptfNow >= PARTY_TUNE_HOLD_UNTIL then ptfDone = 1
+endfunction ptfDone
+
+
+` a note of THE TUNE, at a half step of it
+function partyEv(peHalf, peInst, peMidi, peLoud#)
+    if PARTY_EV_COUNT >= PARTY_EV_MAX then exitfunction
+    peI = PARTY_EV_COUNT
+    peMs = peHalf * PARTY_TUNE_STEP_MS
+    PARTY_EV_MS(peI) = peMs / 2
+    PARTY_EV_INST(peI) = peInst
+    PARTY_EV_MIDI(peI) = peMidi
+    peVol# = PARTY_INST_LOUD#(peInst) * peLoud#
+    peVol# = peVol# * PARTY_TUNE_GAIN#
+    if peVol# > 1 then peVol# = 1
+    PARTY_EV_VOL#(peI) = peVol#
+    PARTY_EV_DONE(peI) = 0
+    PARTY_EV_COUNT = peI + 1
+endfunction
+
+
+` the chord of PARTY_MELODY at a step of it
+function partyChordAt(pcaStep)
+    pcaM = PARTY_MELODY
+    pcaN = pcaStep / PARTY_POOL_SPAN(pcaM)
+    if pcaN > PARTY_POOL_CHORDS(pcaM) - 1 then pcaN = PARTY_POOL_CHORDS(pcaM) - 1
+    pcaChord = PARTY_POOL_CHORD(PARTY_POOL_CHORD_FIRST(pcaM) + pcaN)
+endfunction pcaChord
+
+
+` THE STEPS: how many turns a dance has. see fish_headers_party.
+function partyDanceTurns(pdtStep)
+    pdtN = 2
+    if pdtStep = PARTY_STEP_SWEEP then pdtN = 4
+    if pdtStep = PARTY_STEP_RIPPLE then pdtN = 3
+    if pdtStep = PARTY_STEP_DIAGONAL then pdtN = 3
+    if pdtStep = PARTY_STEP_KINDS then pdtN = 3
+    if pdtStep = PARTY_STEP_PINWHEEL then pdtN = 4
+endfunction pdtN
+
+
+` THE STEPS: the turn of the fish at a column and row, of a kind, in a dance, from 0 to its turns less one. a turn
+` that counts up across the board makes the hops run that way, a beat a turn.
+function partyDanceTurn(pdStep, pdCol, pdRow, pdKind, pdCols, pdRows)
+    pdTurn = (pdCol + pdRow) mod 2
+    if pdStep = PARTY_STEP_ROWS then pdTurn = pdRow mod 2
+    if pdStep = PARTY_STEP_SWEEP then pdTurn = pdCol mod 4
+    if pdStep = PARTY_STEP_DIAGONAL then pdTurn = (pdCol + pdRow) mod 3
+    if pdStep = PARTY_STEP_KINDS then pdTurn = abs(pdKind) mod 3
+    if pdStep = PARTY_STEP_RIPPLE
+        ` the ring that the cell is on, counting out from the middle
+        pdDx = abs(pdCol * 2 - (pdCols - 1))
+        pdDy = abs(pdRow * 2 - (pdRows - 1))
+        pdRing = pdDx
+        if pdDy > pdRing then pdRing = pdDy
+        pdRing = pdRing / 2
+        pdTurn = pdRing mod 3
+    endif
+    if pdStep = PARTY_STEP_PINWHEEL
+        ` the quarter of the board that the cell is in, going round
+        pdX# = pdCol * 2 - (pdCols - 1)
+        pdY# = pdRow * 2 - (pdRows - 1)
+        pdA# = atan2(pdY#, pdX#) + 3.14159
+        pdTurn = 0
+        if pdA# >= 1.5708 then pdTurn = 1
+        if pdA# >= 3.14159 then pdTurn = 2
+        if pdA# >= 4.71239 then pdTurn = 3
+    endif
+endfunction pdTurn
+
+
+` THE FISH DANCE TO THE TUNE: a beat is PARTY_POOL_DANCE steps of the melody, and the last beat is on its last note,
+` so the first is as many steps in as are left over. a beat that a note of the melody starts on is hopped higher.
+function partyDanceBeats()
+    pdM = PARTY_MELODY
+    pdK = PARTY_POOL_DANCE(pdM)
+    pdLand = PARTY_POOL_LEN(pdM) - 1
+    PARTY_TUNE_BEAT_MS = pdK * PARTY_TUNE_STEP_MS
+    pdFirstStep = pdLand mod pdK
+    PARTY_DANCE_FIRST_MS = pdFirstStep * PARTY_TUNE_STEP_MS
+    PARTY_DANCE_BEATS = pdLand / pdK
+    PARTY_DANCE_BEATS = PARTY_DANCE_BEATS + 1
+    if PARTY_DANCE_BEATS > 64 then PARTY_DANCE_BEATS = 64
+    for pdB = 0 to PARTY_DANCE_BEATS - 1
+        pdStep = pdB * pdK
+        pdStep = pdStep + pdFirstStep
+        PARTY_BEAT_NOTE(pdB) = 0
+        if PARTY_POOL_NOTE(PARTY_POOL_FIRST(pdM) + pdStep) >= 0 then PARTY_BEAT_NOTE(pdB) = 1
+    next
+endfunction
+
+
+` play a note of THE TUNE on THE PARTY'S NOTES: on the note sound nearest to it, moved to it
+function partyNote(pnInst, pnMidi, pnVol#)
+    pnBest = 1
+    pnBestD = 99
+    for pnN = 1 to 14
+        pnD = abs(pnMidi - PARTY_NOTE_MIDI(pnN))
+        if pnD < pnBestD
+            pnBestD = pnD
+            pnBest = pnN
+        endif
+    next
+    if pnBestD > 12 then exitfunction
+    pnSlot = pnInst * 15
+    pnSlot = pnSlot + pnBest
+    pnCopy = PARTY_NOTE_COPY(pnSlot)
+    PARTY_NOTE_COPY(pnSlot) = 1 - pnCopy
+    pnSfx = PARTY_NOTE_SFX(pnSlot * 2 + pnCopy)
+    if pnSfx <= 0 then exitfunction
+    pnPitch# = pnMidi - PARTY_NOTE_MIDI(pnBest)
+    pnPitch# = pnPitch# / 12.0
+    pnPan# = rnd(61) - 30
+    pnPan# = pnPan# * .01
+    set sfx pitch pnSfx, pnPitch#
+    set sfx volume pnSfx, pnVol#
+    set sfx pan pnSfx, pnPan#
+    play sfx pnSfx
+endfunction
+
+
+` THE PARTY'S NOTES: the midi number of each of the note sounds, and two copies of every one of them, in the coral
+` song's group
+function partyNotesSetup()
+    PARTY_NOTE_MIDI(D4) = 62
+    PARTY_NOTE_MIDI(E4) = 64
+    PARTY_NOTE_MIDI(F4) = 65
+    PARTY_NOTE_MIDI(G4) = 67
+    PARTY_NOTE_MIDI(A4) = 69
+    PARTY_NOTE_MIDI(Bb4) = 70
+    PARTY_NOTE_MIDI(C5) = 72
+    PARTY_NOTE_MIDI(D5) = 74
+    PARTY_NOTE_MIDI(E5) = 76
+    PARTY_NOTE_MIDI(F5) = 77
+    PARTY_NOTE_MIDI(G5) = 79
+    PARTY_NOTE_MIDI(A5) = 81
+    PARTY_NOTE_MIDI(Bb5) = 82
+    PARTY_NOTE_MIDI(C6) = 84
+    partyNotesLoad(INSTRUMENT_BELL, "Fish/Audio/Music/note")
+    partyNotesLoad(INSTRUMENT_PLUCK, "Fish/Audio/Music/pluck")
+    partyNotesLoad(INSTRUMENT_SWELL, "Fish/Audio/Music/swell")
+    partyNotesLoad(INSTRUMENT_CHOIR, "Fish/Audio/Music/choir")
+    partyNotesLoad(INSTRUMENT_WAIL, "Fish/Audio/Music/wail")
+endfunction
+
+
+function partyNotesLoad(pnlInst, pnlName$)
+    partyNoteLoad(pnlInst, D4, pnlName$ + "-d4")
+    partyNoteLoad(pnlInst, E4, pnlName$ + "-e4")
+    partyNoteLoad(pnlInst, F4, pnlName$ + "-f4")
+    partyNoteLoad(pnlInst, G4, pnlName$ + "-g4")
+    partyNoteLoad(pnlInst, A4, pnlName$ + "-a4")
+    partyNoteLoad(pnlInst, Bb4, pnlName$ + "-bb4")
+    partyNoteLoad(pnlInst, C5, pnlName$ + "-c5")
+    partyNoteLoad(pnlInst, D5, pnlName$ + "-d5")
+    partyNoteLoad(pnlInst, E5, pnlName$ + "-e5")
+    partyNoteLoad(pnlInst, F5, pnlName$ + "-f5")
+    partyNoteLoad(pnlInst, G5, pnlName$ + "-g5")
+    partyNoteLoad(pnlInst, A5, pnlName$ + "-a5")
+    partyNoteLoad(pnlInst, Bb5, pnlName$ + "-bb5")
+    partyNoteLoad(pnlInst, C6, pnlName$ + "-c6")
+endfunction
+
+
+` one note sound, and two copies of it, so that it can play again before it has rung out
+function partyNoteLoad(pnoInst, pnoNote, pnoPath$)
+    pnoClip = 0
+    reserve sfx clip id(pnoClip)
+    load sfx clip pnoClip, pnoPath$
+    pnoSlot = pnoInst * 15
+    pnoSlot = pnoSlot + pnoNote
+    for pnoCopy = 0 to 1
+        pnoSfx = 0
+        reserve sfx id(pnoSfx)
+        sfx pnoSfx, pnoClip
+        set sfx group pnoSfx, SFX_GROUP_SONG
+        PARTY_NOTE_SFX(pnoSlot * 2 + pnoCopy) = pnoSfx
+    next
+    PARTY_NOTE_COPY(pnoSlot) = 0
+endfunction
+
+
+` THE POOL is written by partyPoolSetup, at the end of this file, through these
+function partyPoolMelody(ppmI, ppmStepMs, ppmInst, ppmSpan, ppmDance, ppmCoral, ppmGain#, ppmName$)
+    PARTY_POOL_AT = ppmI
+    PARTY_POOL_STEP_MS(ppmI) = ppmStepMs
+    PARTY_POOL_INST(ppmI) = ppmInst
+    PARTY_POOL_SPAN(ppmI) = ppmSpan
+    PARTY_POOL_DANCE(ppmI) = ppmDance
+    PARTY_POOL_CORAL(ppmI) = ppmCoral
+    PARTY_POOL_GAIN#(ppmI) = ppmGain#
+    PARTY_POOL_FIRST(ppmI) = PARTY_POOL_NOTES
+    PARTY_POOL_LEN(ppmI) = 0
+    PARTY_POOL_CHORD_FIRST(ppmI) = PARTY_POOL_CHORD_N
+    PARTY_POOL_CHORDS(ppmI) = 0
+    ` and THE BAND of it
+    PARTY_BAND_SFX(ppmI * 2) = tideLoadSound("Fish/Audio/party-band-" + ppmName$ + "-2", SFX_GROUP_SONG, 0)
+    PARTY_BAND_SFX(ppmI * 2 + 1) = tideLoadSound("Fish/Audio/party-band-" + ppmName$ + "-3", SFX_GROUP_SONG, 0)
+endfunction
+
+
+` eight steps of the melody that is being added: a midi number, -1 for a rest, or -2 past its end
+function partyPoolNotes(ppn0, ppn1, ppn2, ppn3, ppn4, ppn5, ppn6, ppn7)
+    partyPoolNote(ppn0)
+    partyPoolNote(ppn1)
+    partyPoolNote(ppn2)
+    partyPoolNote(ppn3)
+    partyPoolNote(ppn4)
+    partyPoolNote(ppn5)
+    partyPoolNote(ppn6)
+    partyPoolNote(ppn7)
+endfunction
+
+
+function partyPoolNote(ppnOne)
+    if ppnOne < -1 then exitfunction
+    PARTY_POOL_NOTE(PARTY_POOL_NOTES) = ppnOne
+    PARTY_POOL_NOTES = PARTY_POOL_NOTES + 1
+    PARTY_POOL_LEN(PARTY_POOL_AT) = PARTY_POOL_LEN(PARTY_POOL_AT) + 1
+endfunction
+
+
+` eight chords of it, each PARTY_POOL_SPAN steps long, or -2 past its end
+function partyPoolChords(ppc0, ppc1, ppc2, ppc3, ppc4, ppc5, ppc6, ppc7)
+    partyPoolChord(ppc0)
+    partyPoolChord(ppc1)
+    partyPoolChord(ppc2)
+    partyPoolChord(ppc3)
+    partyPoolChord(ppc4)
+    partyPoolChord(ppc5)
+    partyPoolChord(ppc6)
+    partyPoolChord(ppc7)
+endfunction
+
+
+function partyPoolChord(ppcOne)
+    if ppcOne < 0 then exitfunction
+    PARTY_POOL_CHORD(PARTY_POOL_CHORD_N) = ppcOne
+    PARTY_POOL_CHORD_N = PARTY_POOL_CHORD_N + 1
+    PARTY_POOL_CHORDS(PARTY_POOL_AT) = PARTY_POOL_CHORDS(PARTY_POOL_AT) + 1
+endfunction
+
+
+function partyPoolChordTones(ppctChord, ppct0, ppct1, ppct2)
+    PARTY_CHORD_TONE(ppctChord * 3) = ppct0
+    PARTY_CHORD_TONE(ppctChord * 3 + 1) = ppct1
+    PARTY_CHORD_TONE(ppctChord * 3 + 2) = ppct2
+endfunction
+
+
+` the ball of a bar, two sprites in the shape of a plus, so that it reads as round in pixels, `pbW` wide and `pbH`
+` tall, around pbX, pbY
+function payBall(pbSlot, pbX#, pbY#, pbW#, pbH#)
+    pbInW# = pbW# * .6
+    pbInH# = pbH# * .6
+    size sprite PAY_FLY_SPRITE(pbSlot), pbW#, pbInH#
+    position sprite PAY_FLY_SPRITE(pbSlot), pbX# - pbW# / 2.0, pbY# - pbInH# / 2.0
+    size sprite PAY_BALL_SPRITE(pbSlot), pbInW#, pbH#
+    position sprite PAY_BALL_SPRITE(pbSlot), pbX# - pbInW# / 2.0, pbY# - pbH# / 2.0
+endfunction
+
+
+` the bars going to the count, on this frame. frame_score calls this.
+function payStep()
+    pyNow = game ms()
+
+    ` the count is knocked when a ball gets there, and a little with every move that comes off
+    if PAY_PUNCHING
+        pyPunchAge = pyNow - PAY_PUNCH_AT
+        if pyPunchAge >= PAY_PUNCH_MS
+            PAY_PUNCHING = 0
+            size text y MOVE_COUNT_TEXT_ID, HUD_NUM_TALL#
+        else
+            pyQ# = pyPunchAge
+            pyMs# = PAY_PUNCH_MS
+            pyQ# = 1 - pyQ# / pyMs#
+            size text y MOVE_COUNT_TEXT_ID, HUD_NUM_TALL# * (1 + PAY_PUNCH_NOW# * pyQ# * pyQ#)
+        endif
+    endif
+
+    ` a move that the free moves gave back sets the count to what it is, so it is put back to what it shows
+    if PAY_OWED > 0
+        pyShown = CURRENT_MOVE_COUNT + PAY_OWED
+        if pyShown <> PAY_SHOWN
+            PAY_SHOWN = -1
+            payShowMoves()
+        endif
+    endif
+
+    if LEAVE_ON
+        leaveStep(pyNow)
+    endif
+
+    if PAY_ON = 0 then exitfunction
+
+    ` the moves come off of the count one at a time
+    if PAY_TICK_LEFT > 0
+        if pyNow >= PAY_TICK_AT
+            payTick()
+            pyTickMs = PAY_TICK_MS
+            if PAY_TICK_LEFT > 8 then pyTickMs = PAY_TICK_FAST_MS
+            PAY_TICK_AT = pyNow + pyTickMs
+        endif
+    endif
+
+    ` the next one goes: the one on top
+    if PAY_NEXT < PAY_COUNT
+        if pyNow >= PAY_NEXT_AT
+            payLaunch(PAY_NEXT)
+            PAY_NEXT = PAY_NEXT + 1
+            PAY_NEXT_AT = pyNow + 100000 `until it lets go
+        endif
+    endif
+
+    pyToX# = text x(MOVE_COUNT_TEXT_ID)
+    pyHalf# = get text size x(MOVE_COUNT_TEXT_ID)
+    pyToX# = pyToX# - pyHalf# / 2.0
+    pyToY# = text y(MOVE_COUNT_TEXT_ID)
+    pyToY# = pyToY# - HUD_NUM_TALL# / 2.0
+    pyBall# = PAY_BALL_PX
+    for pyF = 0 to STACK_ROWS - 1
+        pyPhase = PAY_FLY_PHASE(pyF)
+        pyAge = pyNow - PAY_FLY_AT(pyF)
+        pyAge# = pyAge
+        pyX0# = PAY_FLY_X#(pyF)
+        pyY0# = PAY_FLY_Y#(pyF)
+        pyW0# = SCORE_SIZE.x
+        pyRight# = pyX0# + pyW0#
+
+        ` THE SNAP: the left end comes across, faster and faster, and smacks into the right end
+        if pyPhase = 1
+            pyMs# = PAY_SNAP_MS
+            pyT# = pyAge# / pyMs#
+            if pyT# >= 1
+                payPhase(pyF, 2)
+                paySmack(pyF, pyRight# - pyBall# / 2.0, pyY0# + 3)
+            else
+                pyE# = pyT# * pyT# * pyT#
+                pyLeft# = pyX0# + (pyW0# - pyBall#) * pyE#
+                pyTall# = 4 + 2 * pyE#
+                size sprite PAY_FLY_SPRITE(pyF), pyRight# - pyLeft#, pyTall#
+                position sprite PAY_FLY_SPRITE(pyF), pyLeft#, pyY0# + 3 - pyTall# / 2.0
+                size sprite PAY_BALL_SPRITE(pyF), 0, 0
+                ` it leaves bubbles where the bar was
+                if rnd(2) = 0
+                    spawnBubblesOnLayer(pyLeft#, pyY0# + 3, 2, 1, 0, PAY_FLY_COLOR(pyF), ORDER_FLOAT_BUBBLES, CB_QUIET, 255, 1)
+                endif
+            endif
+        endif
+
+        ` THE SMACK: it is a ball now, squashed flat by the smack, and it wobbles back to round
+        if pyPhase = 2
+            pyMs# = PAY_SMACK_MS
+            pyT# = pyAge# / pyMs#
+            pyBx# = pyRight# - pyBall# / 2.0
+            pyBy# = pyY0# + 3
+            if pyT# >= 1
+                payLetGo(pyF, pyBx#, pyBy#)
+            else
+                pyK# = (1 - pyT#) * cos(pyT# * 11.0)
+                payBall(pyF, pyBx#, pyBy#, pyBall# * (1 - .45 * pyK#), pyBall# * (1 + .55 * pyK#))
+            endif
+        endif
+
+        ` THE FLIGHT: it goes up and over to the count, speeding up, and it stretches the faster it goes
+        if pyPhase = 3
+            pyMs# = PAY_FLY_MS
+            pyT# = pyAge# / pyMs#
+            if pyT# >= 1
+                payArrive(pyF)
+            else
+                pyE# = pyT# * pyT#
+                pyX# = pyX0# + (pyToX# - pyX0#) * pyE#
+                pyY# = pyY0# + (pyToY# - pyY0#) * pyE#
+                pyY# = pyY# - sin(pyT# * 3.14159) * 30
+                pyFast# = pyT# * 1.2
+                if pyFast# > 1
+                    pyFast# = 1
+                endif
+                payBall(pyF, pyX#, pyY#, pyBall# * (1 + .9 * pyFast#), pyBall# * (1 - .3 * pyFast#))
+                if rnd(2) = 0
+                    spawnBubblesOnLayer(pyX#, pyY#, 2, 1, 0, PAY_FLY_COLOR(pyF), ORDER_FLOAT_BUBBLES, CB_QUIET, 255, 1)
+                endif
+            endif
+        endif
+    next
+
+    ` done, a moment after the last one got there and its moves came off
+    if PAY_LANDED >= PAY_COUNT
+        if PAY_TICK_LEFT <= 0
+            pyDone = 0
+            if PAY_COUNT = 0 then pyDone = 1
+            if pyNow >= PAY_DONE_AT then pyDone = 1
+            if PAY_COUNT = 0
+                if pyNow < PAY_DONE_AT then pyDone = 0
+            endif
+            if LEAVE_ON then pyDone = 0
+            if pyDone
+                PAY_ON = 0
+                PAY_DONE = 1
+                ` and now the party. see THE PARTY in fish_headers_party.
+                partyStart(PAY_WAVE_WANT)
+            endif
+        endif
+    endif
+endfunction
+
+
+` a bar goes to its next part, from now
+function payPhase(ppSlot, ppPhase)
+    PAY_FLY_PHASE(ppSlot) = ppPhase
+    PAY_FLY_AT(ppSlot) = game ms()
+endfunction
+
+
+` the bar on top of the stack starts for the count: its left end comes across to its right end. it stays in the
+` stack until it lets go, as a ball, and then the others come up after it.
+function payLaunch(plN)
+    plRow = stackWonCount() - 1
+    if plRow < 0 then exitfunction
+    plSlot = plN
+    if plSlot >= STACK_ROWS then plSlot = STACK_ROWS - 1
+    plY# = STACK_Y#(plRow) + .5
+    plY = plY#
+    PAY_FLY_ON(plSlot) = 1
+    payPhase(plSlot, 1)
+    PAY_FLY_X#(plSlot) = SCORE_POS.x
+    PAY_FLY_Y#(plSlot) = plY
+    PAY_FLY_MOVES(plSlot) = OVERFLOW_MOVES_PAID(plSlot)
+    plColor = rgb(CHARGE_OVER_R(plRow), CHARGE_OVER_G(plRow), CHARGE_OVER_B(plRow), 255)
+    PAY_FLY_COLOR(plSlot) = plColor
+    plNote = C5 + plN * 2
+    if plNote > C6 then plNote = C6
+    PAY_FLY_NOTE(plSlot) = plNote
+    position sprite PAY_FLY_SPRITE(plSlot), SCORE_POS.x, plY + 1
+    size sprite PAY_FLY_SPRITE(plSlot), SCORE_SIZE.x, 4
+    color sprite PAY_FLY_SPRITE(plSlot), plColor
+    color sprite PAY_BALL_SPRITE(plSlot), plColor
+    size sprite PAY_BALL_SPRITE(plSlot), 0, 0
+    show sprite PAY_FLY_SPRITE(plSlot)
+    show sprite PAY_BALL_SPRITE(plSlot)
+    STACK_HIDE_TOP = 1 `the stack does not draw it while it snaps
+    playMusicNote(INSTRUMENT_PLUCK, plNote - 2, .3)
+endfunction
+
+
+` the ball lets go for the count, from pgX, pgY, and the bars that were under it come up after it
+function payLetGo(pgSlot, pgX#, pgY#)
+    payPhase(pgSlot, 3)
+    PAY_FLY_X#(pgSlot) = pgX#
+    PAY_FLY_Y#(pgSlot) = pgY#
+    STACK_GONE = STACK_GONE + 1
+    STACK_HIDE_TOP = 0
+    PAY_NEXT_AT = game ms() + PAY_NEXT_MS
+    playMusicNote(INSTRUMENT_PLUCK, PAY_FLY_NOTE(pgSlot), .4)
+endfunction
+
+
+` the left end has smacked into the right end
+function paySmack(psmSlot, psmX#, psmY#)
+    spawnBubblesOnLayer(psmX#, psmY#, 6, 6, 0, PAY_FLY_COLOR(psmSlot), ORDER_FLOAT_BUBBLES, 40, 255, 1)
+    spawnBubblesOnLayer(psmX#, psmY#, 4, 3, 0, rgb(255, 255, 255), ORDER_FLOAT_BUBBLES, CB_QUIET, 255, 1)
+    chargeWave(psmX#, CHARGE_WAVE_FULL# * .5) `the bar under it takes the knock. see THE STRING in fish_headers_charge.
+    playMusicNote(INSTRUMENT_BELL, PAY_FLY_NOTE(psmSlot), .35)
+endfunction
+
+
+` one has got to the count. its moves come off of it one at a time, after a knock.
+function payArrive(plnF)
+    PAY_FLY_ON(plnF) = 0
+    PAY_FLY_PHASE(plnF) = 0
+    hide sprite PAY_FLY_SPRITE(plnF)
+    hide sprite PAY_BALL_SPRITE(plnF)
+    PAY_LANDED = PAY_LANDED + 1
+    plnMoves = PAY_FLY_MOVES(plnF)
+    PAY_TICK_LEFT = PAY_TICK_LEFT + plnMoves
+    PAY_TICK_AT = game ms() + 140
+    PAY_TICK_NTH = 0
+    PAY_DONE_AT = game ms() + PAY_END_MS + plnMoves * PAY_TICK_MS
+
+    plnX# = text x(MOVE_COUNT_TEXT_ID)
+    plnHalf# = get text size x(MOVE_COUNT_TEXT_ID)
+    plnX# = plnX# - plnHalf# / 2.0
+    plnX = plnX#
+    plnY# = text y(MOVE_COUNT_TEXT_ID)
+    plnY# = plnY# - HUD_NUM_TALL# / 2.0
+    plnY = plnY#
+    plnColor = PAY_FLY_COLOR(plnF)
+    if plnMoves > 0
+        ` what it knocks off pops out beside the count, on its left, so that it does not hide the number
+        plnPopX# = plnX# - plnHalf# / 2.0
+        plnPopX = plnPopX# - 16
+        plnPos as vec = {
+            x = plnPopX,
+            y = plnY
+        }
+        plnText = spawnScoreText(plnPos, "-" + str$(plnMoves), 0)
+        color text plnText, plnColor
+    endif
+    spawnBubblesOnLayer(plnX, plnY, 14, 10, 0, plnColor, ORDER_FLOAT_BUBBLES, 40, 255, 1)
+
+    ` a bell, a step up the bright chord for each one
+    plnNote = C5
+    if plnF = 1 then plnNote = F5
+    if plnF = 2 then plnNote = A5
+    if plnF >= 3 then plnNote = C6
+    playMusicNote(INSTRUMENT_BELL, plnNote, .55)
+
+    ` the count is knocked, and so is the screen, harder for each one
+    PAY_PUNCH_AT = game ms()
+    PAY_PUNCH_NOW# = PAY_PUNCH#
+    PAY_PUNCHING = 1
+    plnShake# = SHAKE_FREE_MOVE_AMOUNT# * (1 + .5 * plnF)
+    create basic tween FREE_MOVES_SHAKE_TWEEN_ID, 0, plnShake#, 220, 0
+    set tween type FREE_MOVES_SHAKE_TWEEN_ID, 1
+    set screen shake bounce .5
+    FREE_MOVES_SHAKING = 1
+endfunction
+
+
+` one move comes off of the count, with a tick that goes up
+function payTick()
+    if PAY_TICK_LEFT <= 0 then exitfunction
+    PAY_TICK_LEFT = PAY_TICK_LEFT - 1
+    if PAY_OWED > 0 then PAY_OWED = PAY_OWED - 1
+    PAY_SHOWN = -1
+    payShowMoves()
+    ptkNote = F4 + PAY_TICK_NTH
+    if ptkNote > C6 then ptkNote = C6
+    playMusicNote(INSTRUMENT_PLUCK, ptkNote, .22)
+    PAY_TICK_NTH = PAY_TICK_NTH + 1
+    ` a small knock of the count for each one, unless the big one is still going
+    if PAY_PUNCHING = 0
+        PAY_PUNCH_AT = game ms()
+        PAY_PUNCH_NOW# = PAY_PUNCH# * .35
+        PAY_PUNCHING = 1
+    endif
+endfunction
+
+
+` a firework goes off at x, y: a flash, and a ring of sparks
+function fireworksBurst(fbX, fbY, fbSmall)
+    ` the colors of the tiers of the overflow, the sea green of the charge, or white
+    fbPick = rnd(6)
+    fbR = 255
+    fbG = 255
+    fbB = 255
+    if fbPick < 4
+        fbR = CHARGE_OVER_R(fbPick)
+        fbG = CHARGE_OVER_G(fbPick)
+        fbB = CHARGE_OVER_B(fbPick)
+    endif
+    if fbPick = 4
+        fbR = 120
+        fbG = 240
+        fbB = 220
+    endif
+
+    fbCount = 30 + rnd(12)
+    if fbSmall = 1 then fbCount = 9 + rnd(5)
+    if fbSmall = 2 then fbCount = 18 + rnd(7)
+    fbNow = game ms()
+    for fbK = 0 to fbCount
+        fbI = FW_NEXT
+        FW_NEXT = FW_NEXT + 1
+        if FW_NEXT >= FW_MAX then FW_NEXT = 0
+        if FW_ON(fbI) = 0 then FW_LIVE = FW_LIVE + 1
+        FW_ON(fbI) = 1
+        FW_X#(fbI) = fbX
+        FW_Y#(fbI) = fbY
+        FW_BORN(fbI) = fbNow
+        FW_BIG(fbI) = 0
+        FW_R(fbI) = fbR
+        FW_G(fbI) = fbG
+        FW_B(fbI) = fbB
+        ` one in five is white, for the glitter
+        if rnd(5) = 0
+            FW_R(fbI) = 255
+            FW_G(fbI) = 255
+            FW_B(fbI) = 255
+        endif
+        if fbK = 0
+            ` the flash at the middle
+            FW_BIG(fbI) = 1
+            FW_VX#(fbI) = 0
+            FW_VY#(fbI) = 0
+            FW_LIFE(fbI) = 240
+            if fbSmall = 1 then FW_LIFE(fbI) = 140
+            if fbSmall = 2 then FW_LIFE(fbI) = 200
+        else
+            fbA# = fbK
+            fbCount# = fbCount
+            fbA# = fbA# * 6.28318 / fbCount#
+            fbA# = fbA# + rnd(20) * .01
+            fbSpeed# = 90 + rnd(60)
+            if fbSmall = 1
+                fbSpeed# = 45 + rnd(30)
+            endif
+            if fbSmall = 2
+                fbSpeed# = 70 + rnd(40)
+            endif
+            FW_VX#(fbI) = cos(fbA#) * fbSpeed#
+            FW_VY#(fbI) = sin(fbA#) * fbSpeed#
+            FW_LIFE(fbI) = 900 + rnd(700)
+            if fbSmall = 1 then FW_LIFE(fbI) = 450 + rnd(300)
+            if fbSmall = 2 then FW_LIFE(fbI) = 700 + rnd(500)
+        endif
+        size sprite FW_SPRITE(fbI), 2, 2
+        show sprite FW_SPRITE(fbI)
+    next
+
+    ` one that goes with a big one is only its sparks: see THE ONES WITH THEM
+    if fbSmall = 2 then exitfunction
+    ` a little one is only a little pop: see THE LITTLE ONES
+    if fbSmall
+        fbSfx = FW_SFX(FW_SFX_NEXT)
+        FW_SFX_NEXT = 1 - FW_SFX_NEXT
+        if fbSfx > 0
+            fbPan# = fbX
+            fbPan# = (fbPan# / 285.0 - 1) * .6
+            set sfx volume fbSfx, FW_SMALL_LOUD#
+            set sfx pitch fbSfx, rnd(25) * .01 - .05
+            set sfx pan fbSfx, fbPan#
+            play sfx fbSfx
+        endif
+        exitfunction
+    endif
+
+    ` and a big, slow one behind it. see THE BIG ONES.
+    fireworksBig(fbX, fbY, fbR, fbG, fbB)
+
+    ` and it pushes the water. see THROUGH THE WATER.
+    fireworksRingAt(fbX, fbY, FW_RING_POWER#, FW_RING_REACH)
+
+    ` the boom of it, from the side of the screen it is on: a depth charge, and only that. see BOOM in fish_headers_party.
+    fbBoom = FW_BOOM_SFX(FW_BOOM_NEXT)
+    FW_BOOM_NEXT = FW_BOOM_NEXT + 1
+    if FW_BOOM_NEXT >= FW_BOOM_COUNT then FW_BOOM_NEXT = 0
+    if fbBoom > 0
+        fbBoomPan# = fbX
+        fbBoomPan# = (fbBoomPan# / 285.0 - 1) * .5
+        set sfx volume fbBoom, FW_BOOM_LOUD#
+        set sfx pitch fbBoom, rnd(11) * .01 - .05
+        set sfx pan fbBoom, fbBoomPan#
+        play sfx fbBoom
+    endif
+endfunction
+
+
+` the fireworks, on this frame: the trails that go up, the bursts, and the sparks, which the water slows down,
+` and which then drift up and fade
+function fireworksStep()
+    fsNow = game ms()
+    ` the water moves. see THROUGH THE WATER.
+    if FW_FX_ID > 0
+        fsWater# = fsNow
+        fsWater# = fsWater# / 1000.0
+        set effect param float2 FW_FX_ID, "Time", fsWater#, 0
+        set effect param float2 FW_FX_ID, "Screen", WORLD_WIDTH, WORLD_HEIGHT
+    endif
+    fireworksRings(fsNow)
+    fsGone = fsNow - FW_LAST_MS
+    FW_LAST_MS = fsNow
+    if fsGone < 0 then fsGone = 0
+    if fsGone > 100 then fsGone = 100
+
+    if PARTY_ON
+        fsAge = fsNow - PARTY_AT
+        ` BUBBLES FROM BELOW
+        if fsAge < PARTY_BUBBLES_MS
+            fsGap = PARTY_OOMF - 1
+            fsGap = PARTY_BUBBLE_GAP_MS - fsGap * 24
+            if fsNow - PARTY_BUBBLE_AT >= fsGap
+                PARTY_BUBBLE_AT = fsNow
+                fsBubX = rnd(WORLD_WIDTH)
+                fsBubY = WORLD_HEIGHT + 4
+                spawnBubblesOnLayer(fsBubX, fsBubY, 6, 1, 0, rgb(200, 230, 255), ORDER_FLOAT_BUBBLES, CB_QUIET, 170, 1.0)
+                bubblesLastLive(1, 2600, 1800, 0)
+            endif
+        endif
+        ` THE TUNE: once its lead is over, THE BAND starts, and each of its notes plays when its time comes
+        if PARTY_TUNE_WANT = 1
+            if fsAge >= PARTY_TUNE_LEAD_MS
+                PARTY_TUNE_WANT = 2
+                if PARTY_OOMF >= 2
+                    fsBandAt = PARTY_MELODY * 2
+                    fsBandAt = fsBandAt + PARTY_OOMF
+                    fsBandAt = fsBandAt - 2
+                    fsBand = PARTY_BAND_SFX(fsBandAt)
+                    if fsBand > 0
+                        ` it was made as loud as the melody's gain, and is as much quieter as the notes are
+                        fsBandLoud# = PARTY_TUNE_GAIN# / PARTY_POOL_GAIN#(PARTY_MELODY)
+                        set sfx volume fsBand, fsBandLoud#
+                        play sfx fsBand
+                    endif
+                endif
+            endif
+        endif
+        if PARTY_TUNE_WANT = 2
+            fsTuneAt = fsAge - PARTY_TUNE_LEAD_MS
+            for fsE = 0 to PARTY_EV_COUNT - 1
+                if PARTY_EV_DONE(fsE) = 0
+                    if PARTY_EV_MS(fsE) <= fsTuneAt
+                        PARTY_EV_DONE(fsE) = 1
+                        PARTY_EV_LEFT = PARTY_EV_LEFT - 1
+                        partyNote(PARTY_EV_INST(fsE), PARTY_EV_MIDI(fsE), PARTY_EV_VOL#(fsE))
+                    endif
+                endif
+            next
+            if PARTY_EV_LEFT <= 0 then PARTY_TUNE_WANT = 0
+        endif
+        for fsK = 0 to FW_SHOT_SLOTS - 1
+            if FW_SHOT_STATE(fsK) = 0
+                if fsAge >= FW_SHOT_AT(fsK) then FW_SHOT_STATE(fsK) = 1
+            endif
+            if FW_SHOT_STATE(fsK) = 1
+                fsQ# = fsAge - FW_SHOT_AT(fsK)
+                fsRise# = FW_RISE_MS
+                fsRisePx = FW_RISE_PX
+                if FW_SHOT_SMALL(fsK) = 1
+                    fsRise# = FW_SMALL_RISE_MS
+                    fsRisePx = FW_SMALL_RISE_PX
+                endif
+                if FW_SHOT_SMALL(fsK) = 2
+                    fsRisePx = FW_WITH_RISE_PX
+                endif
+                fsQ# = fsQ# / fsRise#
+                if fsQ# >= 1
+                    FW_SHOT_STATE(fsK) = 2
+                    fireworksBurst(FW_SHOT_X(fsK), FW_SHOT_Y(fsK), FW_SHOT_SMALL(fsK))
+                else
+                    ` the trail goes up, slowing, with bubbles behind it
+                    fsEase# = 1 - (1 - fsQ#) * (1 - fsQ#)
+                    fsY# = FW_SHOT_Y(fsK) + fsRisePx * (1 - fsEase#)
+                    if rnd(2) = 0
+                        spawnBubblesOnLayer(FW_SHOT_X(fsK), fsY#, 1, 1, 0, rgb(200, 230, 255), ORDER_FIREWORKS, CB_QUIET, 160, .6)
+                    endif
+                endif
+            endif
+        next
+    endif
+
+    fireworksBigStep(fsNow)
+
+    if FW_LIVE <= 0 then exitfunction
+    fsDt# = fsGone
+    fsDt# = fsDt# / 1000.0
+    fsDrag# = 1 - 3.2 * fsDt#
+    if fsDrag# < 0
+        fsDrag# = 0
+    endif
+    fsKeep# = HUD_KEEP#
+    for fsI = 0 to FW_MAX - 1
+        if FW_ON(fsI)
+            fsLived = fsNow - FW_BORN(fsI)
+            if fsLived >= FW_LIFE(fsI)
+                FW_ON(fsI) = 0
+                FW_LIVE = FW_LIVE - 1
+                hide sprite FW_SPRITE(fsI)
+            else
+                fsL# = fsLived
+                fsLife# = FW_LIFE(fsI)
+                fsL# = fsL# / fsLife#
+                fsSprite = FW_SPRITE(fsI)
+                if FW_BIG(fsI)
+                    ` the flash grows, and is gone fast
+                    fsBig# = 10 + 14 * fsL#
+                    size sprite fsSprite, fsBig#, fsBig#
+                    position sprite fsSprite, FW_X#(fsI), FW_Y#(fsI)
+                    color sprite fsSprite, rgb(FW_R(fsI), FW_G(fsI), FW_B(fsI), 170 * (1 - fsL#) * fsKeep#)
+                else
+                    ` the water slows it, and it floats up, the way that a bubble does
+                    FW_VX#(fsI) = FW_VX#(fsI) * fsDrag#
+                    FW_VY#(fsI) = FW_VY#(fsI) * fsDrag# - 16 * fsDt#
+                    FW_X#(fsI) = FW_X#(fsI) + FW_VX#(fsI) * fsDt#
+                    FW_Y#(fsI) = FW_Y#(fsI) + FW_VY#(fsI) * fsDt#
+                    fsPx = FW_X#(fsI)
+                    fsPy = FW_Y#(fsI)
+                    position sprite fsSprite, fsPx, fsPy
+                    fsA# = FW_ALPHA * (1 - fsL#)
+                    ` and it twinkles as it goes
+                    if fsL# > .45
+                        if rnd(4) = 0
+                            fsA# = fsA# * .3
+                        endif
+                    endif
+                    fsSize = 2
+                    if fsL# > .6 then fsSize = 1
+                    size sprite fsSprite, fsSize, fsSize
+                    color sprite fsSprite, rgb(FW_R(fsI), FW_G(fsI), FW_B(fsI), fsA# * fsKeep#)
+                endif
+            endif
+        endif
+    next
+endfunction
+
+
+` the upgrade screen is coming: every spark goes
+function fireworksHide()
+    for fhI = 0 to FW_MAX - 1
+        if FW_ON(fhI)
+            FW_ON(fhI) = 0
+            hide sprite FW_SPRITE(fhI)
+        endif
+    next
+    FW_LIVE = 0
+    for fhI = 0 to FW_ANIM_MAX - 1
+        FW_ANIM_ON(fhI) = 0
+        hide sprite FW_ANIM_SPRITE(fhI)
+    next
+    for fhI = 0 to FW_SHOT_SLOTS - 1
+        FW_SHOT_STATE(fhI) = 2
+    next
+endfunction
+
+
+` a big, slow firework at x, y, in this color, behind a burst of sparks. see THE BIG ONES in fish_headers_party.
+function fireworksBig(fgX, fgY, fgR, fgG, fgB)
+    fgI = FW_ANIM_NEXT
+    FW_ANIM_NEXT = FW_ANIM_NEXT + 1
+    if FW_ANIM_NEXT >= FW_ANIM_MAX then FW_ANIM_NEXT = 0
+    FW_ANIM_ON(fgI) = 1
+    FW_ANIM_AT(fgI) = game ms()
+    FW_ANIM_ROW(fgI) = FW_ANIM_ROW_OF(rnd(FW_ANIM_ROWS))
+    FW_ANIM_SIZE#(fgI) = 120 + rnd(50)
+    FW_ANIM_SPIN#(fgI) = (rnd(41) - 20) * .01
+    FW_ANIM_R(fgI) = fgR
+    FW_ANIM_G(fgI) = fgG
+    FW_ANIM_B(fgI) = fgB
+    FW_ANIM_X#(fgI) = fgX
+    FW_ANIM_Y#(fgI) = fgY
+    FW_ANIM_SEED#(fgI) = rnd(1000) * .001
+    if rnd(2) = 0
+        FW_ANIM_SPIN#(fgI) = -1
+    else
+        FW_ANIM_SPIN#(fgI) = 1
+    endif
+    if FW_INK = 0
+        FW_ANIM_SPIN#(fgI) = (rnd(41) - 20) * .01
+    endif
+    show sprite FW_ANIM_SPRITE(fgI)
+endfunction
+
+
+` the big fireworks, on this frame: each plays its row of the sheet slowly, grows a little, turns a little, drifts up,
+` and fades at the end
+function fireworksBigStep(fbsNow)
+    if FW_INK
+        fireworksInkStep(fbsNow)
+        exitfunction
+    endif
+    fbsMs# = FW_ANIM_MS
+    for fbsI = 0 to FW_ANIM_MAX - 1
+        if FW_ANIM_ON(fbsI)
+            fbsAge = fbsNow - FW_ANIM_AT(fbsI)
+            fbsT# = fbsAge
+            fbsT# = fbsT# / fbsMs#
+            fbsSprite = FW_ANIM_SPRITE(fbsI)
+            if fbsT# >= 1
+                FW_ANIM_ON(fbsI) = 0
+                hide sprite fbsSprite
+            else
+                ` the frame, counted up, because a number that came from a division is not a whole one
+                fbsFrame = 0
+                fbsFrameAt# = fbsT# * FW_ANIM_FRAMES
+                fbsCount = 1
+                while fbsCount < FW_ANIM_FRAMES
+                    if fbsFrameAt# >= fbsCount then fbsFrame = fbsCount
+                    fbsCount = fbsCount + 1
+                endwhile
+                fbsCell = FW_ANIM_ROW(fbsI) * FW_ANIM_FRAMES
+                fbsCell = fbsCell + fbsFrame
+                set sprite frame fbsSprite, fbsCell
+                fbsSize# = FW_ANIM_SIZE#(fbsI) * (.8 + .25 * fbsT#)
+                size sprite fbsSprite, fbsSize#, fbsSize#
+                position sprite fbsSprite, FW_ANIM_X#(fbsI), FW_ANIM_Y#(fbsI) - 14 * fbsT#
+                rotate sprite fbsSprite, FW_ANIM_SPIN#(fbsI) * fbsT#
+                fbsA# = FW_ANIM_ALPHA
+                if fbsT# > .6
+                    fbsA# = fbsA# * (1 - fbsT#) / .4
+                endif
+                fbsA# = fbsA# * HUD_KEEP#
+                color sprite fbsSprite, rgb(FW_ANIM_R(fbsI), FW_ANIM_G(fbsI), FW_ANIM_B(fbsI), fbsA#)
+            endif
+        endif
+    next
+endfunction
+
+
+` THE INK OF A FIREWORK, on this frame: each cloud grows, drifts up a little, and its shader does the rest
+function fireworksInkStep(fisNow)
+    fisMs# = FW_INK_MS
+    for fisI = 0 to FW_ANIM_MAX - 1
+        if FW_ANIM_ON(fisI)
+            fisAge = fisNow - FW_ANIM_AT(fisI)
+            fisT# = fisAge
+            fisT# = fisT# / fisMs#
+            fisSprite = FW_ANIM_SPRITE(fisI)
+            if fisT# >= 1
+                FW_ANIM_ON(fisI) = 0
+                hide sprite fisSprite
+            else
+                fisSize# = FW_ANIM_SIZE#(fisI) * FW_INK_SIZE#
+                size sprite fisSprite, fisSize#, fisSize#
+                position sprite fisSprite, FW_ANIM_X#(fisI), FW_ANIM_Y#(fisI) - FW_INK_RISE_PX# * fisT#
+                fisA# = 255 * HUD_KEEP#
+                color sprite fisSprite, rgb(FW_ANIM_R(fisI), FW_ANIM_G(fisI), FW_ANIM_B(fisI), fisA#)
+                set sprite all texcoord1 fisSprite, fisSize#, fisT#, FW_ANIM_SEED#(fisI), FW_ANIM_SPIN#(fisI)
+            endif
+        endif
+    next
+endfunction
+
+
+` the bar that was filling, and did not fill, starts to go. see THE ONE THAT WAS NOT WON in fish_headers_party.
+function leaveStart()
+    LEAVE_ON = 1
+    LEAVE_AT = game ms()
+    LEAVE_FILL# = OVERFLOW_FILL#
+    if LEAVE_FILL# > 1
+        LEAVE_FILL# = 1
+    endif
+    lsTier = OVERFLOW_TIER
+    if lsTier >= OVERFLOW_TIER_MAX then lsTier = OVERFLOW_TIER_MAX - 1
+    LEAVE_R = CHARGE_OVER_R(lsTier)
+    LEAVE_G = CHARGE_OVER_G(lsTier)
+    LEAVE_B = CHARGE_OVER_B(lsTier)
+    STACK_TOP_A# = 0 `the stack does not draw it any more: this does
+    show sprite LEAVE_BACK_SPRITE
+    show sprite LEAVE_FILL_SPRITE
+    playMusicNote(INSTRUMENT_PLUCK, A4, .25)
+endfunction
+
+
+` the bar that was not won, on this frame: it shrinks to the left, leans back, and zips off to the left
+function leaveStep(lvNow)
+    lvAge = lvNow - LEAVE_AT
+    lvW0# = SCORE_SIZE.x
+    lvH0# = SCORE_SIZE.y
+    lvX# = SCORE_POS.x
+    lvW# = lvW0#
+    lvH# = lvH0#
+    lvA# = 1
+    lvShortW# = lvW0# * LEAVE_SHORT#
+
+    if lvAge < LEAVE_SHRINK_MS
+        ` it shrinks toward its left end, quickly, then slower
+        lvQ# = lvAge
+        lvMs# = LEAVE_SHRINK_MS
+        lvQ# = lvQ# / lvMs#
+        lvE# = 1 - (1 - lvQ#) * (1 - lvQ#)
+        lvW# = lvW0# + (lvShortW# - lvW0#) * lvE#
+        lvH# = lvH0# * (1 + .2 * lvE#)
+    else
+        lvAge = lvAge - LEAVE_SHRINK_MS
+        if lvAge < LEAVE_WIND_MS
+            ` it leans back to the right, bunched up, ready to go
+            lvQ# = lvAge
+            lvMs# = LEAVE_WIND_MS
+            lvQ# = lvQ# / lvMs#
+            lvLean# = sin(lvQ# * 1.5708)
+            lvX# = lvX# + 5 * lvLean#
+            lvW# = lvShortW# * (1 - .15 * lvLean#)
+            lvH# = lvH0# * (1.2 + .3 * lvLean#)
+        else
+            lvAge = lvAge - LEAVE_WIND_MS
+            if lvAge >= LEAVE_ZIP_MS
+                LEAVE_ON = 0
+                hide sprite LEAVE_BACK_SPRITE
+                hide sprite LEAVE_FILL_SPRITE
+                exitfunction
+            endif
+            ` and off it goes, faster and faster, stretched thin, fading
+            lvQ# = lvAge
+            lvMs# = LEAVE_ZIP_MS
+            lvQ# = lvQ# / lvMs#
+            lvZip# = LEAVE_ZIP_PX * lvQ# * lvQ#
+            lvX# = lvX# + 5
+            lvX# = lvX# - lvZip#
+            lvW# = lvShortW# * (.85 + 1.4 * lvQ#)
+            lvH# = lvH0# * (1.5 - 1.1 * lvQ#)
+            if lvH# < 2
+                lvH# = 2
+            endif
+            lvA# = 1 - lvQ# * lvQ#
+            if rnd(2) = 0
+                spawnBubblesOnLayer(lvX# + lvW#, SCORE_POS.y + 3, 2, 1, 0, rgb(LEAVE_R, LEAVE_G, LEAVE_B), ORDER_FLOAT_BUBBLES, CB_QUIET, 255, 1)
+            endif
+        endif
+    endif
+
+    lvKeep# = HUD_KEEP# * HUD_KEEP_BAR# * lvA#
+    lvTop# = SCORE_POS.y + 3 - lvH# / 2.0
+    size sprite LEAVE_BACK_SPRITE, lvW#, lvH#
+    position sprite LEAVE_BACK_SPRITE, lvX#, lvTop#
+    color sprite LEAVE_BACK_SPRITE, rgb(32, 64, 128, 160 * lvKeep#)
+    lvFillW# = (lvW# - 2) * LEAVE_FILL#
+    if lvFillW# < 0
+        lvFillW# = 0
+    endif
+    size sprite LEAVE_FILL_SPRITE, lvFillW#, lvH# - 2
+    position sprite LEAVE_FILL_SPRITE, lvX# + 1, lvTop# + 1
+    color sprite LEAVE_FILL_SPRITE, rgb(LEAVE_R, LEAVE_G, LEAVE_B, 255 * lvKeep#)
+endfunction
+
+
+` the rings that the bursts push through the water, handed to the screen effect, on this frame. a ring grows quickly
+` and then slower, and dies away as it goes. one that is over hands back a ring of nothing, once. see THROUGH THE WATER.
+function fireworksRings(frNow)
+    frW# = WORLD_WIDTH
+    frH# = WORLD_HEIGHT
+    frMs# = FW_RING_MS
+    for frI = 0 to FW_RING_COUNT - 1
+        if FW_RING_ON(frI)
+            frAge = frNow - FW_RING_AT(frI)
+            frT# = frAge
+            frT# = frT# / frMs#
+            frSlot = FW_RING_FIRST + frI
+            if frT# >= 1
+                FW_RING_ON(frI) = 0
+                set effect param float4 1, "Ripple" + str$(frSlot), 0, 0, 0, 0
+            else
+                frGrow# = 1 - (1 - frT#) * (1 - frT#)
+                frRadius# = 6 + FW_RING_FAR(frI) * frGrow#
+                frPower# = FW_RING_POW#(frI) * (1 - frT#) * (1 - frT#)
+                frU# = FW_RING_X#(frI) / frW#
+                frV# = FW_RING_Y#(frI) / frH#
+                set effect param float4 1, "Ripple" + str$(frSlot), frU#, frV#, frRadius#, frPower#
+            endif
+        endif
+    next
+endfunction
+
+
+` a ring that pushes the water, from x, y, as hard as raPower# (1 is the hardest that a pop does) and as far as raReach
+` pixels. it takes the next of the rings that the fireworks use. see THROUGH THE WATER in fish_headers_party.
+function fireworksRingAt(raX#, raY#, raPower#, raReach)
+    raRing = FW_RING_NEXT
+    FW_RING_NEXT = FW_RING_NEXT + 1
+    if FW_RING_NEXT >= FW_RING_COUNT then FW_RING_NEXT = 0
+    FW_RING_ON(raRing) = 1
+    FW_RING_AT(raRing) = game ms()
+    FW_RING_X#(raRing) = raX#
+    FW_RING_Y#(raRing) = raY#
+    FW_RING_POW#(raRing) = raPower#
+    FW_RING_FAR(raRing) = raReach
+endfunction
+
+
+` the last blCount bubbles that spawnBubblesOnLayer made live longer, blLife ms and up to blMore more, so that they
+` rise a long way, and when blJet > 0 they shoot up at first, that many pixels a second and up to as many more
+function bubblesLastLive(blCount, blLife, blMore, blJet)
+    for blN = 1 to blCount
+        blI = FLOAT_BUBBLE_NEXT - blN
+        if blI < 0 then blI = blI + FLOAT_BUBBLE_COUNT
+        FLOAT_BUBBLES(blI).life = blLife + rnd(blMore)
+        if blJet > 0
+            FLOAT_BUBBLES(blI).vy# = 0 - blJet - rnd(blJet)
+        endif
+    next
+endfunction

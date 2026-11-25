@@ -1,0 +1,440 @@
+goto routines_coralsteps_exit
+
+remstart
+    THE SPARKLES, AND THE SWELLS
+    the specks behind a walk that is on its way to being a song glow, cell by cell, and the singer of the
+    praise's chord swells along with it. see THE SPARKLES and THE SWELLS in fish_headers_coralsteps.
+
+    the rest of the game only has to do this:
+    - call coralSwellHush() when a screen comes up over the game, since the swells are only let go of on the frames of the game
+    setup_coral loads the sounds, stepCoral works it all out on every frame, from the steps that the
+    cursor has taken (CORAL_TRAIL_DIR, in fish_headers), and updateSeabed hands the glow to SpecksEffect.
+remend
+
+setup_coral_steps:
+    CORAL_STEPS_MS = game ms()
+    CORAL_SPARK_N = 0
+
+    ` the swells. see THE SWELLS in fish_headers_coralsteps. with the group's own room and echo, the game's own notes,
+    ` dry. without them, the copies that have the room in them.
+    CORAL_SWELL_FX = sfx effects on()
+    if CORAL_SWELL_FX
+        CORAL_SWELL_SFX(0) = coralSwellLoad("Fish/Audio/Music/swell-d4")
+        CORAL_SWELL_SFX(1) = coralSwellLoad("Fish/Audio/Music/swell-f4")
+        CORAL_SWELL_SFX(2) = coralSwellLoad("Fish/Audio/Music/swell-g4")
+        CORAL_SWELL_SFX(3) = coralSwellLoad("Fish/Audio/Music/swell-bb4")
+        CORAL_SWELL_SFX(4) = coralSwellLoad("Fish/Audio/Music/swell-c5")
+        CORAL_SWELL_SFX(5) = coralSwellLoad("Fish/Audio/Music/swell-d5")
+        CORAL_SWELL_SFX(6) = coralSwellLoad("Fish/Audio/Music/swell-f5")
+        CORAL_SWELL_SFX(7) = coralSwellLoad("Fish/Audio/Music/swell-g5")
+        if CORAL_BLOOM_PLAYS
+            CORAL_BLOOM_SFX(0) = coralSwellLoad("Fish/Audio/Music/choir-d5")
+            CORAL_BLOOM_SFX(1) = coralSwellLoad("Fish/Audio/Music/choir-f5")
+            CORAL_BLOOM_SFX(2) = coralSwellLoad("Fish/Audio/Music/choir-bb5")
+        endif
+        set sfx group reverb SFX_GROUP_SONG, CORAL_SWELL_ROOM_WET#, CORAL_SWELL_ROOM#, CORAL_SWELL_ROOM_DAMP#, 1, 0
+        set sfx group echo SFX_GROUP_SONG, CORAL_SWELL_ECHO_WET#, CORAL_SWELL_ECHO_DELAY#, CORAL_SWELL_ECHO_DECAY#, .5, 0
+    else
+        CORAL_SWELL_GAIN# = CORAL_SWELL_GAIN_BAKED#
+        CORAL_BLOOM_GAIN# = CORAL_BLOOM_GAIN_BAKED#
+        for chsN = 1 to CORAL_SWELL_NOTES
+            CORAL_SWELL_SFX(chsN - 1) = coralSwellLoad("Fish/Audio/coral-swell-" + str$(chsN))
+        next
+        if CORAL_BLOOM_PLAYS
+            for chsN = 1 to 3
+                CORAL_BLOOM_SFX(chsN - 1) = coralSwellLoad("Fish/Audio/coral-bloom-" + str$(chsN))
+            next
+        endif
+    endif
+return
+
+
+` how much of the walk is the start of a pattern that is out, walked from either end. it is the steps
+` since the opening swap, all of them, the same as coralMatchTrail wants. the step of the opening swap may be
+` the first of them or be left out, and with the "quick song" card, any of the last steps will do.
+` CORAL_STEPS_FIT is how many fit, or 0, CORAL_STEPS_FROM is where they start in CORAL_TRAIL_DIR, and
+` CORAL_STEPS_LONG is how long the pattern is. the longest fit wins. CORAL_STEPS_CURSOR is how many of them
+` the cursor took on its own, and CORAL_STEPS_OPEN is 1 while the walk could still be a song.
+function coralStepsMeasure()
+    CORAL_STEPS_FIT = 0
+    CORAL_STEPS_FROM = 0
+    CORAL_STEPS_LONG = 0
+    CORAL_STEPS_CURSOR = 0
+    CORAL_STEPS_OPEN = 0
+
+    csmCan = coralCanCastNow()
+    if CORAL_USED_COUNT < CORAL_STEPS_AFTER then csmCan = 0
+
+    ` where the walk may start. the steps that were dropped to make room are always more than a pattern has.
+    csmFirst = 0
+    csmLast = 0
+    csmQuick = isAbility_QuickSong()
+    if csmQuick
+        csmLast = CORAL_TRAIL_COUNT - 1
+    else
+        if CORAL_TRAIL_TOTAL <> CORAL_TRAIL_COUNT then csmCan = 0
+        if CORAL_TRAIL_SWAP_FIRST then csmLast = 1
+    endif
+
+    if csmCan
+        csmStart = csmFirst
+        while csmStart <= csmLast and CORAL_STEPS_FIT = 0
+            csmLength = CORAL_TRAIL_COUNT - csmStart
+            if csmLength > 0
+                for csmSlot = 0 to CORAL_LIVE_MAX - 1
+                    csmSeqLength = CORAL_SEQ_LENGTH(csmSlot)
+                    if csmSeqLength >= csmLength and CORAL_STEPS_FIT = 0
+                        csmSame = 1
+                        csmBack = 1
+                        for csmN = 0 to csmLength - 1
+                            if CORAL_TRAIL_DIR(csmStart + csmN) <> coralSeqStep(csmSlot, csmN, 0)
+                                csmSame = 0
+                            endif
+                            if CORAL_TRAIL_DIR(csmStart + csmN) <> coralSeqStep(csmSlot, csmN, 1)
+                                csmBack = 0
+                            endif
+                        next
+                        if csmSame + csmBack > 0
+                            CORAL_STEPS_FIT = csmLength
+                            CORAL_STEPS_FROM = csmStart
+                            CORAL_STEPS_LONG = csmSeqLength
+                        endif
+                    endif
+                next
+            endif
+            csmStart = csmStart + 1
+        endwhile
+
+        ` the step of the opening swap is not a step of the cursor
+        csmSwapStep = 0
+        if CORAL_TRAIL_SWAP_FIRST
+            if CORAL_TRAIL_TOTAL = CORAL_TRAIL_COUNT then csmSwapStep = 1
+        endif
+        csmTaken = CORAL_TRAIL_COUNT - csmSwapStep
+        CORAL_STEPS_CURSOR = CORAL_STEPS_FIT
+        if CORAL_STEPS_FIT > 0
+            if CORAL_STEPS_FROM < csmSwapStep then CORAL_STEPS_CURSOR = CORAL_STEPS_FIT - 1
+        endif
+
+        ` nothing walked since the swap yet, or every step of the cursor since then fits
+        if csmTaken <= 0 then CORAL_STEPS_OPEN = 1
+        if CORAL_STEPS_FIT > 0
+            if CORAL_STEPS_CURSOR >= csmTaken then CORAL_STEPS_OPEN = 1
+            if csmQuick then CORAL_STEPS_OPEN = 1
+        endif
+    endif
+endfunction
+
+
+` work out what glows, and hum. this runs on every frame, from stepCoral.
+function coralStepSparkles()
+    cssNow = game ms()
+    cssDt = cssNow - CORAL_STEPS_MS
+    CORAL_STEPS_MS = cssNow
+    if cssDt < 0 then cssDt = 0
+    if cssDt > 100 then cssDt = 100
+
+    coralStepsMeasure()
+    cssKeep# = HUD_KEEP# * HUD_KEEP_SONGS#
+    if cssKeep# <= 0
+        CORAL_STEPS_OPEN = 0
+        CORAL_STEPS_CURSOR = 0
+    endif
+
+    ` the swells go with the sparkles, but can be turned off on their own. they want the steps of the cursor
+    ` that fit, out of how many steps of the cursor the pattern takes.
+    cssCursorSteps = 0
+    if CORAL_STEPS_OPEN then cssCursorSteps = CORAL_STEPS_CURSOR
+    cssNeed = CORAL_STEPS_LONG - CORAL_STEPS_FIT
+    cssNeed = cssNeed + CORAL_STEPS_CURSOR
+    coralStepSwells(cssCursorSteps, cssNeed, cssDt)
+
+    if CORAL_STEPS_ON = 0
+        CORAL_STEPS_OPEN = 0
+        cssCursorSteps = 0
+    endif
+
+    ` the cells that the walk has lit: where every step that fits started, the step of the opening swap too when it
+    ` is the first of them, and where the cursor is. it takes a step of the cursor to light them at all.
+    cssLive = 0
+    if cssCursorSteps >= CORAL_STEPS_MIN then cssLive = 1
+    if cssLive
+        cssWas = CORAL_SPARK_N
+        if CORAL_SPARK_WAS_LIVE = 0
+            ` a new walk, while the last one may still be fading. the old one goes.
+            CORAL_SPARK_FIZZ = 0
+            cssWas = 0
+        endif
+        CORAL_SPARK_N = 0
+        for cssI = CORAL_STEPS_FROM to CORAL_TRAIL_COUNT - 1
+            coralSparkCell(CORAL_TRAIL_X(cssI), CORAL_TRAIL_Y(cssI), cssWas)
+        next
+        coralSparkCell(SELECTION_POS.x, SELECTION_POS.y, cssWas)
+        cssI = CORAL_SPARK_N
+        while cssI < CORAL_SPARK_MAX
+            CORAL_SPARK_POW#(cssI) = 0
+            cssI = cssI + 1
+        endwhile
+    else
+        ` they were lit, and the walk is not a song any more. a swap that casts it lets them go quickly,
+        ` while the coral grows on them, and anything else fizzles them away.
+        if CORAL_SPARK_WAS_LIVE
+            CORAL_SPARK_FIZZ = 1
+            CORAL_SPARK_FADE_MS = CORAL_SPARK_FIZZ_MS
+            cssCast = 0
+            if CORAL_PENDING_SLOT >= 0 then cssCast = 1
+            if cssNow - CORAL_RUNE_NEW_MS < 300 then cssCast = 1
+            if cssCast
+                CORAL_SPARK_FIZZ = 0
+                CORAL_SPARK_FADE_MS = CORAL_SPARK_CAST_MS
+            endif
+        endif
+    endif
+    CORAL_SPARK_WAS_LIVE = cssLive
+
+    ` light up quickly, and go at the pace of the fade
+    cssDtF# = cssDt
+    cssInMs# = CORAL_SPARK_IN_MS
+    cssOutMs# = CORAL_SPARK_FADE_MS
+    cssAnyLeft = 0
+    for cssI = 0 to CORAL_SPARK_N - 1
+        if cssLive
+            CORAL_SPARK_POW#(cssI) = CORAL_SPARK_POW#(cssI) + cssDtF# / cssInMs#
+            if CORAL_SPARK_POW#(cssI) > 1 then CORAL_SPARK_POW#(cssI) = 1
+        else
+            CORAL_SPARK_POW#(cssI) = CORAL_SPARK_POW#(cssI) - cssDtF# / cssOutMs#
+            if CORAL_SPARK_POW#(cssI) < 0 then CORAL_SPARK_POW#(cssI) = 0
+        endif
+        if CORAL_SPARK_POW#(cssI) > 0 then cssAnyLeft = 1
+    next
+    if cssLive = 0 and cssAnyLeft = 0
+        CORAL_SPARK_N = 0
+        CORAL_SPARK_FIZZ = 0
+    endif
+
+    ` the wave runs along the walk while it is all of a pattern. see THE WAVE in fish_headers_coralsteps.
+    coralStepWave(cssLive, cssDt)
+
+    ` the cursor glows faintly while a walk could still be a song, and fizzles with the rest
+    CORAL_SPARK_REACH# = CELL_SIZE * .5
+    CORAL_SPARK_CURSOR_X# = sprite x(SELECTION_SPRITE)
+    CORAL_SPARK_CURSOR_Y# = sprite y(SELECTION_SPRITE)
+    if CORAL_STEPS_OPEN
+        CORAL_SPARK_CURSOR_POW# = CORAL_SPARK_CURSOR_POW# + cssDtF# / cssInMs#
+        if CORAL_SPARK_CURSOR_POW# > 1 then CORAL_SPARK_CURSOR_POW# = 1
+    else
+        cssCursorOutMs# = CORAL_SPARK_FIZZ_MS
+        CORAL_SPARK_CURSOR_POW# = CORAL_SPARK_CURSOR_POW# - cssDtF# / cssCursorOutMs#
+        if CORAL_SPARK_CURSOR_POW# < 0 then CORAL_SPARK_CURSOR_POW# = 0
+    endif
+endfunction
+
+
+` the wave along the walk. this runs on every frame, from coralStepSparkles, which says if the walk is lit. see THE
+` WAVE in fish_headers_coralsteps.
+function coralStepWave(cwvLive, cwvDt)
+    cwvGoing = 0
+    if cwvLive and CORAL_WAVE_ON
+        if CORAL_STEPS_FIT >= CORAL_STEPS_LONG and CORAL_STEPS_LONG > 0 and CORAL_SPARK_N > 1 then cwvGoing = 1
+    endif
+
+    if cwvGoing
+        ` it starts on the first cell of the path, and runs along it, and waits a while past the end
+        if CORAL_WAVE_GOING = 0
+            CORAL_WAVE_AT# = 0
+            CORAL_WAVE_SENT = 0
+            CORAL_WAVE_RUNS = 0
+            CORAL_WAVE_NOW_SHOCK# = CORAL_WAVE_SHOCK#
+            CORAL_WAVE_NOW_REST# = CORAL_WAVE_REST_MS
+        endif
+        cwvShock# = CORAL_WAVE_NOW_SHOCK#
+        cwvRest# = CORAL_WAVE_NOW_REST#
+        cwvDtF# = cwvDt
+        CORAL_WAVE_AT# = CORAL_WAVE_AT# + cwvDtF# * CORAL_WAVE_SPEED# * .001
+        while CORAL_WAVE_SENT < CORAL_SPARK_N and CORAL_WAVE_SENT <= CORAL_WAVE_AT#
+            cwvAt = CORAL_SPARK_INDEX(CORAL_WAVE_SENT)
+            spawnShockwave(cwvAt mod CELL_COLUMN_COUNT, cwvAt / CELL_COLUMN_COUNT, cwvShock#, 0)
+            CORAL_WAVE_SENT = CORAL_WAVE_SENT + 1
+        endwhile
+        cwvEnd# = CORAL_SPARK_N - 1 + cwvRest# * CORAL_WAVE_SPEED# * .001
+        if CORAL_WAVE_AT# > cwvEnd#
+            CORAL_WAVE_AT# = 0
+            CORAL_WAVE_SENT = 0
+            CORAL_WAVE_RUNS = CORAL_WAVE_RUNS + 1
+            ` each time along is weaker than the one before, and waits longer after it
+            CORAL_WAVE_NOW_SHOCK# = CORAL_WAVE_NOW_SHOCK# * CORAL_WAVE_WEAKER#
+            if CORAL_WAVE_NOW_SHOCK# < CORAL_WAVE_SHOCK_MIN# then CORAL_WAVE_NOW_SHOCK# = CORAL_WAVE_SHOCK_MIN#
+            CORAL_WAVE_NOW_REST# = CORAL_WAVE_NOW_REST# * CORAL_WAVE_SLOWER#
+            if CORAL_WAVE_NOW_REST# > CORAL_WAVE_REST_MAX_MS then CORAL_WAVE_NOW_REST# = CORAL_WAVE_REST_MAX_MS
+        endif
+    endif
+    CORAL_WAVE_GOING = cwvGoing
+endfunction
+
+
+` the next cell of the walk is lit, by its column and row. one that was not lit at that place before starts from dark.
+function coralSparkCell(cscColumn, cscRow, cscWas)
+    if CORAL_SPARK_N < CORAL_SPARK_MAX
+        cscX# = getCellX(cscColumn)
+        cscY# = getCellY(cscRow)
+        CORAL_SPARK_INDEX(CORAL_SPARK_N) = cscColumn + cscRow * CELL_COLUMN_COUNT
+        cscI = CORAL_SPARK_N
+        cscSame = 0
+        if cscI < cscWas
+            if CORAL_SPARK_CELL#(cscI * 2) = cscX#
+                if CORAL_SPARK_CELL#(cscI * 2 + 1) = cscY# then cscSame = 1
+            endif
+        endif
+        if cscSame = 0 then CORAL_SPARK_POW#(cscI) = 0
+        CORAL_SPARK_CELL#(cscI * 2) = cscX#
+        CORAL_SPARK_CELL#(cscI * 2 + 1) = cscY#
+        CORAL_SPARK_N = CORAL_SPARK_N + 1
+    endif
+endfunction
+
+
+` hand the sparkles to the specks. updateSeabed calls this on every frame, with the rest of what they want.
+function coralSparkParams(cspFx)
+    cspCursor# = CORAL_SPARK_CURSOR_POW# * CORAL_SPARK_CURSOR#
+    cspFizz# = CORAL_SPARK_FIZZ
+    set effect param float4 cspFx, "Spark0", CORAL_SPARK_CELL#(0), CORAL_SPARK_CELL#(1), CORAL_SPARK_CELL#(2), CORAL_SPARK_CELL#(3)
+    set effect param float4 cspFx, "Spark1", CORAL_SPARK_CELL#(4), CORAL_SPARK_CELL#(5), CORAL_SPARK_CELL#(6), CORAL_SPARK_CELL#(7)
+    set effect param float4 cspFx, "Spark2", CORAL_SPARK_CELL#(8), CORAL_SPARK_CELL#(9), CORAL_SPARK_CELL#(10), CORAL_SPARK_CELL#(11)
+    set effect param float4 cspFx, "Spark3", CORAL_SPARK_CELL#(12), CORAL_SPARK_CELL#(13), CORAL_SPARK_CELL#(14), CORAL_SPARK_CELL#(15)
+    set effect param float4 cspFx, "Spark4", CORAL_SPARK_CELL#(16), CORAL_SPARK_CELL#(17), CORAL_SPARK_CELL#(18), CORAL_SPARK_CELL#(19)
+    set effect param float4 cspFx, "SparkPow0", CORAL_SPARK_POW#(0), CORAL_SPARK_POW#(1), CORAL_SPARK_POW#(2), CORAL_SPARK_POW#(3)
+    set effect param float4 cspFx, "SparkPow1", CORAL_SPARK_POW#(4), CORAL_SPARK_POW#(5), CORAL_SPARK_POW#(6), CORAL_SPARK_POW#(7)
+    set effect param float4 cspFx, "SparkPow2", CORAL_SPARK_POW#(8), CORAL_SPARK_POW#(9), cspCursor#, cspFizz#
+    set effect param float4 cspFx, "SparkCursor", CORAL_SPARK_CURSOR_X#, CORAL_SPARK_CURSOR_Y#, CORAL_SPARK_REACH#, CORAL_SPARK_GLOW#
+endfunction
+
+
+` load one of the swells, into their own group. see SFX_GROUP_SONG in fish_headers.
+function coralSwellLoad(cslPath$)
+    cslClip = 0
+    cslSfx = 0
+    reserve sfx clip id(cslClip)
+    load sfx clip cslClip, cslPath$
+    reserve sfx id(cslSfx)
+    sfx cslSfx, cslClip
+    set sfx group cslSfx, SFX_GROUP_SONG
+endfunction cslSfx
+
+
+` the swells, from how many steps of the cursor fit a pattern that takes this many of them. this runs on every
+` frame, from coralStepSparkles. see THE SWELLS in fish_headers_coralsteps.
+function coralStepSwells(cswFitIn, cswNeed, cswDt)
+    cswFit = cswFitIn
+    if CORAL_SWELL_ON = 0 then cswFit = 0
+
+    if cswFit >= CORAL_STEPS_MIN
+        ` a new walk: whatever the last one left sounding is gone
+        if CORAL_SWELL_LAST < CORAL_STEPS_MIN
+            coralSwellClear()
+        endif
+        CORAL_SWELL_HOLD# = 1
+
+        ` every step that fits plays the next swell up, and it stays. the first is the quietest.
+        if cswFit > CORAL_SWELL_LAST
+            cswNote = cswFit - 1
+            if cswNote > CORAL_SWELL_NOTES - 1 then cswNote = CORAL_SWELL_NOTES - 1
+            cswAlong# = 1
+            if cswNeed > 1
+                cswStep# = cswFit - 1
+                cswSpan# = cswNeed - 1
+                cswAlong# = cswStep# / cswSpan#
+                if cswAlong# > 1 then cswAlong# = 1
+            endif
+            CORAL_SWELL_BASE#(cswNote) = CORAL_SWELL_GAIN# * (CORAL_SWELL_FIRST# + (1 - CORAL_SWELL_FIRST#) * cswAlong#)
+            set sfx volume CORAL_SWELL_SFX(cswNote), coralSwellLoud(CORAL_SWELL_BASE#(cswNote))
+            set sfx pan CORAL_SWELL_SFX(cswNote), 0
+            play sfx CORAL_SWELL_SFX(cswNote)
+            CORAL_SWELL_SUNG = cswNote
+        endif
+
+        ` all of the pattern: the bloom comes in, and waits for the swap
+        if cswFit >= cswNeed and CORAL_BLOOM_ON = 0 and CORAL_BLOOM_PLAYS
+            CORAL_BLOOM_ON = 1
+            CORAL_BLOOM_LEVEL# = 0
+            ` the copies have it coming in already
+            if CORAL_SWELL_FX = 0 then CORAL_BLOOM_LEVEL# = 1
+            for cswB = 0 to 2
+                set sfx volume CORAL_BLOOM_SFX(cswB), coralSwellLoud(CORAL_BLOOM_GAIN# * CORAL_BLOOM_LEVEL#)
+                set sfx pan CORAL_BLOOM_SFX(cswB), 0
+                play sfx CORAL_BLOOM_SFX(cswB)
+            next
+        endif
+    else
+        ` it was held, and the walk is over: a swap lets it go into the praise, and a wrong step, slowly
+        if CORAL_SWELL_LAST >= CORAL_STEPS_MIN
+            CORAL_SWELL_GO_MS = CORAL_SWELL_SIGH_MS
+            if CORAL_TRAIL_TOTAL <= 1 then CORAL_SWELL_GO_MS = CORAL_SWELL_LETGO_MS
+        endif
+        if CORAL_SWELL_HOLD# > 0
+            cswDtF# = cswDt
+            cswGoMs# = CORAL_SWELL_GO_MS
+            CORAL_SWELL_HOLD# = CORAL_SWELL_HOLD# - cswDtF# / cswGoMs#
+            if CORAL_SWELL_HOLD# <= 0
+                CORAL_SWELL_HOLD# = 0
+                coralSwellClear()
+            endif
+        endif
+    endif
+    CORAL_SWELL_LAST = cswFit
+
+    ` what is sounding is as loud as it was played, times how much of it is still held
+    if CORAL_SWELL_HOLD# > 0
+        for cswN = 0 to CORAL_SWELL_NOTES - 1
+            if CORAL_SWELL_BASE#(cswN) > 0
+                set sfx volume CORAL_SWELL_SFX(cswN), coralSwellLoud(CORAL_SWELL_BASE#(cswN) * CORAL_SWELL_HOLD#)
+            endif
+        next
+        if CORAL_BLOOM_ON
+            ` it comes in slowly, rather than all at once
+            cswInF# = CORAL_BLOOM_IN_MS
+            cswDtB# = cswDt
+            CORAL_BLOOM_LEVEL# = CORAL_BLOOM_LEVEL# + cswDtB# / cswInF#
+            if CORAL_BLOOM_LEVEL# > 1 then CORAL_BLOOM_LEVEL# = 1
+            for cswB = 0 to 2
+                set sfx volume CORAL_BLOOM_SFX(cswB), coralSwellLoud(CORAL_BLOOM_GAIN# * CORAL_BLOOM_LEVEL# * CORAL_SWELL_HOLD#)
+            next
+        endif
+    endif
+endfunction
+
+
+` how loud a swell is played, from how loud it is next to the take: CORAL_SWELL_VOLUME# times that, and never past 1
+function coralSwellLoud(cslLevel#)
+    cslLoud# = cslLevel# * CORAL_SWELL_VOLUME#
+    if cslLoud# > 1 then cslLoud# = 1
+endfunction cslLoud#
+
+
+` nothing of the swells is sounding any more
+function coralSwellClear()
+    for cscN = 0 to CORAL_SWELL_NOTES - 1
+        if CORAL_SWELL_BASE#(cscN) > 0
+            set sfx volume CORAL_SWELL_SFX(cscN), 0
+        endif
+        CORAL_SWELL_BASE#(cscN) = 0
+    next
+    if CORAL_BLOOM_ON
+        for cscB = 0 to 2
+            set sfx volume CORAL_BLOOM_SFX(cscB), 0
+        next
+    endif
+    CORAL_BLOOM_ON = 0
+endfunction
+
+
+` the swells stop dead. a screen that comes up over the game calls this, since they are only let go of on the
+` frames of the game.
+function coralSwellHush()
+    CORAL_SWELL_HOLD# = 0
+    CORAL_SWELL_LAST = 0
+    if CORAL_SWELL_SFX(0) > 0
+        coralSwellClear()
+    endif
+endfunction
+
+routines_coralsteps_exit:

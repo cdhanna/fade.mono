@@ -1,0 +1,206 @@
+` SHAPE UP (fish_headers_qshapes): turning shapes, the judge, the plans of every tier, and undo on the quest board
+
+
+` how many different ways a shape has, of its eight turns
+function tqsWays(tqswMask)
+    tqsw = 0
+    for tqswT = 0 to 7
+        tqswM = qbShapeTurn(tqswMask, tqswT)
+        tqswSeen = 0
+        if tqswT > 0
+            for tqswU = 0 to tqswT - 1
+                tqswOld = qbShapeTurn(tqswMask, tqswU)
+                if tqswOld = tqswM then tqswSeen = 1
+            next
+        endif
+        if tqswSeen = 0 then tqsw = tqsw + 1
+    next
+endfunction tqsw
+
+` the row of shapes, by hand
+function tqsRow(tqsrN, tqsrOrder)
+    QB_SHAPE_N = tqsrN
+    QB_SHAPE_ORDER = tqsrOrder
+    for tqsrI = 0 to QB_SHAPE_MOST
+        QB_SHAPE_DONE(tqsrI) = 0
+        QB_GSHAPE_DONE(tqsrI) = 0
+    next
+endfunction
+
+function tqsSet(tqssI, tqssMask, tqssAny)
+    QB_SHAPE_MASK(tqssI) = tqssMask
+    QB_SHAPE_CANON(tqssI) = qbShapeCanon(tqssMask)
+    QB_SHAPE_ANY(tqssI) = tqssAny
+endfunction
+
+
+test qshapes_turn_and_judge from fishBoard
+    tqsL4 = qbShapeBase(QB_SHAPE_L4)
+    tqsT4 = qbShapeBase(QB_SHAPE_T4)
+    tqsLine = qbShapeBase(QB_SHAPE_LINE3)
+    tqsWaysN = tqsWays(tqsL4)
+    assert tqsWaysN = 8, "an L has eight ways"
+    tqsWaysN = tqsWays(tqsT4)
+    assert tqsWaysN = 4, "a T has four"
+    tqsWaysN = tqsWays(qbShapeBase(QB_SHAPE_S4))
+    assert tqsWaysN = 4, "an S has four"
+    tqsWaysN = tqsWays(qbShapeBase(QB_SHAPE_L5))
+    assert tqsWaysN = 4, "a big L has four"
+    tqsWaysN = tqsWays(qbShapeBase(QB_SHAPE_T5))
+    assert tqsWaysN = 4, "a big T has four"
+    tqsWaysN = tqsWays(tqsLine)
+    assert tqsWaysN = 2, "a line has two"
+    tqsDown = qbShapeTurn(tqsLine, 1)
+    assert tqsDown = 1 + 32 + 1024, "a line turned a quarter goes down"
+    tqsBack = qbShapeTurn(qbShapeTurn(tqsL4, 1), 3)
+    assert tqsBack = tqsL4, "four quarters is all the way round"
+    tqsC1 = qbShapeCanon(qbShapeTurn(tqsL4, 6))
+    tqsC2 = qbShapeCanon(tqsL4)
+    assert tqsC1 = tqsC2, "every way of an L is the same L"
+
+    ` six fish are no shape
+    QB_SHN = 6
+    for tqsI = 0 to 5
+        QB_SHX(tqsI) = tqsI
+        QB_SHY(tqsI) = 0
+    next
+    tqsSix = qbShapeOfCells()
+    assert tqsSix = -1, "six fish in a row are no shape"
+
+    ` an L any way, and a line of three across, still
+    tqsRow(2, 0)
+    tqsSet(1, tqsL4, 1)
+    tqsSet(2, tqsLine, 0)
+    tqsHit = qbShapeJudge(tqsDown, 0)
+    assert tqsHit = 0, "a still line across is not ticked by a line down"
+    tqsHit = qbShapeJudge(-1, 0)
+    assert tqsHit = 0, "a group that is no shape ticks nothing"
+    tqsHit = qbShapeJudge(qbShapeBase(QB_SHAPE_L5), 0)
+    assert tqsHit = 0, "a bigger L is not the L"
+    tqsHit = qbShapeJudge(qbShapeTurn(tqsL4, 6), 0)
+    assert tqsHit = 1, "a turned and flipped L ticks the turning L"
+    tqsHit = qbShapeJudge(tqsLine, 0)
+    assert tqsHit = 2, "a line across ticks the still line"
+    tqsHit = qbShapeJudge(tqsLine, 0)
+    assert tqsHit = 0, "a shape is ticked once"
+    tqsDone = qbShapesDone(0)
+    assert tqsDone = 2, "both are done"
+    tqsDone = qbShapesDone(1)
+    assert tqsDone = 0, "and the board that is checked has its own"
+
+    ` in order, only the next one counts
+    tqsRow(2, 1)
+    tqsHit = qbShapeJudge(tqsLine, 0)
+    assert tqsHit = 0, "the line is not next"
+    tqsHit = qbShapeJudge(tqsL4, 0)
+    assert tqsHit = 1, "the L is"
+    tqsHit = qbShapeJudge(tqsLine, 0)
+    assert tqsHit = 2, "and then the line"
+
+    ` out of order, a still shape is ticked before a turning one
+    tqsRow(2, 0)
+    tqsSet(1, tqsLine, 1)
+    tqsSet(2, tqsLine, 0)
+    tqsHit = qbShapeJudge(tqsLine, 0)
+    assert tqsHit = 2, "the still line first"
+    tqsHit = qbShapeJudge(tqsDown, 0)
+    assert tqsHit = 1, "and the turning one takes the line down"
+    end
+endtest
+
+
+` every tier's row: how many, in order or not, and what is still. the easy tiers only turn.
+test qshapes_plans_by_tier from fishBoard
+    seed random stream QB_RNG, 1234
+    for tqspTier = 1 to 8
+        qbShapesPlan(tqspTier)
+        tqspStill = 0
+        tqspStillLine = 0
+        for tqspI = 1 to QB_SHAPE_N
+            if QB_SHAPE_ANY(tqspI) = 0
+                tqspStill = tqspStill + 1
+                tqspCells = 0
+                qbShapeCells(QB_SHAPE_MASK(tqspI))
+                tqspW = qbShapeWide(QB_SHAPE_MASK(tqspI))
+                tqspH = qbShapeTall(QB_SHAPE_MASK(tqspI))
+                if tqspW = 1 or tqspH = 1 then tqspStillLine = tqspStillLine + 1
+            endif
+            assert QB_SHAPE_MASK(tqspI) > 0, "every shape is one"
+        next
+        print "qshapes: tier " + str$(tqspTier) + " shapes " + str$(QB_SHAPE_N) + " order " + str$(QB_SHAPE_ORDER) + " still " + str$(tqspStill)
+        if tqspTier <= 3
+            assert tqspStill = 0, "the easy tiers only have turning shapes"
+        endif
+        if tqspTier >= 4
+            assert tqspStillLine >= 1, "from tier 4 a line is still"
+        endif
+        if tqspTier >= 6
+            assert tqspStill >= 2, "from tier 6 an L or a T is still too"
+        endif
+        if tqspTier >= QB_SHAPE_ORDER_AT
+            assert QB_SHAPE_ORDER = 1, "and from tier 5 they are in order"
+        else
+            assert QB_SHAPE_ORDER = 0, "before that, any order"
+        endif
+    next
+    end
+endtest
+
+
+` the quest on its board: its answer ticks a shape, undo takes it back, and starting over clears them all
+test qshapes_undo_takes_a_shape_back from fishBoard
+    QTALK_ENABLED = 0
+    GAME_SEED = 421
+    QB_LEVEL_OF(QUEST_SHAPES) = 1
+    questForce(QUEST_SHAPES)
+    tqsuF = 0
+    while QB_PHASE <> 2 and tqsuF < 900
+        runto _loop
+        tqsuF = tqsuF + 1
+    endwhile
+    assert QB_PHASE = 2, "the puzzle is up"
+    assert QB_MODE = QB_KIND_SHAPES, "and it is Stella's"
+    tqsuDoneAt = 0
+    for tqsuStep = 1 to QB_STEPS
+        if tqsuDoneAt = 0
+            tqsuBefore = qbShapesDone(0)
+            tqsuA = QB_PLAN_A(tqsuStep)
+            tqsuB = QB_PLAN_B(tqsuStep)
+            testCursor(tqsuA mod CELL_COLUMN_COUNT, tqsuA / CELL_COLUMN_COUNT)
+            testQueueMove((tqsuB mod CELL_COLUMN_COUNT) - (tqsuA mod CELL_COLUMN_COUNT), (tqsuB / CELL_COLUMN_COUNT) - (tqsuA / CELL_COLUMN_COUNT), 1, -1)
+            tqsuF = 0
+            tqsuBusy = 1
+            tqsuCalm = 0
+            while tqsuBusy and tqsuF < 1500
+                runto _loop
+                tqsuF = tqsuF + 1
+                tqsuBusy = REQUEST_COMBO_CHECK + LIVE_MOVE_ACTIVE + QUEUED_MOVE_NUM + COMBO_PHASE
+                if tqsuBusy = 0
+                    tqsuCalm = tqsuCalm + 1
+                    if tqsuCalm < 3 then tqsuBusy = 1
+                else
+                    tqsuCalm = 0
+                endif
+            endwhile
+            tqsuAfter = qbShapesDone(0)
+            if tqsuAfter > tqsuBefore then tqsuDoneAt = tqsuStep
+        endif
+    next
+    assert tqsuDoneAt > 0, "the answer pops a shape"
+    assert QB_LOST = 0, "and loses nothing"
+    tqsuHad = qbShapesDone(0)
+    QB_UNDO_WANT = 1
+    for tqsuF = 1 to 30
+        runto _loop
+    next
+    tqsuNow = qbShapesDone(0)
+    assert tqsuNow < tqsuHad, "undo takes the shape back"
+    QB_AGAIN_WANT = 1
+    for tqsuF = 1 to 30
+        runto _loop
+    next
+    tqsuNow = qbShapesDone(0)
+    assert tqsuNow = 0, "and starting over clears every shape"
+    GAME_SEED = 0
+    end
+endtest

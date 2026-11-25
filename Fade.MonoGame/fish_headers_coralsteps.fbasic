@@ -1,0 +1,105 @@
+` THE SPARKLES. after a swap, the specks behind the cell of the cursor glow faintly: a walk could start
+` from here. it doubles as a sign that the streak bonus is whole, since a walk is what breaks it (WHAT
+` BREAKS IT, in fish_headers_hot). every step that the cursor takes that is a step of a pattern that is
+` out, walked from either end, leaves the specks of the cell that it came from glowing, the way that a
+` hint makes them glow, so that a walk and a hint are seen to be the same thing. the cells stay lit as
+` the walk gets longer. the moment a step is not of a pattern, every one of them fizzles away, gently,
+` the glow of the cursor too. a swap that casts the pattern lets them fade quickly, with no fizzle, while
+` the coral grows on them.
+` the step that the opening swap takes the cursor on may be the first step of a pattern (see
+` CORAL_TRAIL_SWAP_FIRST in fish_headers). on its own it lights nothing, but once a step of the cursor goes on with
+` it, the cell where the swap started lights too, so the path starts where the pattern does (Chris, 2026-11-21).
+` a pattern that has been cast already leaves none. coralStepsMeasure, in fish_routines_coralsteps, is
+` the rule, and coralStepSparkles works out what glows. SpecksEffect draws it, beside the glow of a hint:
+` updateSeabed hands it CORAL_SPARK_CELL#, CORAL_SPARK_POW# and the cursor.
+global CORAL_STEPS_ON = 1 `0 turns the sparkles off
+global CORAL_STEPS_AFTER = 0 `how many patterns have to be cast in this game before there are any
+global CORAL_STEPS_MIN = 1 `how many steps of the cursor have to fit a pattern before anything shows, or sounds
+global CORAL_SPARK_GLOW# = 1.2 `how strongly the specks of a lit cell glow: softer than a hint (CORAL_HINT_SPECK_GLOW# 1.8)
+global CORAL_SPARK_CURSOR# = .3 `how strongly the specks under the cursor glow after a swap, as a share of that
+global CORAL_SPARK_IN_MS = 200 `how long a cell takes to light up
+global CORAL_SPARK_FIZZ_MS = 1100 `how long the cells take to fizzle away after a wrong step
+global CORAL_SPARK_CAST_MS = 450 `and how long they take to fade, with no fizzle, after a swap that casts the pattern
+#constant CORAL_SPARK_MAX 10
+
+global CORAL_STEPS_FIT = 0 `how many of the last steps are the start of a pattern that is out, or 0
+global CORAL_STEPS_FROM = 0 `the step of CORAL_TRAIL_DIR that those start at
+global CORAL_STEPS_LONG = 0 `how many steps that pattern has
+global CORAL_STEPS_CURSOR = 0 `how many of the steps that fit are steps of the cursor, and not the step of the opening swap
+global CORAL_STEPS_OPEN = 0 `1 while a walk could still be a song: there has been an opening swap, and every step since has fitted
+global CORAL_STEPS_MS = 0 `when the sparkles were last worked out
+global dim CORAL_SPARK_CELL#(20) `the middle of every cell that is lit, in pixels, oldest first. x and then y of each.
+global dim CORAL_SPARK_POW#(CORAL_SPARK_MAX) `how lit each one is right now, from 0 to 1
+global dim CORAL_SPARK_INDEX(CORAL_SPARK_MAX) `the cell of the board that each one is, as an index of CELLS
+global CORAL_SPARK_N = 0 `how many cells the walk has lit
+global CORAL_SPARK_CURSOR_X# = 0 `where the cursor is drawn, for its glow
+global CORAL_SPARK_CURSOR_Y# = 0
+global CORAL_SPARK_CURSOR_POW# = 0 `how lit the cursor is, from 0 to 1
+global CORAL_SPARK_REACH# = 8 `how far from the middle of a cell its glow reaches, in pixels: half of a cell
+global CORAL_SPARK_FIZZ = 0 `1 while they are fizzling away
+global CORAL_SPARK_FADE_MS = 1100 `how long the fade that is going on takes
+global CORAL_SPARK_WAS_LIVE = 0 `1 if the walk had cells lit on the frame before
+
+` THE WAVE. when the walk is all of a pattern, a wave runs along the lit cells, from where the walk started to the
+` cursor, and again and again while the walk waits for the swap. as it reaches each cell, that cell sends out a ring,
+` the same ring that a swap or a pop sends out (SHOCKWAVES, in fish_headers), so the water bends and every fish
+` near it is pushed out, lifts and leans as it goes by (Chris, 2026-11-21: a distortion that pushes things out, so
+` other fish are affected). the cells are THE SPARKLES'.
+global CORAL_WAVE_ON = 1 `0 turns it off
+global CORAL_WAVE_SPEED# = 5 `how fast it runs along the path, in cells a second
+global CORAL_WAVE_REST_MS = 900 `how long it waits at the end of the path before it runs again, the first time
+global CORAL_WAVE_SHOCK# = .3 `how strong the ring of each cell is, the first time. a swap's is .2, a special move's is 1.
+` the longer the walk waits for the swap, the calmer it gets (Chris, 2026-11-21: soften its frequency if the player
+` just sits there): every time along waits longer than the one before and is weaker, down to these
+global CORAL_WAVE_SLOWER# = 1.6 `how many times as long each wait is as the one before
+global CORAL_WAVE_REST_MAX_MS = 6000 `the longest it waits
+global CORAL_WAVE_WEAKER# = .8 `how many times as strong each time along is as the one before
+global CORAL_WAVE_SHOCK_MIN# = .12 `the weakest it gets
+global CORAL_WAVE_RUNS = 0 `how many times it has run along the path, for this walk
+global CORAL_WAVE_NOW_SHOCK# = 0 `how strong it is this time along
+global CORAL_WAVE_NOW_REST# = 0 `and how long it waits after it
+global CORAL_WAVE_AT# = 0 `how far along the path it has got, in cells
+global CORAL_WAVE_SENT = 0 `how many cells of the path have sent their ring, this time along it
+global CORAL_WAVE_GOING = 0 `1 while the walk is all of a pattern and the wave runs
+
+` THE SWELLS. every step that fits plays a swell, one note higher than the step before it (D F G Bb C, and on), and
+` the swell stays, so the chord under the walk thickens as it goes. when the walk is all of a pattern, a choir B flat
+` chord, the chord that the praise is sung over, blooms in slowly, and waits for the swap. the swap lets it all go
+` into the praise. a wrong step lets it go too, slowly. it is take x of coral-build-samples, which Chris picked
+` (2026-11-21): the game's own instruments, so that it passes for the music when nobody is listening for it, and
+` builds, plainly, once you are. they are in a group of their own, SFX_GROUP_SONG, at the volume of the sound effects.
+` with the SoLoud backend (Debug), they are the game's own swell and choir notes, dry, and the group puts them in a
+` room with an echo (CORAL_SWELL_ROOM# and the rest). MonoGame's sound (Release, for now) has no effects, so there the
+` group plays copies with the room of the take already in them, made by Tools/coral_swell_sounds_gen.py, as loud as
+` they go, and CORAL_SWELL_GAIN_BAKED# and CORAL_BLOOM_GAIN_BAKED# put them back at the balance of the take.
+` CORAL_SWELL_VOLUME# is how much louder than the take the game plays it all (the take, at its own level, was too quiet
+` in the game for take c). a swell lasts about seven seconds, so one that is held longer than that has died away on
+` its own. coralSwellHush stops it all dead, for a screen that comes up over the game.
+global CORAL_SWELL_ON = 1 `0 turns the swells and the bloom off
+global CORAL_BLOOM_PLAYS = 0 `1 plays the choir bloom when the walk is all of a pattern. Chris (2026-11-21): just the swells.
+global CORAL_SWELL_VOLUME# = 3 `how loud all of it is, next to the take. no sound is played louder than 1, all the way up.
+global CORAL_SWELL_GAIN# = .32 `a swell at its loudest, for the balance of the take: the game's own swell notes, as the take had them
+global CORAL_SWELL_FIRST# = .7 `how loud the first step is, next to the last one
+global CORAL_BLOOM_GAIN# = .2 `a note of the bloom: the game's own choir notes, as the take had them
+global CORAL_SWELL_GAIN_BAKED# = .253 `the same, for the copies with the room in them. coral_swell_sounds_gen.py says what it is.
+global CORAL_BLOOM_GAIN_BAKED# = .159 `and this
+global CORAL_BLOOM_IN_MS = 500 `how slowly the bloom comes in
+global CORAL_SWELL_FX = 0 `1 when the group's own room and echo are heard, and the dry notes are played
+global CORAL_SWELL_ROOM_WET# = .3 `how much of the room is heard, from 0 to 1
+global CORAL_SWELL_ROOM# = .82 `how big the room is
+global CORAL_SWELL_ROOM_DAMP# = .55 `how much its walls soak up the high end
+global CORAL_SWELL_ECHO_WET# = .18 `how much of the echo is heard
+global CORAL_SWELL_ECHO_DELAY# = .42 `how long until it comes back, in seconds: about as long as a quick step takes
+global CORAL_SWELL_ECHO_DECAY# = .35 `how much of it comes back each time
+global CORAL_BLOOM_LEVEL# = 0 `how far the bloom has come in, from 0 to 1
+global CORAL_SWELL_LETGO_MS = 600 `how long they take to go after a swap, which is when the praise takes over
+global CORAL_SWELL_SIGH_MS = 1400 `and after a wrong step, more slowly
+global CORAL_SWELL_NOTES = 8 `how many swells there are. a walk that is longer than that plays the top one again.
+global dim CORAL_SWELL_SFX(8)
+global dim CORAL_SWELL_BASE#(8) `how loud each swell is while it is held, or 0 if it is not playing
+global dim CORAL_BLOOM_SFX(3)
+global CORAL_BLOOM_ON = 0 `1 once the bloom has started, for this walk
+global CORAL_SWELL_HOLD# = 0 `1 while the walk is held, falling to 0 as it is let go
+global CORAL_SWELL_GO_MS = 600 `how long the letting go that is going on takes
+global CORAL_SWELL_LAST = 0 `how many steps of the cursor fitted on the frame before
+global CORAL_SWELL_SUNG = -1 `the last swell that was played, for the tests

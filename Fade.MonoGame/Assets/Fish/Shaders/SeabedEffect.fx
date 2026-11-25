@@ -23,6 +23,16 @@ float Mood;      // how long the run of pops that is going on is, from 0 to 1. t
 float4 Juice;    // THE JUICE in fish_headers: x is how far the water has warmed toward its glory colors, y how much rainbow the shafts carry, z how far round the wheel its hue has turned, from 0 to 1, w how far up from the bottom that hue has risen. all 0 is the sea as it always was.
 float4 TideShow; // x is how much of the moon and the marks are there, from 1 down to 0 as they fade away with the rest of the hud when a game is won (see THE FISH GO HOME in fish_headers), and from 0 up to 1 as the moon comes in. y is how far above its place the moon is, in pixels, as it drops in. z is how far in the marks have popped: mark m is there from m * MARK_POP_STEP, and has popped all the way in a whole 1 later. see THE MOON COMES IN in fish_headers_tide.
 float4 Tide;     // w is how many of the marks under the moon are filled in, in halves, or less than 0 for no marks. x is where the water is, from 0 for low water to 1 for high water. y is how much it is night, from 0 to 1. z is how much of the moon is lit, from 0 for a new moon to 1 for a full one. see fish_headers_tide.
+// THE PLANKTON LIGHT WAVE of the party (THE SEA PARTY, fish_headers_party). a party wakes plankton of its own, by day as
+// well as by night: a band of it lights up and sweeps across the screen on every beat of the tune, and a ring of it
+// spreads out from a jellyfish lantern that flares. all 0 when there is no party.
+//   PartySweep x where the front of the band is, in pixels across, y which way it goes (1 to the right, -1 to the
+//              left), z how bright it is, w how long its tail is, in pixels
+//   PartyRing  x and y where the ring spreads from, z how far it has got, in pixels, w how bright it is
+//   PartyTint  rgb the color of the light, and w how much of the party's plankton glows faintly all the time
+float4 PartySweep;
+float4 PartyRing;
+float4 PartyTint;
 
 // the water, at the top of the screen and at the bottom of it
 #define WaterTop    float3(0.090, 0.290, 0.410)
@@ -324,6 +334,17 @@ float4 MainPS(float2 uv : TEXCOORD0) : COLOR0
 	float twinkle = 0.5 + 0.5 * sin(Time * 1.7 + hash(grain + 3.0) * 40.0);
 	float hintTwinkle = lerp(twinkle * twinkle, max(twinkle * twinkle, HINT_DIMMEST), hintShown);
 	color += PlanktonColor * plankton * hintTwinkle * 0.55 * night;
+
+	// THE PLANKTON LIGHT WAVE of the party: more of it than the night's, and lit by the sweep and the ring
+	float partyGrain = step(0.972, hash(grain + 91.0));
+	float sweepAt = (px.x + px.y * 0.25 - PartySweep.x) * PartySweep.y;
+	float sweepLit = step(sweepAt, 0.0) * saturate(1.0 + sweepAt / max(PartySweep.w, 1.0)) * PartySweep.z;
+	float ringD = length(px - PartyRing.xy) - PartyRing.z;
+	float ringLit = step(ringD, 0.0) * saturate(1.0 + ringD / 26.0) * PartyRing.w;
+	float partyLit = max(sweepLit, ringLit);
+	partyLit = floor(partyLit * 4.0 + 0.5) / 4.0;
+	float partyGlow = max(partyLit, PartyTint.w * (0.35 + 0.65 * twinkle));
+	color += lerp(PlanktonColor, PartyTint.rgb, 0.6) * partyGrain * partyGlow * 0.9;
 
 	// THE MOON, seen through the water, so it wobbles. it is faint in the day, and at night it is bright,
 	// with a glow around it, and a shaft of its light comes down under it.

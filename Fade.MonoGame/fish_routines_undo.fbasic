@@ -318,6 +318,11 @@ undo_stop_move:
     SEABED_COMBO = 0
     TIDE_DAWN_UNTIL = 0
     MOVE_CARD_SWAP = 0
+    HOT_ROTATE_PENDING = 0
+    EASY_SWAP_A = -1
+    EASY_SWAP_B = -1
+    EASY_PLAY_ARMED = 0
+    LIVE_MOVE_STAYS = 0
     BOTTLE_SWAP_A = -1
     BOTTLE_SWAP_B = -1
     for undoStopI = 0 to BUBBLED_MOMENT_MAX - 1
@@ -521,6 +526,80 @@ function undoKept()
 endfunction kept
 
 
+` 1 while a board that keeps its own copies is up: Ava's puzzle, or a quest's or a lesson's. see ON A BOARD OF ITS OWN
+` in fish_headers_undo.
+function undoBoardOn()
+    ubOn = 0
+    if PUZZLE_ON then ubOn = 1
+    if QB_ON and QB_PHASE > 0 then ubOn = 1
+endfunction ubOn
+
+` how many swaps of the board can be taken back
+function undoBoardBack()
+    ubBack = 0
+    if PUZZLE_ON
+        ubBack = PUZZLE_UNDO_COUNT
+    else
+        ubBack = QB_UNDO_N
+    endif
+endfunction ubBack
+
+` and how many can be put back
+function undoBoardAhead()
+    ubAhead = 0
+    if PUZZLE_ON
+        ubAhead = PUZZLE_REDO_COUNT
+    else
+        if QB_UNDO_TOP > QB_UNDO_N + 1 then ubAhead = QB_UNDO_TOP - 1 - QB_UNDO_N
+    endif
+endfunction ubAhead
+
+` a swap of the board is about to start, and the board is about to be kept: what could be put back is forgotten, and
+` its pips swim off, and a white fish sets off from the cursor. the calls of qbUndoPush and puzzleUndoPush before a
+` swap come here first.
+function undoBoardMoveStarts()
+    ubmAhead = undoBoardAhead()
+    if ubmAhead > 0
+        undoRedoScatter()
+    endif
+    undoFishSend(SELECTION_POS.x, SELECTION_POS.y)
+    BOARD_UNDO_OPEN = 1
+endfunction
+
+` a board's undo or redo was made: the white fish of a move that is taken back pops, and the picture is taken
+function undoBoardFlash()
+    undoFishPopAll()
+    BOARD_UNDO_OPEN = 0
+    UNDO_DONE = UNDO_DONE + 1
+    undoFlash()
+endfunction
+
+` every frame, from undoPipsStep: the pips snap to the counts when a board comes or goes, and a board's white fish
+` goes into its pip once the board is still
+function undoBoardStep()
+    ubsBoard = undoBoardOn()
+    if ubsBoard <> UNDO_PIP_CTX
+        UNDO_PIP_CTX = ubsBoard
+        undoFishPopAll()
+        BOARD_UNDO_OPEN = 0
+        for ubsJ = 0 to UNDO_JUMP_MAX - 1
+            UNDO_JUMP_BORN(ubsJ) = 0
+            hide sprite UNDO_JUMP_SPRITE(ubsJ)
+        next
+        UNDO_PIPS_SHOWN = undoPipsTarget()
+        REDO_PIPS_SHOWN = redoPipsTarget()
+    endif
+    if BOARD_UNDO_OPEN
+        ubsBusy = REQUEST_COMBO_CHECK + LIVE_MOVE_ACTIVE + COMBO_PHASE + QUEUED_MOVE_NUM
+        if ubsBusy = 0
+            BOARD_UNDO_OPEN = 0
+            ubsFish = undoFishKept()
+            if ubsFish = 0 then UNDO_KEPT_AT = game ms()
+        endif
+    endif
+endfunction
+
+
 ` the loops of handle_combos call this on every frame: count the keys, and say in UNDO_CUT whether to stop where
 ` they are, for an undo. see IT CUTS THROUGH in fish_headers_undo.
 function undoPollKeys()
@@ -543,6 +622,12 @@ endfunction
 ` playing out. see THE HINT in fish_headers_undo.
 function undoCanUndo()
     canUndo = 0
+    canUndoBoard = undoBoardOn()
+    if canUndoBoard
+        canUndoBack = undoBoardBack()
+        if canUndoBack > 0 then canUndo = 1
+        exitfunction canUndo
+    endif
     canUndoKept = undoKept()
     if canUndoKept
         if UNDO_AT > UNDO_OLDEST then canUndo = 1
@@ -553,6 +638,13 @@ endfunction canUndo
 ` 1 when the redo key has something to put back
 function undoCanRedo()
     canRedo = 0
+    canRedoBoard = undoBoardOn()
+    if canRedoBoard
+        canRedoAhead = undoBoardAhead()
+        if canRedoAhead > 0 then canRedo = 1
+        if BOARD_UNDO_OPEN then canRedo = 0
+        exitfunction canRedo
+    endif
     canRedoKept = undoKept()
     if canRedoKept
         if UNDO_NEWEST > UNDO_AT then canRedo = 1
@@ -571,7 +663,7 @@ function undoHintColor()
     colorR = 64
     colorG = 128
     colorB = 255
-    if UNDO_MOVE_OPEN
+    if UNDO_MOVE_OPEN or BOARD_UNDO_OPEN
         ` a softer glow than it was (Chris, 2026-11-20: "the color is moving a lot while we are mid score resolve"):
         ` a brighter blue, breathing slowly. the white is for when the fish goes in.
         colorPulse# = (sin(game ms() * .005) + 1) / 2 `sin takes radians: about one breath a second
@@ -1001,6 +1093,11 @@ endfunction
 ` how many pips the undo side should have: the steps that can be taken back
 function undoPipsTarget()
     pipsWant = 0
+    pipsBoard = undoBoardOn()
+    if pipsBoard
+        pipsWant = undoBoardBack()
+        exitfunction pipsWant
+    endif
     if UNDO_AT > UNDO_OLDEST then pipsWant = UNDO_AT - UNDO_OLDEST
     pipsKept = undoKept()
     if pipsKept = 0 then pipsWant = 0
@@ -1009,6 +1106,11 @@ endfunction pipsWant
 ` and the redo side: the steps that can be put back
 function redoPipsTarget()
     redoWant = 0
+    redoBoard = undoBoardOn()
+    if redoBoard
+        redoWant = undoBoardAhead()
+        exitfunction redoWant
+    endif
     if UNDO_NEWEST > UNDO_AT and UNDO_AT >= 0 then redoWant = UNDO_NEWEST - UNDO_AT
     redoCutOff = undoVirtualRedo()
     redoWant = redoWant + redoCutOff
@@ -1182,6 +1284,7 @@ endfunction
 ` every frame, from frame_hints, once the hints are laid out: the white fish swim, and the pips are counted and drawn
 function undoPipsStep()
     if UNDO_FISH_FX = 0 then exitfunction
+    undoBoardStep() `see ON A BOARD OF ITS OWN in fish_headers_undo
     stepNow = game ms()
     stepElapsed# = stepNow - UNDO_PIP_LAST_MS
     UNDO_PIP_LAST_MS = stepNow
@@ -1526,7 +1629,7 @@ function undoPipsStep()
     next
 
     ` the angler's lights, over info. see anglerHintRefresh.
-    stepInfoWant = ANGLER_BANKED
+    stepInfoWant = 0 `there are no lights to keep any more. see LESSONS in fish_headers_lesson.
     if PUZZLE_ON or QB_HINTS then stepInfoWant = 0
     if stepInfoWant > INFO_PIPS_SHOWN then create basic tween INFO_PIP_POP_TWEEN, 1, 0, UNDO_PIP_LAND_MS, 0
     INFO_PIPS_SHOWN = stepInfoWant

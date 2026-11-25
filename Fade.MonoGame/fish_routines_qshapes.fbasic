@@ -1,0 +1,596 @@
+` SHAPE UP. see fish_headers_qshapes.
+
+` the powers of two, for the masks
+function qbShapeBits()
+    if QB_POW2(1) = 2 then exitfunction
+    qsbV = 1
+    for qsbI = 0 to 25
+        QB_POW2(qsbI) = qsbV
+        qsbV = qsbV * 2
+    next
+endfunction
+
+` the mask of a shape, the way that it is drawn when it has not been turned. the bit of a cell is y * 5 + x.
+function qbShapeBase(qsbsId)
+    qsbs = 7 `three across
+    if qsbsId = QB_SHAPE_LINE4 then qsbs = 15
+    if qsbsId = QB_SHAPE_LINE5 then qsbs = 31
+    if qsbsId = QB_SHAPE_L4 then qsbs = 3105 `three down, and one to the right at the foot
+    if qsbsId = QB_SHAPE_T4 then qsbs = 71 `three across, and one under the middle
+    if qsbsId = QB_SHAPE_S4 then qsbs = 102 `two across, and two under them, a cell to the left
+    if qsbsId = QB_SHAPE_L5 then qsbs = 7201 `three down, and two to the right at the foot
+    if qsbsId = QB_SHAPE_T5 then qsbs = 2119 `three across, and two under the middle
+endfunction qsbs
+
+` the cells of a mask, into QB_SHX and QB_SHY, QB_SHN of them
+function qbShapeCells(qsclMask)
+    qbShapeBits()
+    QB_SHN = 0
+    for qsclB = 0 to 24
+        qsclOn = (qsclMask / QB_POW2(qsclB)) mod 2
+        if qsclOn = 1
+            QB_SHX(QB_SHN) = qsclB mod 5
+            QB_SHY(QB_SHN) = qsclB / 5
+            QB_SHN = QB_SHN + 1
+        endif
+    next
+endfunction
+
+` the mask of the cells in QB_SHX and QB_SHY, moved into the top left corner. -1 when there are more than five, or
+` they do not fit in five by five.
+function qbShapeOfCells()
+    qbShapeBits()
+    if QB_SHN < 1 or QB_SHN > 5 then exitfunction -1
+    qsocMinX = QB_SHX(0)
+    qsocMinY = QB_SHY(0)
+    qsocMaxX = QB_SHX(0)
+    qsocMaxY = QB_SHY(0)
+    for qsocI = 0 to QB_SHN - 1
+        if QB_SHX(qsocI) < qsocMinX then qsocMinX = QB_SHX(qsocI)
+        if QB_SHY(qsocI) < qsocMinY then qsocMinY = QB_SHY(qsocI)
+        if QB_SHX(qsocI) > qsocMaxX then qsocMaxX = QB_SHX(qsocI)
+        if QB_SHY(qsocI) > qsocMaxY then qsocMaxY = QB_SHY(qsocI)
+    next
+    if qsocMaxX - qsocMinX > 4 then exitfunction -1
+    if qsocMaxY - qsocMinY > 4 then exitfunction -1
+    qsoc = 0
+    for qsocI = 0 to QB_SHN - 1
+        qsocX = QB_SHX(qsocI) - qsocMinX
+        qsocY = QB_SHY(qsocI) - qsocMinY
+        qsocBit = qsocY * 5 + qsocX
+        qsoc = qsoc + QB_POW2(qsocBit)
+    next
+endfunction qsoc
+
+` a mask, turned: 0 to 3 are quarter turns, and 4 to 7 the same, flipped first
+function qbShapeTurn(qstMask, qstT)
+    qbShapeCells(qstMask)
+    qstR = qstT mod 4
+    for qstI = 0 to QB_SHN - 1
+        qstX = QB_SHX(qstI)
+        qstY = QB_SHY(qstI)
+        if qstT >= 4 then qstX = 0 - qstX
+        qstK = 0
+        while qstK < qstR
+            qstNx = 0 - qstY
+            qstY = qstX
+            qstX = qstNx
+            qstK = qstK + 1
+        endwhile
+        QB_SHX(qstI) = qstX
+        QB_SHY(qstI) = qstY
+    next
+    qst = qbShapeOfCells()
+endfunction qst
+
+` the shape, turned the way that every turn of it can be turned to: the smallest of its eight masks
+function qbShapeCanon(qscMask)
+    qsc = qscMask
+    for qscT = 1 to 7
+        qscM = qbShapeTurn(qscMask, qscT)
+        if qscM < qsc then qsc = qscM
+    next
+endfunction qsc
+
+` how many cells across a mask is, and down
+function qbShapeWide(qswMask)
+    qbShapeCells(qswMask)
+    qsw = 0
+    for qswI = 0 to QB_SHN - 1
+        if QB_SHX(qswI) + 1 > qsw then qsw = QB_SHX(qswI) + 1
+    next
+endfunction qsw
+
+function qbShapeTall(qstlMask)
+    qbShapeCells(qstlMask)
+    qstl = 0
+    for qstlI = 0 to QB_SHN - 1
+        if QB_SHY(qstlI) + 1 > qstl then qstl = QB_SHY(qstlI) + 1
+    next
+endfunction qstl
+
+
+` ---------------------------------------------------------------------------------------------
+` THE JUDGE, of the game's board and of the board that is being checked alike
+` ---------------------------------------------------------------------------------------------
+
+` 1 when a group, as a mask and as its canon, is shape n of the row
+function qbShapeFits(qsfI, qsfMask, qsfCanon)
+    if QB_SHAPE_ANY(qsfI) = 1
+        if qsfCanon = QB_SHAPE_CANON(qsfI) then exitfunction 1
+    else
+        if qsfMask = QB_SHAPE_MASK(qsfI) then exitfunction 1
+    endif
+endfunction 0
+
+` whether shape n is done: on the board that is being checked (gen 1), or on the quest board
+function qbShapeIsDone(qsidI, qsidGen)
+    qsid = QB_SHAPE_DONE(qsidI)
+    if qsidGen = 1 then qsid = QB_GSHAPE_DONE(qsidI)
+endfunction qsid
+
+` how many shapes are done
+function qbShapesDone(qsdnGen)
+    qsdn = 0
+    if QB_SHAPE_N < 1 then exitfunction 0
+    for qsdnI = 1 to QB_SHAPE_N
+        qsdnIs = qbShapeIsDone(qsdnI, qsdnGen)
+        qsdn = qsdn + qsdnIs
+    next
+endfunction qsdn
+
+` a group popped, as a mask, or -1 for one that is no shape. the shape of the row that it ticks, from 1, or 0. in
+` order, only the next one can be. out of order, a still one is ticked before a turning one.
+function qbShapeJudge(qsjMask, qsjGen)
+    if qsjMask < 0 then exitfunction 0
+    if QB_SHAPE_N < 1 then exitfunction 0
+    qsjCanon = qbShapeCanon(qsjMask)
+    qsjHit = 0
+    if QB_SHAPE_ORDER = 1
+        qsjNext = 0
+        for qsjI = 1 to QB_SHAPE_N
+            qsjDone = qbShapeIsDone(qsjI, qsjGen)
+            if qsjDone = 0 and qsjNext = 0 then qsjNext = qsjI
+        next
+        if qsjNext = 0 then exitfunction 0
+        qsjFits = qbShapeFits(qsjNext, qsjMask, qsjCanon)
+        if qsjFits = 1 then qsjHit = qsjNext
+    else
+        for qsjPass = 0 to 1
+            for qsjI = 1 to QB_SHAPE_N
+                if qsjHit = 0 and QB_SHAPE_ANY(qsjI) = qsjPass
+                    qsjDone = qbShapeIsDone(qsjI, qsjGen)
+                    if qsjDone = 0
+                        qsjFits = qbShapeFits(qsjI, qsjMask, qsjCanon)
+                        if qsjFits = 1 then qsjHit = qsjI
+                    endif
+                endif
+            next
+        next
+    endif
+    if qsjHit > 0
+        if qsjGen = 1
+            QB_GSHAPE_DONE(qsjHit) = 1
+        else
+            QB_SHAPE_DONE(qsjHit) = 1
+        endif
+    endif
+endfunction qsjHit
+
+` the group of a fish that pops, on the board that is being checked: the popping fish of its kind that touch it. its
+` mask, or -1. its cells are marked QB_SHSTAMP.
+function qgShapeGroup(qgsgAt)
+    qgsgKind = QB_G(qgsgAt) mod QB_RAINBOW_MARK
+    QB_SHSEEN(qgsgAt) = QB_SHSTAMP
+    QB_SHSTACK(0) = qgsgAt
+    qgsgTop = 1
+    QB_SHN = 0
+    qgsgCount = 0
+    while qgsgTop > 0
+        qgsgTop = qgsgTop - 1
+        qgsgCur = QB_SHSTACK(qgsgTop)
+        qgsgX = qgsgCur mod QB_W
+        qgsgY = qgsgCur / QB_W
+        if QB_SHN < 29
+            QB_SHX(QB_SHN) = qgsgX
+            QB_SHY(QB_SHN) = qgsgY
+            QB_SHN = QB_SHN + 1
+        endif
+        qgsgCount = qgsgCount + 1
+        for qgsgS = 0 to 3
+            qgsgN = -1
+            if qgsgS = 0 and qgsgX < QB_W - 1 then qgsgN = qgsgCur + 1
+            if qgsgS = 1 and qgsgX > 0 then qgsgN = qgsgCur - 1
+            if qgsgS = 2 and qgsgY < QB_H - 1 then qgsgN = qgsgCur + QB_W
+            if qgsgS = 3 and qgsgY > 0 then qgsgN = qgsgCur - QB_W
+            if qgsgN >= 0
+                if QB_SHSEEN(qgsgN) <> QB_SHSTAMP and QB_GKILL(qgsgN) = 1
+                    if QB_G(qgsgN) mod QB_RAINBOW_MARK = qgsgKind
+                        QB_SHSEEN(qgsgN) = QB_SHSTAMP
+                        QB_SHSTACK(qgsgTop) = qgsgN
+                        qgsgTop = qgsgTop + 1
+                    endif
+                endif
+            endif
+        next
+    endwhile
+    if qgsgCount > 5 then exitfunction -1
+    qgsg = qbShapeOfCells()
+endfunction qgsg
+
+` the groups that pop in this look of qgResolve, every one judged as a shape. QB_GKILL has the fish that pop.
+function qgShapeLook()
+    QB_SHSTAMP = QB_SHSTAMP + 1
+    qgslLast = QB_W * QB_H - 1
+    for qgslI = 0 to qgslLast
+        if QB_GKILL(qgslI) = 1 and QB_SHSEEN(qgslI) <> QB_SHSTAMP
+            if QB_G(qgslI) > 0
+                qgslMask = qgShapeGroup(qgslI)
+                qgslHit = qbShapeJudge(qgslMask, 1)
+            endif
+        endif
+    next
+endfunction
+
+` the same, on the quest board: the popping fish of a kind that touch this one
+function qbShapeGroupGame(qbsgAt)
+    qbsgKind = CELLS(qbsgAt).value
+    QB_SHSEEN(qbsgAt) = QB_SHSTAMP
+    QB_SHSTACK(0) = qbsgAt
+    qbsgTop = 1
+    QB_SHN = 0
+    qbsgCount = 0
+    while qbsgTop > 0
+        qbsgTop = qbsgTop - 1
+        qbsgCur = QB_SHSTACK(qbsgTop)
+        qbsgX = qbsgCur mod CELL_COLUMN_COUNT
+        qbsgY = qbsgCur / CELL_COLUMN_COUNT
+        if QB_SHN < 29
+            QB_SHX(QB_SHN) = qbsgX
+            QB_SHY(QB_SHN) = qbsgY
+            QB_SHN = QB_SHN + 1
+        endif
+        qbsgCount = qbsgCount + 1
+        for qbsgS = 0 to 3
+            qbsgN = -1
+            if qbsgS = 0 and qbsgX < CELL_COLUMN_COUNT - 1 then qbsgN = qbsgCur + 1
+            if qbsgS = 1 and qbsgX > 0 then qbsgN = qbsgCur - 1
+            if qbsgS = 2 and qbsgY < CELL_ROW_COUNT - 1 then qbsgN = qbsgCur + CELL_COLUMN_COUNT
+            if qbsgS = 3 and qbsgY > 0 then qbsgN = qbsgCur - CELL_COLUMN_COUNT
+            if qbsgN >= 0
+                if QB_SHSEEN(qbsgN) <> QB_SHSTAMP
+                    if CELLS(qbsgN).comboBlownUp
+                        if CELLS(qbsgN).value = qbsgKind
+                            QB_SHSEEN(qbsgN) = QB_SHSTAMP
+                            QB_SHSTACK(qbsgTop) = qbsgN
+                            qbsgTop = qbsgTop + 1
+                        endif
+                    endif
+                endif
+            endif
+        next
+    endwhile
+    if qbsgCount > 5 then exitfunction -1
+    qbsg = qbShapeOfCells()
+endfunction qbsg
+
+` the groups that pop in this look of the quest board, every one judged as a shape. one that ticks a shape says so.
+function qbShapeLookGame()
+    QB_SHSTAMP = QB_SHSTAMP + 1
+    qbslgLast = CELL_COUNT - 1
+    for qbslgI = 0 to qbslgLast
+        if CELLS(qbslgI).comboBlownUp
+            if CELLS(qbslgI).value > 0 and QB_SHSEEN(qbslgI) <> QB_SHSTAMP
+                qbslgMask = qbShapeGroupGame(qbslgI)
+                qbslgHit = qbShapeJudge(qbslgMask, 0)
+                if qbslgHit > 0
+                    QB_SHAPE_POP_MS(qbslgHit) = game ms()
+                    questSayAt(qbslgI, loc$("quest.say.shape"), rgb(255, 230, 140))
+                    spawnBubbles(getCellX(qbslgI mod CELL_COLUMN_COUNT), getCellY(qbslgI / CELL_COLUMN_COUNT), CELL_SIZE / 2, 10, 0, rgb(255, 230, 140))
+                endif
+            endif
+        endif
+    next
+endfunction
+
+
+` ---------------------------------------------------------------------------------------------
+` MAKING THE PUZZLE
+` ---------------------------------------------------------------------------------------------
+
+` how many shapes a level has, and whether they are in order. the talk says them too.
+function qbShapesFor(qbsfLevel)
+    qbsfTier = qbTierFor(qbsfLevel)
+    qbsf = 2
+    if qbsfTier >= 3 then qbsf = 3
+    if qbsfTier >= 6 then qbsf = 4
+endfunction qbsf
+
+function qbShapesOrderFor(qbsoLevel)
+    qbsoTier = qbTierFor(qbsoLevel)
+    if qbsoTier >= QB_SHAPE_ORDER_AT then exitfunction 1
+endfunction 0
+
+` the shapes of a puzzle, at a tier. all of them turn on the easy tiers. a still line comes in on tier 4, a turning
+` shape of five on tier 5, a still L or T on 6, and two of them, of four or five, on 8.
+function qbShapesPlan(qsplTier)
+    QB_SHAPE_N = 2
+    if qsplTier >= 3 then QB_SHAPE_N = 3
+    if qsplTier >= 6 then QB_SHAPE_N = 4
+    QB_SHAPE_ORDER = 0
+    if qsplTier >= QB_SHAPE_ORDER_AT then QB_SHAPE_ORDER = 1
+    qsplLines = 0
+    if qsplTier >= 4 then qsplLines = 1
+    qsplStill = 0
+    if qsplTier >= 6 then qsplStill = 1
+    if qsplTier >= 8 then qsplStill = 2
+    qsplFive = 0
+    if qsplTier >= 5 then qsplFive = 1
+    for qsplI = 1 to QB_SHAPE_N
+        qsplOk = 0
+        qsplTry = 0
+        while qsplOk = 0 and qsplTry < 30
+            qsplTry = qsplTry + 1
+            qsplAny = 1
+            qsplStillTo = qsplLines + qsplStill
+            qsplFiveTo = qsplStillTo + qsplFive
+            if qsplI <= qsplLines
+                ` a line that lies the way that it is drawn: across, or down
+                qsplId = QB_SHAPE_LINE3 + qgRandom(2)
+                qsplAny = 0
+                qsplTurn = qgRandom(2)
+            else
+                if qsplI <= qsplStillTo
+                    qsplId = QB_SHAPE_L4 + qgRandom(2)
+                    if qsplTier >= 8
+                        qsplPick = qgRandom(4)
+                        qsplId = QB_SHAPE_L4
+                        if qsplPick = 1 then qsplId = QB_SHAPE_T4
+                        if qsplPick = 2 then qsplId = QB_SHAPE_L5
+                        if qsplPick = 3 then qsplId = QB_SHAPE_T5
+                    endif
+                    qsplAny = 0
+                    qsplTurn = qgRandom(8)
+                else
+                    if qsplI <= qsplFiveTo
+                        qsplId = QB_SHAPE_LINE5
+                        qsplPick = qgRandom(3)
+                        if qsplPick = 1 then qsplId = QB_SHAPE_L5
+                        if qsplPick = 2 then qsplId = QB_SHAPE_T5
+                    else
+                        qsplKinds = 3
+                        if qsplTier >= 3 then qsplKinds = 4
+                        qsplPick = qgRandom(qsplKinds)
+                        qsplId = QB_SHAPE_LINE4
+                        if qsplPick = 1 then qsplId = QB_SHAPE_L4
+                        if qsplPick = 2 then qsplId = QB_SHAPE_T4
+                        if qsplPick = 3 then qsplId = QB_SHAPE_S4
+                    endif
+                    qsplTurn = qgRandom(8)
+                endif
+            endif
+            qsplMask = qbShapeTurn(qbShapeBase(qsplId), qsplTurn)
+            qsplCanon = qbShapeCanon(qsplMask)
+            ` not the same shape twice, the same way
+            qsplOk = 1
+            if qsplI > 1
+                for qsplJ = 1 to qsplI - 1
+                    if QB_SHAPE_CANON(qsplJ) = qsplCanon
+                        if QB_SHAPE_ANY(qsplJ) = 1 or qsplAny = 1 then qsplOk = 0
+                        if QB_SHAPE_MASK(qsplJ) = qsplMask then qsplOk = 0
+                    endif
+                next
+            endif
+            if qsplOk
+                QB_SHAPE_MASK(qsplI) = qsplMask
+                QB_SHAPE_CANON(qsplI) = qsplCanon
+                QB_SHAPE_ANY(qsplI) = qsplAny
+            endif
+        endwhile
+    next
+    ` and in a seeded order, so the still ones are not always first
+    for qsplI = 1 to QB_SHAPE_N
+        qsplJ = qsplI + qgRandom(QB_SHAPE_N + 1 - qsplI)
+        qsplKeep = QB_SHAPE_MASK(qsplI)
+        QB_SHAPE_MASK(qsplI) = QB_SHAPE_MASK(qsplJ)
+        QB_SHAPE_MASK(qsplJ) = qsplKeep
+        qsplKeep = QB_SHAPE_CANON(qsplI)
+        QB_SHAPE_CANON(qsplI) = QB_SHAPE_CANON(qsplJ)
+        QB_SHAPE_CANON(qsplJ) = qsplKeep
+        qsplKeep = QB_SHAPE_ANY(qsplI)
+        QB_SHAPE_ANY(qsplI) = QB_SHAPE_ANY(qsplJ)
+        QB_SHAPE_ANY(qsplJ) = qsplKeep
+    next
+endfunction
+
+` which shape each swap of the answer makes (QB_SHAPE_STEP): the last swap makes one, the others are picked from
+` the rest, and they make them in the order of the row. the other swaps pop lines of three.
+function qbShapeSteps()
+    for qsssS = 1 to QB_STEPS
+        QB_SHAPE_STEP(qsssS) = 0
+    next
+    QB_SHAPE_STEP(QB_STEPS) = 1
+    qsssLeft = QB_SHAPE_N - 1
+    qsssTry = 0
+    while qsssLeft > 0 and qsssTry < 200
+        qsssTry = qsssTry + 1
+        qsssAt = 1 + qgRandom(QB_STEPS - 1)
+        if QB_SHAPE_STEP(qsssAt) = 0
+            QB_SHAPE_STEP(qsssAt) = 1
+            qsssLeft = qsssLeft - 1
+        endif
+    endwhile
+    qsssN = 0
+    for qsssS = 1 to QB_STEPS
+        if QB_SHAPE_STEP(qsssS) = 1
+            qsssN = qsssN + 1
+            QB_SHAPE_STEP(qsssS) = qsssN
+        endif
+    next
+endfunction
+
+` one swap of the answer that makes a shape, made backwards: the shape goes onto the board, a column at a time, on the
+` fish that are there, and one of its fish is swapped with one beside it, leaving no group. 1 if it worked.
+function qgUnshape(qgusStep, qgusGoal)
+    qgKeep()
+    qgusMask = QB_SHAPE_MASK(qgusGoal)
+    if QB_SHAPE_ANY(qgusGoal) = 1
+        qgusMask = qbShapeTurn(QB_SHAPE_MASK(qgusGoal), qgRandom(8))
+    endif
+    qgusW = qbShapeWide(qgusMask)
+    qgusH = qbShapeTall(qgusMask)
+    if qgusW > QB_W or qgusH > QB_H then exitfunction 0
+    qbShapeCells(qgusMask)
+    qgusN = QB_SHN
+    for qgusC = 0 to qgusW - 1
+        QB_SHCOLTOP(qgusC) = 99
+        QB_SHCOLBOT(qgusC) = -1
+    next
+    for qgusI = 0 to qgusN - 1
+        qgusC = QB_SHX(qgusI)
+        if QB_SHY(qgusI) < QB_SHCOLTOP(qgusC) then QB_SHCOLTOP(qgusC) = QB_SHY(qgusI)
+        if QB_SHY(qgusI) > QB_SHCOLBOT(qgusC) then QB_SHCOLBOT(qgusC) = QB_SHY(qgusI)
+    next
+    qgusKind = QB_KIND(qgRandom(QB_KIND_N))
+    qgusX0 = qgRandom(QB_W + 1 - qgusW)
+    ` the height of its foot: every column of it has to sit on fish, and have room over it
+    qgusMost = 999
+    for qgusC = 0 to qgusW - 1
+        qgusLen = QB_SHCOLBOT(qgusC) - QB_SHCOLTOP(qgusC)
+        qgusLen = qgusLen + 1
+        qgusOff = qgusH - 1
+        qgusOff = qgusOff - QB_SHCOLBOT(qgusC)
+        qgusHc = qgHeight(qgusX0 + qgusC)
+        if qgusHc + qgusLen > QB_H then exitfunction 0
+        qgusCan = qgusHc - qgusOff
+        if qgusCan < qgusMost then qgusMost = qgusCan
+    next
+    if qgusMost < 0 then exitfunction 0
+    qgusP0 = qgRandom(qgusMost + 1)
+    for qgusC = 0 to qgusW - 1
+        qgusLen = QB_SHCOLBOT(qgusC) - QB_SHCOLTOP(qgusC)
+        qgusLen = qgusLen + 1
+        qgusOff = qgusH - 1
+        qgusOff = qgusOff - QB_SHCOLBOT(qgusC)
+        for qgusK = 1 to qgusLen
+            qgusOk = qgInsert(qgusX0 + qgusC, qgusP0 + qgusOff, qgusKind, 0)
+            if qgusOk = 0
+                qgBack()
+                exitfunction 0
+            endif
+        next
+    next
+    ` the cells that it is on now. a shape cell at y from its top is that far under its top row.
+    for qgusI = 0 to qgusN - 1
+        qgusUp = qgusH - 1
+        qgusUp = qgusUp - QB_SHY(qgusI)
+        QB_SHCELL(qgusI) = qgCell(qgusX0 + QB_SHX(qgusI), qgusP0 + qgusUp)
+    next
+    ` it is the whole group: no fish of its kind touches it
+    qgusSize = qgGroup(QB_SHCELL(0))
+    if qgusSize <> qgusN
+        qgBack()
+        exitfunction 0
+    endif
+
+    ` broken up: one of its fish swaps with one beside it that is not of it
+    for qgusTry = 1 to 16
+        qgusG = QB_SHCELL(qgRandom(qgusN))
+        qgusDir = qgRandom(4)
+        qgusGx = qgusG mod QB_W
+        qgusGy = qgusG / QB_W
+        qgusNb = -1
+        if qgusDir = 0 and qgusGx < QB_W - 1 then qgusNb = qgusG + 1
+        if qgusDir = 1 and qgusGx > 0 then qgusNb = qgusG - 1
+        if qgusDir = 2 and qgusGy < QB_H - 1 then qgusNb = qgusG + QB_W
+        if qgusDir = 3 and qgusGy > 0 then qgusNb = qgusG - QB_W
+        qgusFine = 0
+        if qgusNb >= 0
+            if QB_G(qgusNb) > 0 and QB_G(qgusNb) mod QB_RAINBOW_MARK <> qgusKind
+                if QB_G(qgusNb) <> TEX_GLASS_FISH then qgusFine = 1
+            endif
+        endif
+        if qgusFine
+            qgusKeepK = QB_G(qgusNb)
+            qgusKeepE = QB_GE(qgusNb)
+            QB_G(qgusNb) = QB_G(qgusG)
+            QB_GE(qgusNb) = QB_GE(qgusG)
+            QB_G(qgusG) = qgusKeepK
+            QB_GE(qgusG) = qgusKeepE
+            qgusAny = qgAnyGroup()
+            if qgusAny = 0
+                QB_PLAN_A(qgusStep) = qgusNb
+                QB_PLAN_B(qgusStep) = qgusG
+                exitfunction 1
+            endif
+            QB_G(qgusG) = QB_G(qgusNb)
+            QB_GE(qgusG) = QB_GE(qgusNb)
+            QB_G(qgusNb) = qgusKeepK
+            QB_GE(qgusNb) = qgusKeepE
+        endif
+    next
+    qgBack()
+endfunction 0
+
+
+` ---------------------------------------------------------------------------------------------
+` THE ROW OF SHAPES over the quest board
+` ---------------------------------------------------------------------------------------------
+
+` a shape is drawn as little squares, a pitch apart, the way that it starts, and none of them move. a shape that counts
+` any way round has the little turning arrow by it (Chris, 2026-11-23: "the shape previews shouldn't rotate, they should
+` just have an icon on them that indicates any rotation or mirror").
+function qbDrawShapes()
+    if QB_SHAPE_N < 1 then exitfunction
+    ` a column down the left of the board, which is empty on a quest's board: the badge is over the board, and the
+    ` way out on its right. read from the top, it is the order.
+    qbdsGap# = 38
+    qbdsPitch# = 5
+    qbdsX# = getCellX(0) - CELL_SIZE * 1.45
+    qbdsBoardY# = (getCellY(0) + getCellY(CELL_ROW_COUNT - 1)) * .5
+    qbdsTop# = qbdsBoardY# - (QB_SHAPE_N - 1) * qbdsGap# / 2
+    qbdsPulse# = .5 + .5 * sin(game ms() * .008)
+
+    qbdsNext = 0
+    for qbdsI = 1 to QB_SHAPE_N
+        if QB_SHAPE_DONE(qbdsI) = 0 and qbdsNext = 0 then qbdsNext = qbdsI
+    next
+    for qbdsI = 1 to QB_SHAPE_N
+        qbdsY# = qbdsTop# + (qbdsI - 1) * qbdsGap#
+        qbdsSize# = 8
+        qbdsColor = rgb(235, 245, 255, 255)
+        if QB_SHAPE_ORDER = 1 and qbdsI > qbdsNext then qbdsColor = rgb(170, 200, 255, 200)
+        if QB_SHAPE_ORDER = 1 and qbdsI = qbdsNext then qbdsSize# = 8 + qbdsPulse# * 1.5
+        if QB_SHAPE_DONE(qbdsI) = 1 then qbdsColor = rgb(255, 220, 120, 150)
+        ` a shape that has just been popped jumps
+        qbdsScale# = 1
+        if QB_SHAPE_POP_MS(qbdsI) >= 0
+            qbdsAge# = game ms() - QB_SHAPE_POP_MS(qbdsI)
+            if qbdsAge# < 500
+                qbdsScale# = 1 + .5 * sin(3.14159 * qbdsAge# / 500)
+                qbdsColor = rgb(255, 240, 170, 255)
+            endif
+        endif
+        qbShapeCells(QB_SHAPE_MASK(qbdsI))
+        qbdsMidX# = 0
+        qbdsMidY# = 0
+        for qbdsC = 0 to QB_SHN - 1
+            qbdsMidX# = qbdsMidX# + QB_SHX(qbdsC)
+            qbdsMidY# = qbdsMidY# + QB_SHY(qbdsC)
+        next
+        qbdsMidX# = qbdsMidX# / QB_SHN
+        qbdsMidY# = qbdsMidY# / QB_SHN
+        for qbdsC = 0 to QB_SHN - 1
+            qbdsPx# = qbdsX# + (QB_SHX(qbdsC) - qbdsMidX#) * qbdsPitch# * qbdsScale#
+            qbdsPy# = qbdsY# + (QB_SHY(qbdsC) - qbdsMidY#) * qbdsPitch# * qbdsScale#
+            qbdsW# = qbdsSize# * qbdsScale#
+            questIconTurned(TEX_Q_DOT, qbdsPx#, qbdsPy#, qbdsW#, qbdsW#, 0, qbdsColor)
+        next
+        ` any way round: the arrow sits at the top right of the shape's box
+        if QB_SHAPE_ANY(qbdsI) = 1
+            qbdsAx# = qbdsX# + qbdsPitch# * 2.5 + 9
+            qbdsAy# = qbdsY# - qbdsPitch# * 2.5 + 1
+            questIconTurned(TEX_Q_ANYWAY, qbdsAx#, qbdsAy#, 9, 9, 0, qbdsColor)
+        endif
+    next
+endfunction

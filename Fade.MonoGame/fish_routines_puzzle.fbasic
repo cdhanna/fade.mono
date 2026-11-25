@@ -232,11 +232,16 @@ puzzle_advance:
 
     ` take the last swaps back, as many as were asked for while the fish were still falling. see UNDO
     ` in fish_headers_puzzle.
-    if PUZZLE_UNDO_WANT > 0
+    if PUZZLE_UNDO_WANT > 0 or PUZZLE_REDO_WANT > 0
         while PUZZLE_UNDO_WANT > 0
             PUZZLE_UNDO_WANT = PUZZLE_UNDO_WANT - 1
             puzzleUndo()
         endwhile
+        while PUZZLE_REDO_WANT > 0
+            PUZZLE_REDO_WANT = PUZZLE_REDO_WANT - 1
+            puzzleRedo()
+        endwhile
+        undoBoardFlash() `see ON A BOARD OF ITS OWN in fish_headers_undo
         PUZZLE_FISH_WAS = puzzleFishLeft()
         PUZZLE_LOOKED_AT = PUZZLE_UNDO_NEXT
         puzzleLostLook()
@@ -452,7 +457,6 @@ puzzle_scene_pick:
         anglerSpeakAll()
     endif
     ANGLER_LINE_LAST = 1
-    set text loc INFO_HINT_TEXT_ID, "angler.hint.pick"
     gosub angler_choose
     set text loc INFO_HINT_TEXT_ID, "angler.hint.goon"
 return
@@ -1508,6 +1512,8 @@ endfunction
 function puzzleBoard()
     puzzleGrid()
     PUZZLE_UNDO_COUNT = 0
+    PUZZLE_REDO_COUNT = 0
+    PUZZLE_REDO_WANT = 0
     PUZZLE_LOOKED_AT = PUZZLE_UNDO_NEXT `every board can be won from the start, so it has been looked at
     PUZZLE_SMILE_AT = -1 `but the move that she smiles at is this board's
     PUZZLE_SMILE_MOVE = -1
@@ -1547,22 +1553,54 @@ endfunction
 
 ` a swap is starting. keep the board as it is, to come back to. startLiveMove comes here.
 function puzzleUndoPush()
+    puzzleUndoKeep()
+    PUZZLE_UNDO_NEXT = (PUZZLE_UNDO_NEXT + 1) mod PUZZLE_UNDO_MAX
+    if PUZZLE_UNDO_COUNT < PUZZLE_UNDO_MAX then PUZZLE_UNDO_COUNT = PUZZLE_UNDO_COUNT + 1
+    PUZZLE_REDO_COUNT = 0 `what could be put back is forgotten. see ON A BOARD OF ITS OWN in fish_headers_undo.
+endfunction
+
+` the board into the slot PUZZLE_UNDO_NEXT, without moving on
+function puzzleUndoKeep()
     puAt = PUZZLE_UNDO_NEXT * CELL_COUNT
     puLast = CELL_COUNT - 1
     for puI = 0 to puLast
         PUZZLE_UNDO(puAt + puI) = CELLS(puI).value + puzzleFishFlags(puI) * PUZZLE_UNDO_TURNED
     next
     PUZZLE_UNDO_CURSOR(PUZZLE_UNDO_NEXT) = SELECTION_POS.x + SELECTION_POS.y * CELL_COLUMN_COUNT
-    PUZZLE_UNDO_NEXT = (PUZZLE_UNDO_NEXT + 1) mod PUZZLE_UNDO_MAX
-    if PUZZLE_UNDO_COUNT < PUZZLE_UNDO_MAX then PUZZLE_UNDO_COUNT = PUZZLE_UNDO_COUNT + 1
 endfunction
 
 
-` the last swap never happened. the fish that come back grow in where they were.
+` the last swap never happened. the fish that come back grow in where they were. the first undo keeps the board as it
+` is, for a redo, if it is still. see ON A BOARD OF ITS OWN in fish_headers_undo.
 function puzzleUndo()
     if PUZZLE_UNDO_COUNT = 0 then exitfunction
+    if PUZZLE_REDO_COUNT = 0
+        pxBusy = REQUEST_COMBO_CHECK + LIVE_MOVE_ACTIVE + COMBO_PHASE
+        if pxBusy = 0 and PUZZLE_UNDO_ALL = 0
+            if PUZZLE_UNDO_COUNT >= PUZZLE_UNDO_MAX then PUZZLE_UNDO_COUNT = PUZZLE_UNDO_MAX - 1
+            puzzleUndoKeep()
+            PUZZLE_REDO_COUNT = 1
+        endif
+    else
+        PUZZLE_REDO_COUNT = PUZZLE_REDO_COUNT + 1
+    endif
     PUZZLE_UNDO_COUNT = PUZZLE_UNDO_COUNT - 1
     PUZZLE_UNDO_NEXT = (PUZZLE_UNDO_NEXT + PUZZLE_UNDO_MAX - 1) mod PUZZLE_UNDO_MAX
+    puzzleUndoRestore()
+endfunction
+
+` it happened after all: the copy after the one the board is at
+function puzzleRedo()
+    if PUZZLE_REDO_COUNT = 0 then exitfunction
+    PUZZLE_REDO_COUNT = PUZZLE_REDO_COUNT - 1
+    PUZZLE_UNDO_NEXT = (PUZZLE_UNDO_NEXT + 1) mod PUZZLE_UNDO_MAX
+    PUZZLE_UNDO_COUNT = PUZZLE_UNDO_COUNT + 1
+    PUZZLE_UNDO_ALL = 0
+    puzzleUndoRestore()
+endfunction
+
+` the board as the slot PUZZLE_UNDO_NEXT has it
+function puzzleUndoRestore()
     pxAt = PUZZLE_UNDO_NEXT * CELL_COUNT
     pxLast = CELL_COUNT - 1
     for pxI = 0 to pxLast
@@ -2090,6 +2128,7 @@ endfunction
 
 ` 1 when this swap may not be made. startLiveMove asks. see THE FISH in fish_headers_puzzle.
 function puzzleBlocksSwap(pbsA, pbsB)
+    if LESSON_ON then exitfunction 0 `a lesson plays by the rules of the game. see A WHOLE BOARD in fish_headers_lesson.
     ` a quest board has the same rule, and nothing is swapped once its puzzle is lost. see fish_headers_qboard.
     if QB_ON
         if QB_LOST then exitfunction 1

@@ -32,16 +32,20 @@ function rareCatchCount()
     next
 endfunction
 
-` how many times as much a fish of this kind is worth, in RARE_CATCH_NOW. the card flashes the first time in a
-` look that it pays. the answer is left in a global: see the trap of a function's value in the middle of
-` handle_combos, in the notes on Fade Basic.
+` how many times as much a fish of this kind is worth, in RARE_CATCH_NOW: RARE_CATCH_TOP over how many of its kind
+` are on the board as it pops, itself in the count. the fish then comes off the count, so the next one of its kind
+` pays more. the card flashes the first time in a look that it pays. the answer is left in a global: see the trap
+` of a function's value in the middle of handle_combos, in the notes on Fade Basic.
 function rareCatchTimes(rcKind)
     RARE_CATCH_NOW = 1
     if CARDS(ABILITY_INDEX_RARE_CATCH).obtained = 0 then exitfunction
     if rcKind < 1 or rcKind > 7 then exitfunction
-    if RARE_CATCH_COUNT(rcKind) <= 0 then exitfunction
-    if RARE_CATCH_COUNT(rcKind) >= RARE_CATCH_UNDER then exitfunction
-    RARE_CATCH_NOW = RARE_CATCH_TIMES
+    rcLeft = RARE_CATCH_COUNT(rcKind)
+    if rcLeft <= 0 then exitfunction
+    RARE_CATCH_COUNT(rcKind) = rcLeft - 1
+    if rcLeft > RARE_CATCH_UNDER then exitfunction
+    RARE_CATCH_NOW = RARE_CATCH_TOP / rcLeft
+    if RARE_CATCH_NOW < 1 then RARE_CATCH_NOW = 1
     if RARE_CATCH_PAID = 0
         RARE_CATCH_PAID = 1
         showPassiveUsed(ABILITY_INDEX_RARE_CATCH)
@@ -113,8 +117,8 @@ function shuffleSwapsThatPop(scpWant)
 endfunction scpFound
 
 ` every fish that can move goes to a new cell, picked from the board's stream. the kinds are tried first, on their
-` own, until the board has the swaps that it needs; then the same shuffle is made of the fish, with everything
-` that they carry. the fish fly to where they went. see SHUFFLE in fish_headers_morecards.
+` own, until the board has no group that pops and the swaps that it needs; then the same shuffle is made of the fish,
+` with everything that they carry. the fish fly to where they went. see SHUFFLE in fish_headers_morecards.
 function doShuffle(start as vec, dir as vec)
     spawnCursorWake(start.x, start.y)
 
@@ -132,39 +136,44 @@ function doShuffle(start as vec, dir as vec)
     next
     if shN < 2 then exitfunction
 
-    ` the tries. each one is a shuffle of the kinds alone, from how they were, and its picks are kept.
+    ` the tries. each one lays the kinds down afresh (shuffleLayKinds), and the best of them is kept: no group that
+    ` pops, a swap of the cursor's fish that pops, and two swaps that pop, in that order. see THE SHUFFLE IS A
+    ` FIXER in fish_headers_fourcards.
+    shNeed = getRequiredComboCount()
+    ` the cursor ends up one cell over, the way that it was pointed, the same as after any special move
+    shCursorAt as vec = addCoordinates(start, dir)
+    shCursor = getCellIndex(shCursorAt)
+    shBest = -1
     shTry = 0
     shDone = 0
     while shDone = 0
         shTry = shTry + 1
-        for shK = 0 to shN - 1
-            CELLS(SHUFFLE_SPOTS(shK)).value = SHUFFLE_KIND(shK)
-        next
-        shK = shN - 1
-        while shK > 0
-            shPick = random stream(RNG_BOARD, shK + 1)
-            SHUFFLE_PICK(shK) = shPick
-            shA = SHUFFLE_SPOTS(shK)
-            shB = SHUFFLE_SPOTS(shPick)
-            shV = CELLS(shA).value
-            CELLS(shA).value = CELLS(shB).value
-            CELLS(shB).value = shV
-            shK = shK - 1
-        endwhile
-        shPops = shuffleSwapsThatPop(SHUFFLE_SWAPS_LEAST)
-        if shPops >= SHUFFLE_SWAPS_LEAST then shDone = 1
+        shFits = shuffleLayKinds(shN, shNeed)
+        shScore = shuffleTryScore(shFits, shCursor, shNeed)
+        if shScore > shBest
+            shBest = shScore
+            for shK = 0 to shN - 1
+                SHUFFLE_BEST(shK) = SHUFFLE_SRC(shK)
+            next
+        endif
+        if shBest >= 7 then shDone = 1
         if shTry >= SHUFFLE_TRIES then shDone = 1
     endwhile
+    SHUFFLE_LAST_SCORE = shBest
 
-    ` the kinds go back, and the picks of the last try are made again, with the whole of every fish
+    ` the kinds go back, and the best try is made, with the whole of every fish: each place in turn gets the fish
+    ` that it is to have, by trading with the place where that fish is now
     for shK = 0 to shN - 1
         CELLS(SHUFFLE_SPOTS(shK)).value = SHUFFLE_KIND(shK)
+        SHUFFLE_WHO(shK) = shK
+        SHUFFLE_WHERE(shK) = shK
     next
-    shK = shN - 1
-    while shK > 0
-        shA = SHUFFLE_SPOTS(shK)
-        shB = SHUFFLE_SPOTS(SHUFFLE_PICK(shK))
-        if shA <> shB
+    for shK = 0 to shN - 1
+        shWant = SHUFFLE_BEST(shK)
+        shAt = SHUFFLE_WHERE(shWant)
+        if shAt <> shK
+            shA = SHUFFLE_SPOTS(shK)
+            shB = SHUFFLE_SPOTS(shAt)
             shV = CELLS(shA).value
             CELLS(shA).value = CELLS(shB).value
             CELLS(shB).value = shV
@@ -172,9 +181,13 @@ function doShuffle(start as vec, dir as vec)
             shF = SHUFFLE_FROM(shA)
             SHUFFLE_FROM(shA) = SHUFFLE_FROM(shB)
             SHUFFLE_FROM(shB) = shF
+            shWas = SHUFFLE_WHO(shK)
+            SHUFFLE_WHO(shK) = shWant
+            SHUFFLE_WHO(shAt) = shWas
+            SHUFFLE_WHERE(shWant) = shK
+            SHUFFLE_WHERE(shWas) = shAt
         endif
-        shK = shK - 1
-    endwhile
+    next
     for shK = 0 to shN - 1
         updateCell(CELLS(SHUFFLE_SPOTS(shK)))
     next

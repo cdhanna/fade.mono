@@ -77,6 +77,11 @@ float4 Ripple7;
 // x and y are where it starts, as a share of the screen, z is how far it has got, in pixels, and w is how
 // strong it is, from 0 to 1, or 0 for none. see THE BURST in fish_headers_rainbow.
 float4 Surge;
+// THE IMPACT of the bomb: one hard ring that bends the whole picture, much harder than the rings of a move, and
+// splits its colors a little at the crest. x and y are where it set off, as a share of the screen, z is how far it
+// has got, in pixels, and w is how strong it is, from 0 to 1, or 0 for none. see THE IMPACT WAVE in
+// fish_headers_fourcards.
+float4 Impact;
 // THE RAINBOW CLOUDS. when a fish turns into a rainbow fish, or a rainbow fish bursts, a cloud of rainbow
 // light claps out of it into the water: a ring that grows quickly and slows, and fades as it goes. it is
 // not drawn on its own: it is the ripples of light that the water already has (makeWaves), turned to the
@@ -136,6 +141,14 @@ float4 FlowBend;
 #define SURGE_WIDTH 24.0
 #define SURGE_PUSH 2.2
 #define SURGE_RAGGED 9.0
+
+// THE IMPACT: how wide its ring is, how hard it pushes, both in pixels, and how far apart its colors split
+#define IMPACT_WIDTH 10.0
+#define IMPACT_PUSH 6.0
+#define IMPACT_SPLIT 2.0
+#define IMPACT_LIGHT 0.22
+// and how far its edge goes in and out, in pixels, the way the edge of the surge does, so that it is jagged
+#define IMPACT_RAGGED 6.0
 
 // how much the wobble of the water bends a ring out of shape. 0 leaves it a perfect circle.
 #define RIPPLE_BEND 5.0
@@ -298,6 +311,25 @@ float3 ripple(float2 uv, float4 ring)
 
 // THE SURGE. the same as a ring, but its edge goes in and out all the way around, by a few waves of
 // different sizes, which turn as it goes, so that it is ragged and never the same twice.
+// THE IMPACT. the same as a ring, but sharp and hard. xy is how far it pushes this pixel, in a share of the
+// screen, and z is how much of its crest is on this pixel.
+float3 impact(float2 uv)
+{
+    if (Impact.w <= 0.0)
+        return float3(0.0, 0.0, 0.0);
+    float2 grid = max(Grid, 1.0);
+    float2 away = (uv - Impact.xy) * grid;
+    float dist = max(length(away), 0.001);
+    // its edge is jagged: it goes in and out all the way around, by a few waves of different sizes, which turn
+    float around = atan2(away.y, away.x);
+    float rag = sin(around * 9.0 + Time * 5.3) * 0.45 + sin(around * 17.0 - Time * 3.7) * 0.35 + sin(around * 31.0 + Time * 7.1) * 0.2;
+    float ahead = clamp((dist - (Impact.z + rag * IMPACT_RAGGED)) / IMPACT_WIDTH, -1.0, 1.0);
+    float strength = saturate(Impact.w);
+    float push = sin(ahead * 3.14159) * strength * IMPACT_PUSH;
+    float crest = (0.5 + 0.5 * cos(ahead * 3.14159)) * strength;
+    return float3((away / dist) * push / grid, crest);
+}
+
 float3 surge(float2 uv)
 {
     // there is none most of the time, and then none of the rest has to be worked out
@@ -560,8 +592,21 @@ float2 uv = texCoord;
                  + surge(ringUv);
     rings.xy *= (0.45 + 1.6 * result) * Motion.y;
 
-    float2 texUv = uv + (p + rings.xy) * water;
+    // THE IMPACT bends the picture on its own, as hard as it is, and over the water and the rest alike
+    // it goes through the same water as the rings, so the wobble bends it out of shape too
+    float3 hit = impact(ringUv) * float3(Motion.y, Motion.y, 1.0);
+
+    float2 texUv = uv + (p + rings.xy) * water + hit.xy;
     float4 tex = tex2D(SpriteTextureSampler, texUv);
+    if (hit.z > 0.001)
+    {
+        // its colors split along the way that it is going: red a little ahead, blue a little behind
+        float2 hitWay = normalize((uv - Impact.xy) * max(Grid, 1.0) + 0.001) / max(Grid, 1.0);
+        float2 hitSplit = hitWay * IMPACT_SPLIT * hit.z * Motion.y;
+        tex.r = tex2D(SpriteTextureSampler, texUv + hitSplit).r;
+        tex.b = tex2D(SpriteTextureSampler, texUv - hitSplit).b;
+        tex.rgb += float3(1.0, 0.95, 0.85) * hit.z * IMPACT_LIGHT;
+    }
     if (Afterburn.x > 0.0)
     {
         float3 burnA = tex2D(SpriteTextureSampler, texUv + Afterburn.yz).rgb * BURN_WARM;

@@ -201,6 +201,7 @@ handle_move_equip:
     endwhile
 
     set text loc ABILITY_SELECT_LABEL_TEXT_ID, "equip.title.choose"
+    if EQUIP_BUBBLES then set text loc ABILITY_SELECT_LABEL_TEXT_ID, "drop.title.full" `"Make Room", the same as for a passive
     sizeShopTitle(ABILITY_SELECT_LABEL_TEXT_ID)
 
     EQUIP_MODE = EQUIP_MODE_UPGRADE
@@ -218,8 +219,10 @@ handle_move_equip:
     EQUIP_TRIAL = 1 `nothing is taken until the page is done. see grantMoveToSlot.
     gosub equip_build_rows
 
-    ` the new move starts out picked up, with the outline on the first slot
+    ` the new move starts out picked up, with the outline on the first slot. in bubbles it is the same as making room
+    ` for a passive (2026-11-20, Chris): nothing is picked up, and a press on a move trades it with the new one.
     EQUIP_HELD = 0
+    if EQUIP_BUBBLES then EQUIP_HELD = -1
     EQUIP_SELECTED = 1
     gosub equip_refresh
 
@@ -495,6 +498,12 @@ equip_build_bubbles:
     if EQUIP_MODE = EQUIP_MODE_UPGRADE
         equipFirstSlot = 1
         set text position EQUIP_AVAILABLE_TEXT_ID, equipBubbleX(0), EQB_Y - EQB_D / 2 - 6
+        ` MAKING ROOM: "moves 3/3" over the buttons, the same as "passives 7/7" for a passive
+        equipHave = 0
+        for equipN = 0 to MOVE_SLOTS_OPEN - 1
+            if MOVE_ABILITY_BINDINGS(equipN).assigned then equipHave = equipHave + 1
+        next
+        set text EQUIP_INVENTORY_TEXT_ID, loc$("equip.label.slots", "have", equipHave, "slots", MOVE_SLOTS_OPEN)
     endif
     equipSlotsMid = (equipBubbleX(equipFirstSlot) + equipBubbleX(EQUIP_ROW_COUNT - 2)) / 2
     size text y EQUIP_INVENTORY_TEXT_ID, 16
@@ -650,7 +659,7 @@ equip_refresh:
         set text INFO_HINT_TEXT_ID, loc$("equip.hint.pick")
         if EQUIP_MODE = EQUIP_MODE_UPGRADE
             if EQUIP_BUBBLES
-                set text INFO_HINT_TEXT_ID, loc$("equip.hint.pick.upgrade") `the pause key goes back to the cards
+                set text INFO_HINT_TEXT_ID, loc$("drop.hint.full") `trade, and the pause key goes back to the cards, as for a passive
             endif
         endif
         if EQUIP_PS_SEL >= 0
@@ -837,6 +846,29 @@ equip_run:
                     gosub equip_refresh
                 else
                     equipFinish = 1
+                endif
+            endif
+
+            ` MAKING ROOM, in bubbles: the same as for a passive. a press on a move trades it with the one that waits
+            ` (row 0) straight away, and the two glide to each other's place. a press on the one that waits does nothing.
+            equipTradeMode = 0
+            if EQUIP_MODE = EQUIP_MODE_UPGRADE
+                if EQUIP_BUBBLES then equipTradeMode = 1
+            endif
+            if equipPressConfirm
+                if equipTradeMode
+                    if EQUIP_ROWS(EQUIP_SELECTED).kind = EQUIP_ROW_SLOT
+                        swapEquipRows(0, EQUIP_SELECTED)
+                        equipSwapBubbles(0, EQUIP_SELECTED)
+                        cbSoundNote(1, 7, .6)
+                        gosub equip_refresh
+                    endif
+                    if EQUIP_ROWS(EQUIP_SELECTED).kind = EQUIP_ROW_SPARE
+                        cbSoundDeny()
+                    endif
+                    if EQUIP_ROWS(EQUIP_SELECTED).kind <> EQUIP_ROW_DONE
+                        equipPressConfirm = 0
+                    endif
                 endif
             endif
 

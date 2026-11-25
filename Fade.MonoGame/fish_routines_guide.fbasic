@@ -26,6 +26,20 @@ setup_guide:
     order text GUIDE_BANG_TEXT_ID, ORDER_ANGLER_TEXT
     enable text drop shadow GUIDE_BANG_TEXT_ID, 2, -2, rgb(0,0,0)
     hide text GUIDE_BANG_TEXT_ID
+
+    ` "{confirm} skip", by her box. see THE SKIP HINT in fish_headers_guide.
+    reserve text id(GUIDE_SKIP_TEXT_ID)
+    text GUIDE_SKIP_TEXT_ID, -500, -500, SCORE_FONT, " "
+    size text y GUIDE_SKIP_TEXT_ID, 12
+    color text GUIDE_SKIP_TEXT_ID, rgb(255, 210, 120, 255)
+    order text GUIDE_SKIP_TEXT_ID, ORDER_ANGLER_TEXT
+    enable rich text GUIDE_SKIP_TEXT_ID
+    enable text drop shadow GUIDE_SKIP_TEXT_ID, 2, -2, rgb(0,0,0)
+    set text loc GUIDE_SKIP_TEXT_ID, "intro.hint.skip"
+    set text alpha GUIDE_SKIP_TEXT_ID, 0
+    hide text GUIDE_SKIP_TEXT_ID
+    reserve tween id(GUIDE_SKIP_SHAKE_TWEEN_ID)
+    create basic tween GUIDE_SKIP_SHAKE_TWEEN_ID, 0, 0, 1, 0
 return
 
 
@@ -117,10 +131,20 @@ guide_enter:
             geDone = guideReady()
         endif
 
+        ` the pause key works here too, and the clock of the entrance stands still under it. see THE PAUSE in
+        ` fish_headers_guide.
+        GUIDE_SKIP_CAN = 1
+        gosub tutorial_pause_check
+        geStart = geStart + TUTORIAL_PAUSED_FOR
+        if geLineOut > 0 then geLineOut = geLineOut + TUTORIAL_PAUSED_FOR
+        geCut = tutorialCut()
+        if geCut then geDone = 1
+
         gosub frame_input_icons
         gosub update_frame
         sync
     endwhile
+    GUIDE_SKIP_CAN = 0
 
     hide sprite INTRO_DIM_SPRITE
     hide text INTRO_TEXT_ID
@@ -138,6 +162,18 @@ frame_guide:
     if GUIDE_ON = 0 then return
     if GUIDE_SHOP then return `the upgrade screen has its own. see frame_shop.
 
+    ` her words stand still while the pause menu is up, and carry on from where they were. see THE PAUSE in
+    ` fish_headers_guide.
+    if MENU_MODE = MENU_MODE_PAUSE
+        if GUIDE_PAUSED_AT = 0 then GUIDE_PAUSED_AT = game ms()
+        return
+    endif
+    if GUIDE_PAUSED_AT > 0
+        gPausedFor = game ms() - GUIDE_PAUSED_AT
+        GUIDE_PAUSED_AT = 0
+        guideResumeAfter(gPausedFor)
+    endif
+
     ` the column under her fades while she talks from beside the board, all but what she is visiting. info mode
     ` explains them, so they are all there in it. see THE COLUMN UNDER HER in fish_headers_guide.
     gKeepRounds# = 1
@@ -149,6 +185,8 @@ frame_guide:
             if GUIDE_VISIT_BLOB = INFO_INDEX_ROUNDS then gKeepRounds# = 1
             if GUIDE_VISIT_BLOB = INFO_INDEX_TIDE then gKeepNc# = 1
         endif
+        ` the lesson about the night is about the clock. see SHE SHOWS HOW THE NIGHT IS CALLED in fish_headers_lesson.
+        if LESSON_ON and LESSON_TOPIC = LESSON_NIGHT then gKeepNc# = 1
     endif
     gKeepNow = game ms()
     gKeepStep# = gKeepNow - GUIDE_KEEP_LAST_MS
@@ -162,7 +200,10 @@ frame_guide:
     ` the undo key of a puzzle counts, whatever the fish are doing. see UNDO in fish_headers_puzzle.
     if PUZZLE_ON
         if new action down(ACT_ABILITY(0)) then PUZZLE_UNDO_WANT = PUZZLE_UNDO_WANT + 1
-        if new action down(ACT_UNDO) then PUZZLE_UNDO_WANT = PUZZLE_UNDO_WANT + 1 `and so does the game's own. see UNDO in fish_headers_undo.
+        ` and so do the game's own undo and redo keys, held down too. see ON A BOARD OF ITS OWN in fish_headers_undo.
+        gPuzzleKeys = undoKeysRead()
+        if gPuzzleKeys > 0 then PUZZLE_UNDO_WANT = PUZZLE_UNDO_WANT + 1
+        if gPuzzleKeys < 0 then PUZZLE_REDO_WANT = PUZZLE_REDO_WANT + 1
         gosub frame_puzzle_swim
         return
     endif
@@ -192,10 +233,59 @@ frame_guide:
     gDockX# = gDockX# + (gVisitX# - gDockX#) * gVisit#
     gDockY# = gDockY# + (gVisitY# - gDockY#) * gVisit#
 
+    ` while she shows a lesson's board, she swims out to the cursor, small, and stays just behind it, the way that it
+    ` last went, as if she were pushing it along with her nose; each move gives it a shove. the cursor is in the color
+    ` of her light meanwhile. (Chris, 2026-11-24.) see SHE SHOWS IT in fish_headers_lesson.
+    gPushWant# = 0
+    if LESSON_ON and LESSON_DEMO_ON and GUIDE_SIDE and INFO_MODE = 0 then gPushWant# = 1
+    if GUIDE_PUSH# <= 0
+        GUIDE_PUSH_X# = gDockX#
+        GUIDE_PUSH_Y# = gDockY#
+    endif
+    GUIDE_PUSH# = guideChase(GUIDE_PUSH#, gPushWant#, gKeepStep# * .5)
+    if GUIDE_PUSH# > 0
+        gPushW# = ANGLER_ART_W * ANGLER_SCALE * GUIDE_PUSH_SCALE#
+        gPushH# = ANGLER_ART_H * ANGLER_SCALE * GUIDE_PUSH_SCALE#
+        gCurX# = sprite x(SELECTION_SPRITE)
+        gCurY# = sprite y(SELECTION_SPRITE)
+        ` behind the cursor: across, on the side it came from; up or down, below or above it, a little to her side
+        gBackX# = 0 - LESSON_DEMO_PUSH_DX
+        gBackY# = 0 - LESSON_DEMO_PUSH_DY
+        if LESSON_DEMO_PUSH_DX = 0
+            gBackX# = .35
+            if LESSON_DEMO_FACE_LEFT = 0 then gBackX# = -.35
+        endif
+        ` the shove: her nose goes in, and comes back, just after each move
+        gShove# = 0
+        if LESSON_DEMO_PUSH_MS >= 0
+            gShoveAge# = game ms() - LESSON_DEMO_PUSH_MS
+            if gShoveAge# < 320 then gShove# = sin(gShoveAge# / 320 * 3.14) * 5
+        endif
+        gPushReach# = CELL_SIZE / 2 + gPushW# / 2 - 6 - gShove#
+        gPushToX# = gCurX# + gBackX# * gPushReach# - gPushW# / 2
+        gPushToY# = gCurY# + gBackY# * (CELL_SIZE / 2 + gPushH# / 2 - 4 - gShove#) - gPushH# / 2 + gBob#
+        GUIDE_PUSH_X# = GUIDE_PUSH_X# + (gPushToX# - GUIDE_PUSH_X#) * .2
+        GUIDE_PUSH_Y# = GUIDE_PUSH_Y# + (gPushToY# - GUIDE_PUSH_Y#) * .2
+        gPushE# = GUIDE_PUSH# * GUIDE_PUSH# * (3 - 2 * GUIDE_PUSH#)
+        gDockX# = gDockX# + (GUIDE_PUSH_X# - gDockX#) * gPushE#
+        gDockY# = gDockY# + (GUIDE_PUSH_Y# - gDockY#) * gPushE#
+        gScale# = gScale# + (GUIDE_PUSH_SCALE# - gScale#) * gPushE#
+    endif
+    if LESSON_ON and LESSON_DEMO_ON
+        set sprite all texcoord1 SELECTION_SPRITE, 1, 200 / 255.0, 110 / 255.0, 2
+        GUIDE_PUSH_TINT = 1
+    else
+        if GUIDE_PUSH_TINT
+            GUIDE_PUSH_TINT = 0
+            set sprite all texcoord1 SELECTION_SPRITE, 112 / 255.0, 140 / 255.0, 224 / 255.0, 1
+        endif
+    endif
+
     ` it swims across, and turns around to face the board when it gets there
     gLeft = 0
     if gSide# >= .98 then gLeft = 1
     if GUIDE_VISITING then gLeft = 1 - GUIDE_VISIT_FROM_LEFT `facing the thing that it visits
+    if GUIDE_PUSH# > .5 then gLeft = LESSON_DEMO_FACE_LEFT `facing the way that she pushes
     if gLeft <> SHOP_FACE_LEFT
         shopFace(gLeft)
     endif
@@ -253,6 +343,35 @@ frame_guide:
     colorInfoBorder(ANGLER_BOX_BORDER, rgb(255, 210, 120, 160 * gBox#))
     set text position ANGLER_SAY_TEXT_ID, gBoxX + 10, gBoxY + 7
     set text alpha ANGLER_SAY_TEXT_ID, 255 * gBox#
+
+    ` the skip hint, while the confirm button would hurry her along and she has words left. under the box, at its
+    ` right. beside the board, the hints along the bottom are under the box, so it goes inside, in its corner.
+    ` see THE SKIP HINT in fish_headers_guide.
+    gSkipWant# = 0
+    if GUIDE_SKIP_CAN and GUIDE_LEAVING = 0
+        gSkipBusy = ANGLER_SPEAKING + GUIDE_QUEUED
+        if gSkipBusy > 0 then gSkipWant# = 1
+    endif
+    GUIDE_SKIP_A# = guideChase(GUIDE_SKIP_A#, gSkipWant#, gKeepStep# * 2)
+    gSkipA# = GUIDE_SKIP_A# * gBox#
+    if gSkipA# > 0
+        ` a press of the button shakes it, the same as the hints along the bottom (Chris, 2026-11-24). see frame_hints.
+        if new action down(ACT_CONFIRM)
+            create basic tween GUIDE_SKIP_SHAKE_TWEEN_ID, 1, 0, HINT_SHAKE_MS, 0
+        endif
+        gSkipShake# = sin(game ms() * .07) * HINT_SHAKE_SIZE# * tweenVal(GUIDE_SKIP_SHAKE_TWEEN_ID)
+        if GUIDE_SIDE
+            set text offset GUIDE_SKIP_TEXT_ID, 1, 1
+            set text position GUIDE_SKIP_TEXT_ID, gBoxX + gBoxW + gSkipShake# - 6, gBoxY + gBoxH - 3
+        else
+            set text offset GUIDE_SKIP_TEXT_ID, 1, 0
+            set text position GUIDE_SKIP_TEXT_ID, gBoxX + gBoxW + gSkipShake# - 2, gBoxY + gBoxH + 1
+        endif
+        set text alpha GUIDE_SKIP_TEXT_ID, 210 * gSkipA#
+        show text GUIDE_SKIP_TEXT_ID
+    else
+        hide text GUIDE_SKIP_TEXT_ID
+    endif
 
     if GUIDE_VISITING
         gPulse# = .75 + sin(game ms() * .006) * .25
@@ -365,6 +484,12 @@ endfunction
 
 ` say this now, and forget whatever was waiting. `guideKey$` is a key of the strings.
 function guideSay(guideKey$)
+    guideSayWords(loc$(guideKey$))
+endfunction
+
+
+` the same, with words that have already been looked up, for a line that has something put into it
+function guideSayWords(guideSayText$)
     if GUIDE_ON = 0 then exitfunction
     GUIDE_QUEUED = 0
     GUIDE_NEXT_MS = 0
@@ -374,12 +499,12 @@ function guideSay(guideKey$)
     if PUZZLE_ON and ANGLER_SPEAKING then guideFinishes = 1
     if PUZZLE_RUSH_TALK > 0 then guideFinishes = 0
     if guideFinishes
-        guideThen(guideKey$)
+        guideThenWords(guideSayText$)
         GUIDE_NEXT_MS = 1
         PUZZLE_SAY_PUSHED = 1
         exitfunction
     endif
-    anglerSay(loc$(guideKey$))
+    anglerSay(guideSayText$)
 endfunction
 
 
@@ -517,6 +642,16 @@ function guideHurry()
 endfunction
 
 
+` the pause menu was up for `pausedFor` ms, and her words stood still. everything of hers that waits on the clock
+` waits that much longer, so she carries on from where she was. see THE PAUSE in fish_headers_guide.
+function guideResumeAfter(pausedFor)
+    if GUIDE_NEXT_MS > 1 then GUIDE_NEXT_MS = GUIDE_NEXT_MS + pausedFor
+    if GUIDE_QUIET_MS > 1 then GUIDE_QUIET_MS = GUIDE_QUIET_MS + pausedFor
+    if ANGLER_SPEAKING then ANGLER_SAY_NEXT_MS = ANGLER_SAY_NEXT_MS + pausedFor
+    TUTORIAL_IDLE_MS = TUTORIAL_IDLE_MS + pausedFor `nor does she ask if the player is still there
+endfunction
+
+
 ` it swims up to this info blob, and puts an outline around it. see tutorial_visit.
 function guideVisit(guideBlob)
     gvBlobX = INFOS(guideBlob).topLeft.x
@@ -612,6 +747,9 @@ function guideBeside()
     create basic tween GUIDE_SIDE_TWEEN_ID, 1, 1, 1, 0
     size sprite ANGLER_BOX_SPRITE, GUIDE_SIDE_BOX_W, GUIDE_SIDE_BOX_H
     set text wrap ANGLER_SAY_TEXT_ID, GUIDE_SIDE_BOX_W - 20
+    ` the box comes back empty. the words that were in it under the board were said already, and they flashed up
+    ` again for a moment before the next ones (Chris, 2026-11-24)
+    set text ANGLER_SAY_TEXT_ID, " "
     create basic tween GUIDE_BOX_TWEEN_ID, 0, 1, 250, 0
 endfunction
 
@@ -656,6 +794,10 @@ function guideOff()
     showInfoBorder(ANGLER_BOX_BORDER, 0)
     hide text ANGLER_SAY_TEXT_ID
     hide text GUIDE_BANG_TEXT_ID
+    GUIDE_SKIP_CAN = 0
+    GUIDE_SKIP_A# = 0
+    GUIDE_PAUSED_AT = 0
+    hide text GUIDE_SKIP_TEXT_ID
     size sprite ANGLER_BOX_SPRITE, ANGLER_BOX_W, ANGLER_BOX_H
     size sprite ANGLER_SPRITE, ANGLER_ART_W * ANGLER_SCALE, ANGLER_ART_H * ANGLER_SCALE
 endfunction

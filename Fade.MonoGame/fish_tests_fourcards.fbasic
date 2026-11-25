@@ -1,0 +1,463 @@
+remstart
+    THE TESTS OF THE FOUR MORE CARDS, and of the forced groups that pay flat and the shuffle that fixes. see
+    fish_headers_fourcards. the board of fishBoard has kinds 1 to 5 all over it, with no group on it, so 6 and 7 are
+    kinds that a test can put down on their own.
+remend
+
+` a swap that is made, and pops, for the streak bonus
+function tFcPop()
+    hotSwapMade()
+    hotLookPops()
+    hotJudgeLook(1)
+endfunction
+
+` the biggest group of one kind on the board
+function tFcBiggestGroup()
+    tFcBig = 0
+    tFcLast = CELL_COUNT - 1
+    for tFcI = 0 to tFcLast
+        ROBOT_STAMP = ROBOT_STAMP + 1
+        tFcSize = robotGroupSize(tFcI, CELLS(tFcI).value, ROBOT_STAMP)
+        if tFcSize > tFcBig then tFcBig = tFcSize
+    next
+endfunction tFcBig
+
+test fourcards_are_dealt_after_hopper from fishBoard
+    assert CARD_LENGTH >= 51, "there are four more cards"
+    assert ABILITY_INDEX_MOVE_DIAGONAL = 47, "diagonal comes after hopper"
+    assert ABILITY_INDEX_STREAK_DELAY = 50, "and streak delay is after them"
+    assert CARDS(ABILITY_INDEX_MOVE_DIAGONAL).abilityType = ABILITY_TYPE_MOVE, "diagonal is a move"
+    assert CARDS(ABILITY_INDEX_MOVE_VANISH).abilityType = ABILITY_TYPE_MOVE, "and so is vanish"
+    assert CARDS(ABILITY_INDEX_MOVE_REWIND).abilityType = ABILITY_TYPE_MOVE, "and rewind"
+    assert CARDS(ABILITY_INDEX_STREAK_DELAY).abilityType = ABILITY_TYPE_PASSIVE, "streak delay is a passive"
+    assert len(CARDS(ABILITY_INDEX_STREAK_DELAY).name$) > 0, "they have names"
+    assert CARDS(ABILITY_INDEX_MOVE_DIAGONAL).artTexId <> CARDS(ABILITY_INDEX_MOVE_HOPPER).artTexId, "diagonal has a picture of its own"
+    assert CARDS(ABILITY_INDEX_MOVE_VANISH).artTexId <> CARDS(ABILITY_INDEX_MOVE_BOMB3x3).artTexId, "and so does vanish"
+    assert CARDS(ABILITY_INDEX_MOVE_REWIND).artTexId <> CARDS(ABILITY_INDEX_MOVE_SHUFFLE).artTexId, "and rewind"
+    assert CARDS(ABILITY_INDEX_STREAK_DELAY).artTexId <> CARDS(ABILITY_INDEX_EXTRA_HOT).artTexId, "and streak delay"
+    end
+endtest
+
+` FORCED POPS PAY FLAT
+
+test fourcards_a_bomb_pays_flat from fishBoard
+    grantMoveToSlot(ABILITY_INDEX_MOVE_BOMB3x3, 0)
+    MOVE_ABILITY_BINDINGS(0).movesLeft = 0
+    CURRENT_SCORE = 0
+    testCursor(3, 3)
+    testQueueMove(1, 0, 1, 0)
+    runto _combos_judged
+    tFcFlat = FORCED_POINTS_PER_FISH * 9
+    assert CURRENT_SCORE = tFcFlat, "the nine fish of a bomb are worth the same each, and do not climb"
+    assert IMPACT_AT > 0, "and it sent out its impact wave"
+    end
+endtest
+
+test fourcards_a_match_still_climbs from fishBoard
+    CURRENT_SCORE = 0
+    testPut(0, 0, 6)
+    testPut(1, 0, 6)
+    testPut(2, 0, 6)
+    REQUEST_COMBO_CHECK = 1
+    runto _combos_judged
+    assert CURRENT_SCORE = 60, "three fish that matched score 10 + 20 + 30"
+    end
+endtest
+
+` VANISH
+
+test fourcards_vanish_pops_only_the_fish_under_the_cursor from fishBoard
+    grantMoveToSlot(ABILITY_INDEX_MOVE_VANISH, 0)
+    MOVE_ABILITY_BINDINGS(0).movesLeft = 0
+    CURRENT_SCORE = 0
+    testCursor(2, 2)
+    testQueueMove(1, 0, 1, 0)
+    runto _combos_judged
+    assert testPops(2, 2), "the fish under the cursor pops"
+    assert testPops(1, 2) = 0, "and not the one to its left"
+    assert testPops(3, 2) = 0, "nor the one to its right"
+    assert testPops(2, 1) = 0, "nor the one above"
+    assert CURRENT_SCORE = FORCED_POINTS_PER_FISH, "it is worth what one fish of a forced group is"
+    assert SELECTION_POS.x = 3, "the cursor went on the way that it was pointed"
+    tFcWait = VANISH_COOLDOWN - 1
+    assert MOVE_ABILITY_BINDINGS(0).movesLeft = tFcWait, "and the move has to recharge"
+    end
+endtest
+
+` REWIND
+
+test fourcards_rewind_readies_the_others_and_waits_their_sum from fishBoard
+    grantMoveToSlot(ABILITY_INDEX_MOVE_BOMB3x3, 0)
+    grantMoveToSlot(ABILITY_INDEX_MOVE_SHUFFLE, 1)
+    grantMoveToSlot(ABILITY_INDEX_MOVE_REWIND, 2)
+    MOVE_ABILITY_BINDINGS(0).movesLeft = 3
+    MOVE_ABILITY_BINDINGS(1).movesLeft = 5
+    MOVE_ABILITY_BINDINGS(2).movesLeft = 0
+    testCursor(2, 2)
+    testQueueMove(1, 0, 1, 2)
+    runto _loop
+    runto _loop
+    assert MOVE_ABILITY_BINDINGS(0).movesLeft = 0, "the bomb is ready"
+    assert MOVE_ABILITY_BINDINGS(1).movesLeft = 0, "and so is the shuffle"
+    assert MOVE_ABILITY_BINDINGS(2).movesLeft = 8, "the rewind waits for the 3 and the 5"
+    assert REWIND_LAST_SUM = 8, "it gave back 8"
+    assert SELECTION_POS.x = 2, "it is not a move, so the cursor stays"
+    end
+endtest
+
+test fourcards_rewind_with_nothing_to_give_does_nothing from fishBoard
+    grantMoveToSlot(ABILITY_INDEX_MOVE_BOMB3x3, 0)
+    grantMoveToSlot(ABILITY_INDEX_MOVE_REWIND, 1)
+    MOVE_ABILITY_BINDINGS(0).movesLeft = 0
+    MOVE_ABILITY_BINDINGS(1).movesLeft = 0
+    testCursor(2, 2)
+    testQueueMove(1, 0, 1, 1)
+    runto _loop
+    runto _loop
+    assert MOVE_ABILITY_BINDINGS(1).movesLeft = 0, "the rewind is still ready"
+    assert REWIND_LAST_SUM = 0, "it had nothing to give back"
+    end
+endtest
+
+` DIAGONAL
+
+test fourcards_diagonal_swaps_corner_to_corner from fishBoard
+    grantMoveToSlot(ABILITY_INDEX_MOVE_DIAGONAL, 0)
+    MOVE_ABILITY_BINDINGS(0).movesLeft = 0
+    testPut(2, 2, 6)
+    testPut(3, 1, 7)
+    testCursor(2, 2)
+    testQueueMove(1, 0, 1, 0)
+    testQueueMove(0, -1, 1, 0)
+    runto _combos_judged
+    assert CELLS(testIndex(3, 1)).value = 6, "the cursor's fish went up and to the right"
+    assert CELLS(testIndex(2, 2)).value = 7, "and that one came back"
+    assert SELECTION_POS.x = 3, "the cursor went along"
+    assert SELECTION_POS.y = 1, "corner to corner"
+    assert DIAG_LAST_X = 1, "the way was right"
+    assert DIAG_LAST_Y = -1, "and up"
+    tFcWait = DIAGONAL_COOLDOWN - 1
+    assert MOVE_ABILITY_BINDINGS(0).movesLeft = tFcWait, "and the move has to recharge"
+    end
+endtest
+
+test fourcards_diagonal_with_one_way_is_no_move from fishBoard
+    grantMoveToSlot(ABILITY_INDEX_MOVE_DIAGONAL, 0)
+    MOVE_ABILITY_BINDINGS(0).movesLeft = 0
+    tFcA = CELLS(testIndex(2, 2)).value
+    testCursor(2, 2)
+    testQueueMove(1, 0, 1, 0)
+    runto _loop
+    runto _loop
+    runto _loop
+    assert DIAG_ON = 0, "the button is not held, so the wait is over"
+    assert SELECTION_POS.x = 2, "the cursor did not move"
+    assert CELLS(testIndex(2, 2)).value = tFcA, "nothing was swapped"
+    assert MOVE_ABILITY_BINDINGS(0).movesLeft = 0, "and the move is not used"
+    end
+endtest
+
+` THE SHUFFLE IS A FIXER
+
+test fourcards_shuffle_leaves_nothing_to_pop_and_a_swap_at_the_cursor from fishBoard
+    grantMoveToSlot(ABILITY_INDEX_MOVE_SHUFFLE, 0)
+    MOVE_ABILITY_BINDINGS(0).movesLeft = 0
+    testCursor(2, 2)
+    testQueueMove(1, 0, 1, 0)
+    runto _combos_judged
+    assert SHUFFLE_LAST_SCORE = 7, "a try had all of it"
+    tFcNeed = getRequiredComboCount()
+    tFcBig = tFcBiggestGroup()
+    assert tFcBig < tFcNeed, "no group on the board pops"
+    assert SELECTION_POS.x = 3, "the cursor went one over"
+    tFcAt = testIndex(3, 2)
+    robotClearClaims()
+    tFcCurPops = 0
+    tFcP = robotSwapScore(tFcAt, tFcAt - 1, tFcNeed)
+    if tFcP > 0 then tFcCurPops = 1
+    tFcP = robotSwapScore(tFcAt, tFcAt + 1, tFcNeed)
+    if tFcP > 0 then tFcCurPops = 1
+    tFcP = robotSwapScore(tFcAt, tFcAt - CELL_COLUMN_COUNT, tFcNeed)
+    if tFcP > 0 then tFcCurPops = 1
+    tFcP = robotSwapScore(tFcAt, tFcAt + CELL_COLUMN_COUNT, tFcNeed)
+    if tFcP > 0 then tFcCurPops = 1
+    assert tFcCurPops = 1, "and a swap of the fish under the cursor pops"
+    end
+endtest
+
+` STREAK DELAY
+
+test fourcards_streak_delay_keeps_a_step_onto_the_same_kind from fishBoard
+    grantPassive(ABILITY_INDEX_STREAK_DELAY)
+    hotReset()
+    tFcPop()
+    tFcPop()
+    tFcPop()
+    assert HOT_BONUS = 15, "+1.5"
+    testPut(2, 2, 6)
+    testPut(3, 2, 6)
+    testCursor(2, 2)
+    testQueueMove(1, 0, 0, -1)
+    runto _combos_judged
+    assert SELECTION_POS.x = 3, "the cursor stepped"
+    assert HOT_BONUS = 15, "onto the same kind, so the streak is kept"
+    end
+endtest
+
+test fourcards_without_streak_delay_the_step_halves_it from fishBoard
+    hotReset()
+    tFcPop()
+    tFcPop()
+    tFcPop()
+    testPut(2, 2, 6)
+    testPut(3, 2, 6)
+    testCursor(2, 2)
+    testQueueMove(1, 0, 0, -1)
+    runto _combos_judged
+    assert HOT_BONUS = 8, "without the card, the step halves it"
+    end
+endtest
+
+test fourcards_streak_delay_bridges from fishBoard
+    grantPassive(ABILITY_INDEX_STREAK_DELAY)
+    testPut(0, 0, 6)
+    testPut(1, 0, 7)
+    assert streakDelayKeeps(testIndex(0, 0), testIndex(1, 0)) = 0, "two kinds are not the same"
+    RAINBOW_FISH(testIndex(0, 0)) = 1
+    RAINBOW_FISH(testIndex(1, 0)) = 1
+    assert streakDelayKeeps(testIndex(0, 0), testIndex(1, 0)) = 1, "but two rainbow fish are"
+    RAINBOW_FISH(testIndex(0, 0)) = 0
+    RAINBOW_FISH(testIndex(1, 0)) = 0
+    CELLS(testIndex(1, 0)).bellyUp = 1
+    assert streakDelayKeeps(testIndex(0, 0), testIndex(1, 0)) = 1, "and a fish that is belly up is the same as any"
+    CELLS(testIndex(1, 0)).bellyUp = 0
+    end
+endtest
+
+` THINK BIGGER lets off a swap that makes 3 (Chris asked for it on 2026-11-23; it was there). these are the ways
+` round that think_bigger_swap_that_makes_three_is_let_off, in fish_tests, does not try.
+
+test fourcards_think_bigger_lets_off_a_three_made_sideways from fishBoard
+    grantPassive(ABILITY_INDEX_THINK_BIGGER)
+    SCORE_MULTIPLIER = 3
+    MULT_PROGRESS = 1
+    hotReset()
+    tFcPop()
+    tFcPop()
+    tFcPop()
+    testPut(0, 0, 6)
+    testPut(1, 0, 6)
+    testPut(3, 0, 6)
+    testCursor(3, 0)
+    testQueueMove(-1, 0, 1, -1)
+    runto _combos_judged
+    assert CELLS(testIndex(2, 0)).value = 6, "the swap put three together"
+    assert MULT_PROGRESS = 1, "the bar is kept"
+    assert SCORE_MULTIPLIER = 3, "and the multiplier"
+    assert HOT_BONUS = 15, "and the streak"
+    end
+endtest
+
+test fourcards_think_bigger_lets_off_a_three_the_other_fish_made from fishBoard
+    grantPassive(ABILITY_INDEX_THINK_BIGGER)
+    SCORE_MULTIPLIER = 3
+    MULT_PROGRESS = 1
+    testPut(0, 0, 6)
+    testPut(1, 0, 6)
+    testPut(2, 1, 6)
+    testCursor(2, 0)
+    testQueueMove(0, 1, 1, -1)
+    runto _combos_judged
+    assert MULT_PROGRESS = 1, "the fish that came back made the three, and the bar is kept"
+    end
+endtest
+
+` VANISH lets the fish above fall into the cell
+
+test fourcards_vanish_lets_the_fish_above_fall from fishBoard
+    grantMoveToSlot(ABILITY_INDEX_MOVE_VANISH, 0)
+    MOVE_ABILITY_BINDINGS(0).movesLeft = 0
+    testPut(2, 0, 7)
+    testPut(2, 1, 6)
+    testCursor(2, 2)
+    testQueueMove(1, 0, 1, 0)
+    for tFcI = 1 to 150
+        runto _loop
+    next
+    assert CELLS(testIndex(2, 2)).value = 6, "the fish above fell into the cell"
+    assert CELLS(testIndex(2, 1)).value = 7, "and the one above that"
+    end
+endtest
+
+` TWO MORE
+
+test fourcards_two_more_are_dealt from fishBoard
+    assert CARD_LENGTH = 53, "two more cards"
+    assert ABILITY_INDEX_MOVE_SNATCH = CARD_LENGTH - 1, "snatch is the last"
+    assert CARDS(ABILITY_INDEX_MOVE_EASY_PLAY).abilityType = ABILITY_TYPE_MOVE, "easy play is a move"
+    assert CARDS(ABILITY_INDEX_MOVE_SNATCH).abilityType = ABILITY_TYPE_MOVE, "and so is snatch"
+    assert CARDS(ABILITY_INDEX_MOVE_EASY_PLAY).artTexId <> CARDS(ABILITY_INDEX_MOVE_SNATCH).artTexId, "each has a picture"
+    assert DIAGONAL_COOLDOWN = 2, "diagonal waits 2"
+    end
+endtest
+
+test fourcards_easy_play_pops_a_pair from fishBoard
+    grantMoveToSlot(ABILITY_INDEX_MOVE_EASY_PLAY, 0)
+    MOVE_ABILITY_BINDINGS(0).movesLeft = 0
+    CURRENT_SCORE = 0
+    testPut(1, 1, 6)
+    testPut(2, 2, 6)
+    testCursor(2, 2)
+    testQueueMove(0, -1, 1, 0)
+    runto _combos_judged
+    assert CELLS(testIndex(2, 1)).value = 6, "the swap put two together"
+    assert testPops(1, 1), "and the pair pops"
+    assert testPops(2, 1), "both of them"
+    assert CURRENT_SCORE = 30, "as fish that matched: 10 + 20"
+    tFcWait = EASY_PLAY_COOLDOWN - 1
+    assert MOVE_ABILITY_BINDINGS(0).movesLeft = tFcWait, "and the move has to recharge"
+    assert EASY_SWAP_A = -1, "it is over after the one look"
+    end
+endtest
+
+test fourcards_easy_play_leaves_other_pairs from fishBoard
+    grantMoveToSlot(ABILITY_INDEX_MOVE_EASY_PLAY, 0)
+    MOVE_ABILITY_BINDINGS(0).movesLeft = 0
+    testPut(5, 5, 7)
+    testPut(6, 5, 7)
+    testCursor(2, 2)
+    testQueueMove(0, -1, 1, 0)
+    runto _combos_judged
+    assert testPops(5, 5) = 0, "a pair that the swap did not touch stays"
+    end
+endtest
+
+test fourcards_a_plain_swap_does_not_pop_a_pair from fishBoard
+    testPut(1, 1, 6)
+    testPut(2, 2, 6)
+    testCursor(2, 2)
+    testQueueMove(0, -1, 1, -1)
+    runto _combos_judged
+    assert testPops(1, 1) = 0, "without the card, a pair does not pop"
+    end
+endtest
+
+test fourcards_snatch_swaps_and_the_cursor_stays from fishBoard
+    grantMoveToSlot(ABILITY_INDEX_MOVE_SNATCH, 0)
+    MOVE_ABILITY_BINDINGS(0).movesLeft = 0
+    testPut(2, 2, 6)
+    testPut(3, 2, 7)
+    testCursor(2, 2)
+    testQueueMove(1, 0, 1, 0)
+    runto _combos_judged
+    assert CELLS(testIndex(3, 2)).value = 6, "the fish went over"
+    assert CELLS(testIndex(2, 2)).value = 7, "and the other one came back"
+    assert SELECTION_POS.x = 2, "but the cursor stayed"
+    assert SELECTION_POS.y = 2, "where it was"
+    assert CURRENT_MOVE_COUNT = 1, "it is a move"
+    assert LIVE_MOVE_STAYS = 0, "and it is over"
+    end
+endtest
+
+test fourcards_diagonal_outlines_the_corners_it_can_swap_with from fishBoard
+    grantMoveToSlot(ABILITY_INDEX_MOVE_DIAGONAL, 0)
+    MOVE_ABILITY_BINDINGS(0).movesLeft = 0
+    testCursor(2, 2)
+    tFcWant = diagonalWants(0, 1, 0)
+    DIAG_STARTED_MS = game ms() - 1000
+    diagonalLean()
+    assert tFcWant = 1, "the first way is kept"
+    assert DIAG_BOX_MADE = 1, "the corners are outlined"
+    tFcLeanX = sprite x(SELECTION_SPRITE) - getCellX(2)
+    assert tFcLeanX = DIAG_LEAN, "and the cursor leans all the way over, and holds"
+    diagonalCancel()
+    end
+endtest
+
+` ROTATE BUILDS THE STREAK
+
+test fourcards_a_rotate_that_pops_grows_the_streak from fishBoard
+    grantMoveToSlot(ABILITY_INDEX_MOVE_ROTATE, 0)
+    hotReset()
+    tFcPop()
+    tFcPop()
+    tFcPop()
+    testPut(2, 2, 6)
+    testPut(4, 2, 6)
+    testPut(5, 2, 6)
+    testCursor(2, 2)
+    testQueueMove(1, 0, 0, 0)
+    testQueueMove(0, 1, 0, 0)
+    for tFcI = 1 to 40
+        runto _loop
+    next
+    assert ROTATE_LAST_COUNT = 4, "the box went around"
+    assert HOT_BONUS = 20, "so the streak grew, from 1.5 to 2"
+    end
+endtest
+
+test fourcards_a_rotate_that_pops_nothing_keeps_the_streak from fishBoard
+    grantMoveToSlot(ABILITY_INDEX_MOVE_ROTATE, 0)
+    hotReset()
+    tFcPop()
+    tFcPop()
+    tFcPop()
+    testPut(2, 2, 6)
+    testCursor(2, 2)
+    testQueueMove(1, 0, 0, 0)
+    testQueueMove(0, 1, 0, 0)
+    for tFcI = 1 to 40
+        runto _loop
+    next
+    assert ROTATE_LAST_COUNT = 4, "the box went around"
+    assert HOT_BONUS = 15, "it popped nothing, and the streak is kept: the walk of the box is not a walk"
+    assert HOT_ROTATE_PENDING = 0, "and it has been judged"
+    end
+endtest
+
+
+
+` A SPECIAL ENDS A SONG (fish_headers)
+
+test fourcards_a_bomb_at_the_end_of_a_song_sings_it from fishBoard
+    CORAL_SEQ_LENGTH(1) = 0
+    CORAL_SEQ_LENGTH(2) = 0
+    coralSetSequence(0, 76)
+    grantMoveToSlot(ABILITY_INDEX_MOVE_BOMB3x3, 0)
+    MOVE_ABILITY_BINDINGS(0).movesLeft = 0
+
+    ` up, left, up, from 4, 6, and the bomb from where that ends
+    coralSwapMade(0, 0)
+    coralCursorStepped(4, 6, 0, -1)
+    coralCursorStepped(4, 5, -1, 0)
+    coralCursorStepped(3, 5, 0, -1)
+    testCursor(3, 4)
+    testQueueMove(1, 0, 1, 0)
+    runto _combos_judged
+
+    assert totalComboCount > 0, "the bomb popped something"
+    assert CORAL_COUNT = 4, "coral grew on the four cells that the cursor walked over"
+    assert CORAL_CASTS = 1, "the song was sung"
+    assert CORAL_PENDING_SLOT = -1, "and nothing is left waiting"
+    end
+endtest
+
+test fourcards_a_bomb_after_a_walk_that_is_no_song_sings_nothing from fishBoard
+    CORAL_SEQ_LENGTH(1) = 0
+    CORAL_SEQ_LENGTH(2) = 0
+    coralSetSequence(0, 76)
+    grantMoveToSlot(ABILITY_INDEX_MOVE_BOMB3x3, 0)
+    MOVE_ABILITY_BINDINGS(0).movesLeft = 0
+
+    ` up, left: only two steps of it
+    coralSwapMade(0, 0)
+    coralCursorStepped(4, 6, 0, -1)
+    coralCursorStepped(4, 5, -1, 0)
+    testCursor(3, 5)
+    testQueueMove(1, 0, 1, 0)
+    runto _combos_judged
+
+    assert CORAL_COUNT = 0, "no coral grew"
+    assert CORAL_TRAIL_COUNT = 0, "and the walk is forgotten"
+    end
+endtest

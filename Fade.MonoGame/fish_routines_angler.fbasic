@@ -80,7 +80,7 @@ setup_angler:
     order text ANGLER_SAY_TEXT_ID, ORDER_ANGLER_TEXT
     hide text ANGLER_SAY_TEXT_ID
 
-    for angSetupN = 0 to 4
+    for angSetupN = 0 to 10
         angSetupId = 0
         reserve text id(angSetupId)
         text angSetupId, -500, -500, SCORE_FONT, "question"
@@ -477,6 +477,14 @@ return
 handle_angler:
     ` the angler waits for an answer, and nobody is there in a demo. see THE DEMO in fish_headers_demo.
     if DEMO_MODE then return
+    ` she is already here, teaching. see fish_headers_lesson.
+    if LESSON_ON then return
+    ` a lesson that was not finished, when the game was left, is still owed. see THERE IS NO WAY OUT.
+    angOwed = lessonOwedDue()
+    if angOwed
+        lessonOwedStart()
+        return
+    endif
 
     ` see THE CALL in fish_headers_angler. it waits for the radio to finish tapping back that it heard,
     ` and then a moment more, so that the answer is not cut off.
@@ -503,6 +511,18 @@ handle_angler:
         ANGLER_ANCHOR = -1
         gosub angler_run
         ANGLER_FROM_RADIO = 0
+    endif
+
+    ` "Lessons" was picked on the pause menu. see THE LESSONS PAGE in fish_headers_lesson.
+    if LESSON_MENU_DUE
+        LESSON_MENU_DUE = 0
+        LESSON_FROM_MENU = 1
+        ANGLER_FROM_CARD = 1
+        ANGLER_ANCHOR = -1
+        gosub angler_run
+        LESSON_FROM_MENU = 0
+        ANGLER_FROM_CARD = 0
+        return
     endif
 
     if ANGLER_PENDING = 0 then return
@@ -611,11 +631,19 @@ angler_run:
         set pref AVA_PREF_WELCOMED + angWelcome, 1
     endif
 
+    ` the card is a lesson now: she offers what she can teach, and the board turns over once she has gone. see
+    ` fish_headers_lesson.
+    angLessonCard = ANGLER_FROM_CARD
+    if angLessonCard
+        gosub lesson_card
+    endif
+
     ` the very first time, it has a little more to say at the end. see THE FIRST MEETING in fish_headers_angler.
     angFirstMeeting = 1 - ANGLER_MET
     if ANGLER_FROM_SHOP then angFirstMeeting = 0
     angFirstAsked = 0
     angAgain = 1
+    if angLessonCard then angAgain = 0
     while angAgain
         angAgain = 0
 
@@ -645,7 +673,7 @@ angler_run:
         endif
         anglerSay(angGreet$)
         ANGLER_LINE_LAST = ANGLER_PICK_COUNT
-        set text loc INFO_HINT_TEXT_ID, "angler.hint.ask"
+        ANGLER_PICK_HINT$ = "angler.hint.ask"
         gosub angler_choose
         set text loc INFO_HINT_TEXT_ID, "angler.hint.goon"
 
@@ -661,11 +689,7 @@ angler_run:
                     gosub ava_answer
                 endif
             else
-                if ANGLER_FROM_CARD = 0
-                    if ANGLER_FROM_RADIO + ANGLER_FROM_SHOP = 0
-                        anglerBankSpend()
-                    endif
-                endif
+                ` asking costs nothing any more. see LESSONS in fish_headers_lesson.
                 anglerHear(ANGLER_ASKED)
                 angFirstAsked = 1
 
@@ -703,7 +727,6 @@ angler_run:
                 set text loc ANGLER_LINE_TEXTS(0), "angler.line.another"
                 set text loc ANGLER_LINE_TEXTS(1), "angler.line.goodbye"
                 ANGLER_LINE_LAST = 1
-                set text loc INFO_HINT_TEXT_ID, "angler.hint.pick"
                 gosub angler_choose
                 set text loc INFO_HINT_TEXT_ID, "angler.hint.goon"
                 if angChosen = 0
@@ -726,16 +749,8 @@ angler_run:
         endif
     endwhile
 
-    ` and the very first time, it says how its light can be kept, before it goes. when the light was
-    ` kept the first time, that was said already.
+    ` the very first time is only kept, now: there are no lights to keep, and nothing more to say about them
     if angFirstMeeting
-        if angFirstAsked
-            set text loc INFO_HINT_TEXT_ID, "angler.hint.goon"
-            anglerSay(loc$("angler.meet.keep"))
-            gosub angler_wait
-            anglerSay(loc$("angler.meet.saveup", "max", ANGLER_BANK_MAX))
-            gosub angler_wait
-        endif
         anglerMeet()
     endif
 
@@ -765,6 +780,12 @@ angler_run:
     size text y INFO_HINT_TEXT_ID, 16
     order text INFO_HINT_TEXT_ID, ORDER_HUD_TEXT
     set text alpha INFO_HINT_TEXT_ID, 140
+
+    ` a lesson was picked: the board turns over to it now. see fish_headers_lesson.
+    if LESSON_START_DUE
+        LESSON_START_DUE = 0
+        lessonBegin()
+    endif
     _angler_ran:
 return
 
@@ -774,20 +795,46 @@ return
 ` can be picked until the angler has swum all the way in, and the confirm button finishes what it is
 ` saying first.
 angler_choose:
+    ` the choices wait for her words: while she talks, only the skip key is on the hint row, and the lines come up
+    ` when she is done (Chris, 2026-11-24). the caller's hint, ANGLER_PICK_HINT$, is put up then.
+    angChooseUp = 0
     for angLineN = 0 to ANGLER_LINE_LAST
-        show text ANGLER_LINE_TEXTS(angLineN)
+        hide text ANGLER_LINE_TEXTS(angLineN)
     next
-    ANGLER_LINES_SHOWN = 1
+    set text loc INFO_HINT_TEXT_ID, "intro.hint.skip"
+    ` words that wrap onto a second line push the questions down, so they do not write over them
+    angChooseBoxWas = ANGLER_BOX_H
+    angChooseSayH# = get text size y(ANGLER_SAY_TEXT_ID)
+    ANGLER_LINES_TOP = 30
+    if angChooseSayH# > 20 then ANGLER_LINES_TOP = angChooseSayH# + 13
+    angChooseNeed = ANGLER_LINE_LAST + 1
+    angChooseNeed = ANGLER_LINES_TOP + angChooseNeed * 17 + 4
+    if angChooseNeed > ANGLER_BOX_H
+        ANGLER_BOX_H = angChooseNeed
+        size sprite ANGLER_BOX_SPRITE, ANGLER_BOX_W, ANGLER_BOX_H
+    endif
+    ANGLER_LINES_SHOWN = 0
     ANGLER_CHOICE = 0
-    showInfoBorder(ANGLER_CURSOR, 1)
 
     angChosen = -1
     while angChosen < 0
+        if angChooseUp = 0 and ANGLER_SPEAKING = 0
+            angChooseUp = 1
+            for angLineN = 0 to ANGLER_LINE_LAST
+                show text ANGLER_LINE_TEXTS(angLineN)
+            next
+            ANGLER_LINES_SHOWN = 1
+            showInfoBorder(ANGLER_CURSOR, 1)
+            set text loc INFO_HINT_TEXT_ID, ANGLER_PICK_HINT$
+            ANGLER_PICK_HINT$ = "angler.hint.pick"
+        endif
         gosub angler_frame
         if is tween done(ANGLER_SWIM_TWEEN_ID) > 0
             angChoiceWas = ANGLER_CHOICE
-            if new action down(ACT_DOWN) then ANGLER_CHOICE = ANGLER_CHOICE + 1
-            if new action down(ACT_UP) then ANGLER_CHOICE = ANGLER_CHOICE - 1
+            if angChooseUp
+                if new action down(ACT_DOWN) then ANGLER_CHOICE = ANGLER_CHOICE + 1
+                if new action down(ACT_UP) then ANGLER_CHOICE = ANGLER_CHOICE - 1
+            endif
             if ANGLER_CHOICE > ANGLER_LINE_LAST then ANGLER_CHOICE = 0
             if ANGLER_CHOICE < 0 then ANGLER_CHOICE = ANGLER_LINE_LAST
 
@@ -827,7 +874,7 @@ angler_choose:
                 endif
             endif
 
-            if ANGLER_FROM_CARD = 0
+            if ANGLER_FROM_CARD = 0 or LESSON_MENU_BACK
                 if new action down(ACT_INFO) then angChosen = ANGLER_LINE_LAST
                 if new action down(ACT_BACK) then angChosen = ANGLER_LINE_LAST
             endif
@@ -839,6 +886,11 @@ angler_choose:
         hide text ANGLER_LINE_TEXTS(angLineN)
     next
     showInfoBorder(ANGLER_CURSOR, 0)
+    ANGLER_LINES_TOP = 30
+    if ANGLER_BOX_H <> angChooseBoxWas
+        ANGLER_BOX_H = angChooseBoxWas
+        size sprite ANGLER_BOX_SPRITE, ANGLER_BOX_W, ANGLER_BOX_H
+    endif
 return
 
 
@@ -885,6 +937,7 @@ frame_angler:
     angUp# = tweenVal(ANGLER_UP_TWEEN_ID)
     angBoxX = 150
     angBoxY# = 196 - 176 * angUp#
+    if angBoxY# + ANGLER_BOX_H > ANGLER_BOX_BOTTOM then angBoxY# = ANGLER_BOX_BOTTOM - ANGLER_BOX_H
     angX# = -120 + 132 * angSwim#
     angX# = angX# + ANGLER_SHIFT_X
     angBob# = sin(game ms() * .002) * 2
@@ -956,14 +1009,14 @@ frame_angler:
 
     if ANGLER_LINES_SHOWN
         for angLineN = 0 to ANGLER_LINE_LAST
-            angLineY# = angBoxY# + 30 + angLineN * 17
+            angLineY# = angBoxY# + ANGLER_LINES_TOP + angLineN * 17
             set text position ANGLER_LINE_TEXTS(angLineN), angBoxX + 18, angLineY#
             angLineColor = rgb(150, 190, 255, 255 * angFade#)
             if angLineN = ANGLER_CHOICE then angLineColor = rgb(255, 255, 255, 255 * angFade#)
             if anglerLineOff(angLineN) then angLineColor = rgb(150, 190, 255, 90 * angFade#)
             color text ANGLER_LINE_TEXTS(angLineN), angLineColor
         next
-        angCursorY# = angBoxY# + 28 + ANGLER_CHOICE * 17
+        angCursorY# = angBoxY# + ANGLER_LINES_TOP - 2 + ANGLER_CHOICE * 17
         layoutInfoBorder(ANGLER_CURSOR, angBoxX + 8, angCursorY#, ANGLER_BOX_W - 16, 18)
         angPulse# = .8 + .2 * sin(game ms() * .006)
         colorInfoBorder(ANGLER_CURSOR, rgb(255, 255, 255, 255 * angFade# * angPulse#))
@@ -1279,13 +1332,16 @@ endfunction
 
 ` 1 for the line under the questions, when it keeps the light and there is no room for another
 function anglerLineOff(angOffLine)
+    ` there are no lights to keep any more, so every line can be picked. see LESSONS in fish_headers_lesson.
     angOff = 0
-    if angOffLine = ANGLER_PICK_COUNT
-        if ANGLER_FROM_CARD = 1 and ANGLER_LINE_LAST = ANGLER_PICK_COUNT
-            if ANGLER_BANKED >= ANGLER_BANK_MAX then angOff = 1
-        endif
-    endif
 endfunction angOff
+
+
+` 1 when info mode can ask her about something: always, unless she has gone. see LESSONS in fish_headers_lesson.
+function anglerCanAsk()
+    angCanGone = puzzleGone()
+    if angCanGone then exitfunction 0
+endfunction 1
 
 
 ` the hint for info mode. the lights that are kept are warm pips over it now, not bulbs after it (Chris, 2026-11-20),
@@ -2107,11 +2163,9 @@ endfunction angKindTopic
 ` the board both come here. angHintLook is 1 when there is more than one thing to look around at, and
 ` angHintSpot is 1 while the list is open, where {dir} chooses a row.
 function anglerInfoHint(angHintLook, angHintSpot)
-    if ANGLER_BANKED <= 0 then exitfunction
-    angHintBulbs$ = ""
-    for angHintN = 1 to ANGLER_BANKED
-        angHintBulbs$ = angHintBulbs$ + "{bulb}"
-    next
+    angHintCan = anglerCanAsk()
+    if angHintCan = 0 then exitfunction
+    angHintBulbs$ = "" `the lights are gone. asking is free. see LESSONS in fish_headers_lesson.
     if angHintSpot
         set text loc INFO_HINT_TEXT_ID, "angler.hint.spot", "bulbs", angHintBulbs$
         exitfunction

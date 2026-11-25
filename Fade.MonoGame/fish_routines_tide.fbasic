@@ -309,7 +309,11 @@ endfunction tideMarkCount
 ` the fish that the cursor carried is in CORAL_SWAP_B, where the cursor ended up, and the fish that it
 ` shoved back is in CORAL_SWAP_A, where the cursor came from. see stepLiveMove in fish_funcs.
 function tideSawGroup(tideGroup)
-    if MULT_PENDING_SWAPS > 0
+    tideSawSwap = MULT_PENDING_SWAPS
+    ` on a lesson's board, the water only hears the swaps of the boards where it moves (the multiplier hears every
+    ` swap there now). see SHE SHOWS HOW THE NIGHT IS CALLED and THE LESSON'S OWN NUMBERS in fish_headers_lesson.
+    if LESSON_ON then tideSawSwap = LESSON_TIDE_SWAP
+    if tideSawSwap > 0
         if CORAL_SWAP_A >= 0
             if CELLS(CORAL_SWAP_A).comboFillId = tideGroup then TIDE_SAW_PULL = 1
             if CELLS(CORAL_SWAP_B).comboFillId = tideGroup then TIDE_SAW_PUSH = 1
@@ -326,6 +330,7 @@ function tidePaysAhead(tidePayAt)
     TIDE_PAID = 0
     if TIDE_PAYS_ON = 0 then exitfunction
     if TUTORIAL_BOARD then exitfunction `not on the little boards of the first dive, before the whole board is there
+    if LESSON_ON then exitfunction `one thing at a time. see ONE THING AT A TIME in fish_headers_lesson.
     if TIDE_NIGHT then exitfunction
     if MULT_PENDING_SWAPS <= 0 then exitfunction
     if CORAL_SWAP_A < 0 then exitfunction
@@ -428,7 +433,11 @@ function judgeTide()
     ` the water does not move at night, whatever pops. see MIDNIGHT CRAB in fish_headers_tide.
     if TIDE_NIGHT then tideWas = TIDE_SWAP_NOTHING
 
-    if MULT_PENDING_SWAPS > 0
+    tideJudgeSwap = MULT_PENDING_SWAPS
+    ` a swap on a lesson's board is heard only where the water moves, or it would call the schools in. see fish_headers_lesson.
+    if LESSON_ON then tideJudgeSwap = LESSON_TIDE_SWAP
+    LESSON_TIDE_SWAP = 0
+    if tideJudgeSwap > 0
         TIDE_LAST_SWAP = tideWas
 
         ` a swap that is what the tide wants flushes the schools out in the background. this comes
@@ -447,7 +456,7 @@ endfunction
 ` the water comes in by one level, or goes out by one. when it gets back to high water, having been
 ` all the way out, that is a cycle. see A CYCLE in fish_headers_tide.
 function tideMove(tideBy)
-    if QB_PHASE > 0 then exitfunction `the water waits for the game's board too
+    if QB_PHASE > 0 and LESSON_TIDE_ON = 0 then exitfunction `the water waits for the game's board too, but on Ava's boards about the night
     TIDE_LEVEL = TIDE_LEVEL + tideBy
     if TIDE_LEVEL <= 0
         TIDE_LEVEL = 0
@@ -478,6 +487,24 @@ endfunction
 ` moon is full, night falls. see THE MOON in fish_headers_tide. a cycle that the debug panel makes in
 ` the night does nothing.
 function tideCycleDone()
+    ` the night that falls on a lesson's board is only hers: the game hears nothing of it. see SHE SHOWS HOW THE NIGHT IS
+    ` CALLED in fish_headers_lesson.
+    if LESSON_ON and TIDE_NIGHT = 0
+        TIDE_CYCLES = TIDE_CYCLES + 1
+        tideRingX# = CELL_COLUMN_COUNT
+        tideRingY# = CELL_ROW_COUNT
+        spawnShockwave(tideRingX# * .5, tideRingY# * .5, .5, 0)
+        if TIDE_CYCLES >= TIDE_CYCLES_TO_TURN
+            TIDE_CYCLES = TIDE_CYCLES_TO_TURN
+            TIDE_NIGHT = 1
+            TIDE_NIGHT_LEFT = TIDE_NIGHT_MOVES
+            tidePlaySound(TIDE_SFX_NIGHT, TIDE_VOL_NIGHT#, 0)
+            tideNightMusic(1)
+        else
+            tidePlayWave(1)
+        endif
+        exitfunction
+    endif
     if TIDE_NIGHT = 0
         TIDE_CYCLES = TIDE_CYCLES + 1
         TIDE_SEEN = 1
@@ -489,6 +516,7 @@ function tideCycleDone()
         if TIDE_CYCLES >= TIDE_CYCLES_TO_TURN
             TIDE_CYCLES = TIDE_CYCLES_TO_TURN
             TIDE_NIGHT = 1
+            lessonSaw(LESSON_NIGHT) `the game's board counts it toward a test. see fish_headers_lesson.
             anglerNoteNight()
             comboLabelSay(CL_SAY_NIGHT) `the label under the round bar says so. see fish_headers_combolabel.
             TIDE_SEEN = 1
@@ -525,7 +553,7 @@ endfunction
 ` registerMove, in fish_funcs, calls this. a move that is given back does not make the night longer.
 function tideMoveMade(tideMoves)
     if PUZZLE_ON then exitfunction
-    if QB_PHASE > 0 then exitfunction `the night waits for the game's board. see fish_headers_qboard.
+    if QB_PHASE > 0 and LESSON_ON = 0 then exitfunction `the night waits for the game's board. see fish_headers_qboard. a lesson has a night of its own.
     if TIDE_NIGHT
         ` the night is over already, and holding on while the ink pops. see THE END OF THE NIGHT in fish_headers_squid.
         if SQUID_ENDING > 0 then exitfunction
@@ -794,6 +822,7 @@ function tideHoldsGroup(tideHoldGroup, tideHoldSwapped)
         tideHoldPulse = 0
         if tideHoldSwapped
             if MULT_PENDING_SWAPS > 0 then tideHoldPulse = 1
+            if LESSON_ON then tideHoldPulse = 1 `a lesson's board has no multiplier to hear the swap. see fish_headers_lesson.
         endif
         tideHoldUntil = game ms() + TIDE_PULSE_MS
 
@@ -985,6 +1014,9 @@ function stepTide()
     endif
     set effect param float4 SEABED_FX_ID, "TideShow", tideShowAll#, TIDE_MOON_LIFT#, TIDE_MARKS_IN#, 0
     set effect param float2 FISH_FX_ID, "Night", tideDark#, tideTime#
+    if ROCK_FX_ID > 0
+        set effect param float2 ROCK_FX_ID, "Night", tideDark#, tideTime#
+    endif
     set effect param float CORAL_FX_ID, "Night", tideDark#
 
     tideInfoRefresh()
@@ -998,6 +1030,8 @@ endfunction
 function tideMoonShow()
     tmsShow# = HUD_KEEP# * TIDE_MOON_IN# * HUD_KEEP_BAR#
     if QB_ON then tmsShow# = 0
+    ` but the lesson about the night has the night clock up, to show it. see SHE SHOWS HOW THE NIGHT IS CALLED.
+    if LESSON_ON and LESSON_TOPIC = LESSON_NIGHT and QB_PHASE = 2 then tmsShow# = TIDE_MOON_IN#
     ` nor in the first dive until the whole board rolls in (the opening lines and the little boards): then it
     ` fades in with the bar of the round
     if TUTORIAL_STAGE > 0

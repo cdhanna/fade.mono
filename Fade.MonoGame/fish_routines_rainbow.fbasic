@@ -98,6 +98,7 @@ function rainbowFishReset()
     RAINBOW_SURGE_AT = 0
     RAINBOW_BURST_LAST = 0
     RAINBOW_CURSOR_KEEP = -1
+    RAINBOW_HOME_CELL = -1
     RAINBOW_NO_BREED = 0
     RAINBOW_FLOCK_DUE = 0
     RAINBOW_PULSE_LOOK = 0
@@ -201,6 +202,33 @@ function rainbowNewFish(newCell)
     RAINBOW_FISH(newCell) = 0
 endfunction
 
+` THE HOME OF A NEW ONE. the cell that a new rainbow fish goes to, and that the surge goes out from: the one
+` that the cursor carried a fish into on the swap that set off these pops, or the cursor, when no swap did.
+function rainbowHomeCell()
+    homeAt = SELECTION_POS.x + SELECTION_POS.y * CELL_COLUMN_COUNT
+    if RAINBOW_HOME_CELL >= 0
+        if RAINBOW_HOME_CELL < CELL_COUNT
+            homeAt = RAINBOW_HOME_CELL
+        endif
+    endif
+endfunction homeAt
+
+` ONLY A GROUP THAT DOES SOMETHING IS BIG. 1 when a group of fish that matched does something on this look:
+` a fish of it pops, or sings on coral for the first time. a group on coral whose every fish has sung already
+` sits, the way that handle_combos passes over it (comboFresh). see THE FISH ON CORAL SING in fish_headers.
+function rainbowGroupActs(actGroup)
+    actsYes = 0
+    actLast = CELL_COUNT - 1
+    for actCell = 0 to actLast
+        if actsYes = 0
+            if CELLS(actCell).comboFillId = actGroup
+                if coralHolds(actCell, 0) = 0 then actsYes = 1
+                if CORAL_SUNG(actCell) <> CELLS(actCell).value then actsYes = 1
+            endif
+        endif
+    next
+endfunction actsYes
+
 ` AND THEY BREED. handle_combos has got to a group that matched, and pops: its last fish is gone waitMs from
 ` now. the first rainbow fish beside it, that does not pop on this look, sends a flow to the cell that the
 ` cursor is on, once no flow has gone on this look yet. the fish that ends up there is a rainbow fish.
@@ -210,7 +238,7 @@ function rainbowBreedGroup(breedGroup, waitMs)
     if QB_ON then exitfunction
     if RAINBOW_NO_BREED then exitfunction `see NONE ARE BROUGHT IN A BURST
     if RAINBOW_PULSE_LOOK then exitfunction
-    breedTo = SELECTION_POS.x + SELECTION_POS.y * CELL_COLUMN_COUNT
+    breedTo = rainbowHomeCell() `see THE HOME OF A NEW ONE
     if breedTo < 0 then exitfunction
     if breedTo >= CELL_COUNT then exitfunction
     breedLast = CELL_COUNT - 1
@@ -568,7 +596,10 @@ function rainbowBurstAhead(burstLast, burstBase)
     RAINBOW_PULSE_LOOK = 0
     if RAINBOW_FISH_ON = 0 then exitfunction
     if PUZZLE_ON then exitfunction
-    if QB_ON then exitfunction
+    if QB_ON and LESSON_ON = 0 then exitfunction `a lesson about fives has them. see THE FIVE in fish_headers_lesson.
+    if lessonLets(LESSON_FIVE) = 0
+        exitfunction
+    endif
     if TIDE_NIGHT then exitfunction
     if burstLast >= COMBO_GROUP_ROOM then exitfunction
 
@@ -578,12 +609,16 @@ function rainbowBurstAhead(burstLast, burstBase)
     burstBig = 0
     for burstG = 0 to burstLast
         if COMBO_GROUP_FORCED(burstG) = 0
-            if COMBO_GROUP_SIZE(burstG) >= RAINBOW_BURST_SIZE then burstBig = 1
+            if COMBO_GROUP_SIZE(burstG) >= RAINBOW_BURST_SIZE
+                ` a group on coral that has sung already only sits there. see ONLY A GROUP THAT DOES SOMETHING IS BIG.
+                if rainbowGroupActs(burstG) then burstBig = 1
+            endif
         endif
     next
     if burstBig = 0 then exitfunction
 
     RAINBOW_BURST_COUNT = RAINBOW_BURST_COUNT + 1
+    lessonSaw(LESSON_FIVE) `the game's board counts it toward a test. see fish_headers_lesson.
     RAINBOW_NO_BREED = 1
 
     ` a rainbow fish out in a school sends the surge out too. see IN A SCHOOL.
@@ -651,7 +686,7 @@ function rainbowBurstAhead(burstLast, burstBase)
     ` WHERE THEY COME FROM. the fish that the cursor is on stays, and turns into a rainbow fish, unless it is
     ` a rainbow fish that bursts, or in some other group that pops: then the fish that fills its cell is one.
     ` when it is a fish of the big group, it pops with it, and there is no new rainbow fish at all.
-    burstCursor = SELECTION_POS.x + SELECTION_POS.y * CELL_COLUMN_COUNT
+    burstCursor = rainbowHomeCell() `see THE HOME OF A NEW ONE
     if burstCursor >= 0
         if burstCursor < CELL_COUNT
             burstCursorGroup = CELLS(burstCursor).comboFillId
@@ -878,9 +913,12 @@ endfunction roughD#
 ` pops RAINBOW_BURST_ALONG after it. RAINBOW_BURST_DELAY is when each of them pops, after the surge set off,
 ` and RAINBOW_BURST_LAST is when the last of them does. handle_combos makes everything else wait that long.
 function rainbowBurstLight(waitMs)
+    PARTY_SAW_RAINBOW = 1 `for THE LAYERS of the tune at the end of the round. see fish_headers_party.
     lightStart = game ms() + waitMs
-    lightFromX# = getCellX(SELECTION_POS.x)
-    lightFromY# = getCellY(SELECTION_POS.y)
+    ` the surge goes out from where the new one will be. see THE HOME OF A NEW ONE.
+    lightHome = rainbowHomeCell()
+    lightFromX# = getCellX(lightHome mod CELL_COLUMN_COUNT)
+    lightFromY# = getCellY(lightHome / CELL_COLUMN_COUNT)
     RAINBOW_SURGE_X# = lightFromX#
     RAINBOW_SURGE_Y# = lightFromY#
     RAINBOW_SURGE_AT = lightStart
@@ -1071,6 +1109,8 @@ function stepRainbowFish()
     stepSurgeU# = RAINBOW_SURGE_X# / stepWorldW#
     stepSurgeV# = RAINBOW_SURGE_Y# / stepWorldH#
     set effect param float4 1, "Surge", stepSurgeU#, stepSurgeV#, stepSurgeR#, stepSurgeW#
+    ` and the impact wave of the bomb, the same way. see THE IMPACT WAVE in fish_headers_fourcards.
+    impactStep(stepNow)
 
     ` THE RAINBOW CLOUDS, in the ripples of light of ScreenEffect.fx. its strength is 0 while none is going,
     ` and then it works none of them out. see THE RAINBOW CLOUDS in fish_headers_rainbow.

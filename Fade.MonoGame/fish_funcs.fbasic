@@ -1074,6 +1074,7 @@ function resetOverflow()
     OVERFLOW_FILL# = 0
     OVERFLOW_POINTS = 0
     OVERFLOW_NEED = 0
+    payReset() `and none of it is waiting to shoot to the count. see THE PAYBACK in fish_headers_party.
 endfunction
 
 ` a game that was loaded with its bar held full has already been given the multipliers that its score won
@@ -1091,9 +1092,11 @@ function syncOverflow()
             endif
         endif
     endwhile
+    ` their moves are already off of the count that was saved, and they do not shoot to it again. see THE PAYBACK in fish_headers_party.
+    STACK_GONE = OVERFLOW_TIER
 endfunction
 
-` the points that show past the end of a full bar go toward more multiplier. see OVERFLOW in fish_headers.
+` the points that show past the end of a full bar go toward bars that knock moves off. see OVERFLOW in fish_headers.
 ` frame_score calls this on every frame, and draws what it works out.
 function stepOverflow()
     if SCORE_BAR_HOLD = 0
@@ -1116,7 +1119,8 @@ function stepOverflow()
                 overBurst = getOverflowColor(OVERFLOW_TIER)
                 OVERFLOW_TIER = OVERFLOW_TIER + 1
                 OVERFLOW_FILL# = 0
-                addMultiplier(1)
+                ` it knocks moves off, and no longer adds to the multiplier (Chris, 2026-11-21). see THE PAYBACK in fish_headers_party.
+                partyTierWon(OVERFLOW_TIER)
                 chargeOverflowBurst(overBurst) `see THE OVERFLOW GETS THE SAME in fish_headers_charge
                 overGoing = 1
             endif
@@ -1411,6 +1415,11 @@ function collectInput()
         exitfunction
     endif
 
+    ` the angler has the cursor, or her board is changing. see SHE SHOWS IT and HANDS OFF in fish_headers_lesson.
+    if LESSON_ON
+        if lessonHoldsInput() then exitfunction
+    endif
+
     swapDir as vec = {
         x = 0, 
         y = 0
@@ -1449,6 +1458,12 @@ function collectInput()
 
     ` the queue is full. moves can pile up now that they can be made while a combo is going.
     if QUEUED_MOVE_NUM >= QUEUED_MOVE_MAX - 1 then exitfunction
+
+    ` on a lesson's board, a swap waits until the last one has been judged; the cursor can still move. see HANDS OFF in
+    ` fish_headers_lesson.
+    if LESSON_ON and isSwap
+        if lessonHoldsSwaps() then exitfunction
+    endif
 
     if swapDir.x <> 0 or swapDir.y <> 0
         QUEUED_MOVES(QUEUED_MOVE_NUM) = {
@@ -1549,6 +1564,7 @@ function doBomb(start as vec, dir as vec)
     spawnCursorWake(start.x, start.y)
     target as vec = addCoordinates(start, dir)
     BOMB_AT = getCellIndex(start) `the pops go out from here. see THE BOMB in fish_headers.
+    impactStart(BOMB_AT) `and so does its impact wave. see THE IMPACT WAVE in fish_headers_fourcards.
 
     for bombY = start.y - 1 to start.y + 1
         for bombX = start.x - 1 to start.x + 1
@@ -1968,6 +1984,8 @@ function startLiveMove(dirX, dirY, wantSwap)
     ` (a hop has asked about the squid already, in hopperSquidStops)
     liveAsksSquid = wantSwap
     if liveReach > 1 then liveAsksSquid = 0
+    ` (and so has a swap of "diagonal", in diagonalSquidStops)
+    if dirX <> 0 and dirY <> 0 then liveAsksSquid = 0
     if liveAsksSquid
         squidSays = squidPushAsked(dirX, dirY)
         if squidSays = 1
@@ -2030,11 +2048,13 @@ function startLiveMove(dirX, dirY, wantSwap)
             puzzleTakesBack = wantSwap
             if CELLS(bIndex).bellyUp = 1 then puzzleTakesBack = 1 `the cursor is going to pop it
             if puzzleTakesBack
+                undoBoardMoveStarts() `see ON A BOARD OF ITS OWN in fish_headers_undo
                 puzzleUndoPush()
             endif
         endif
         ` and so can a swap of a quest board. see fish_headers_qboard.
         if QB_ON and wantSwap
+            undoBoardMoveStarts()
             qbUndoPush()
         endif
 
@@ -2089,6 +2109,8 @@ function startLiveMove(dirX, dirY, wantSwap)
 
         ` a hop goes twice as far, so it takes longer
         if liveReach > 1 then duration = (duration * 3) / 2
+        ` the angler moves the cursor slowly when she shows a song. see SHE SHOWS IT in fish_headers_lesson.
+        if LESSON_DEMO_ON then duration = LESSON_DEMO_MOVE_MS
 
         ` at its fullest, the cursor swells to one and a half times its size
         liveCell# = CELL_SIZE
@@ -2111,6 +2133,8 @@ function startLiveMove(dirX, dirY, wantSwap)
         LIVE_MOVE_ACTIVE = 1
         LIVE_MOVE_IS_SWAP = wantSwap
         LIVE_MOVE_FREE = 0 `startFreeMove sets this, after it has started the swap
+        LIVE_MOVE_STAYS = 0 `and a snatch sets this. see SNATCH in fish_headers_fourcards.
+        EASY_PLAY_ARMED = 0 `and an easy play this. see EASY PLAY.
         LIVE_MOVE_A = aIndex
         LIVE_MOVE_B = bIndex
         LIVE_MOVE_FROM_X = SELECTION_POS.x
@@ -2190,6 +2214,8 @@ function stepLiveMove()
 
         ` a hop goes up over the fish between. see HOPPER in fish_headers_morecards.
         hopperArc()
+        ` and the cursor of a snatch only reaches out, and comes back. see SNATCH in fish_headers_fourcards.
+        snatchReach()
 
         finished = 0
         if is tween done(TWEEN_SWAP_AX) >= 1
@@ -2221,6 +2247,9 @@ function stepLiveMove()
                 updateCell(CELLS(LIVE_MOVE_A))
                 updateCell(CELLS(LIVE_MOVE_B))
 
+                ` the look that comes next lets a pair of the swap pop. see EASY PLAY in fish_headers_fourcards.
+                easyPlaySwapped(LIVE_MOVE_A, LIVE_MOVE_B)
+
 
                 ` the quest of the round hears about every swap
                 questSwapDone(LIVE_MOVE_A, LIVE_MOVE_B)
@@ -2232,6 +2261,10 @@ function stepLiveMove()
                 ` and a big group that one of them finishes leaves its bottle where it is. see BOTTLES in fish_headers.
                 BOTTLE_SWAP_A = LIVE_MOVE_A
                 BOTTLE_SWAP_B = LIVE_MOVE_B
+
+                ` and a new rainbow fish that its pops bring goes where the cursor carried the fish to, wherever
+                ` the cursor goes after. see THE HOME OF A NEW ONE in fish_headers_rainbow.
+                RAINBOW_HOME_CELL = LIVE_MOVE_B
 
                 ` a fish that gets swapped down to the bottom row did not land there, so it gets no chance
                 ` at a stack from the "bottom feeder" card
@@ -2252,13 +2285,18 @@ function stepLiveMove()
 
                     ` the multiplier wants to know if this swap pops anything
                     multiplierSwapMade()
+                    if LESSON_TIDE_ON then LESSON_TIDE_SWAP = 1 `on a lesson's board, the tide hears it itself. see fish_headers_lesson.
                     hotSwapMade() `and so does the streak bonus. see fish_headers_hot.
                     CORAL_SWAP_A = LIVE_MOVE_A
                     CORAL_SWAP_B = LIVE_MOVE_B
 
                     ` and so does a hidden pattern that the cursor has just walked. see CORAL in fish_headers.
+                    ` nor is a swap corner to corner. see DIAGONAL in fish_headers_fourcards.
+                    if LIVE_MOVE_DIR_X <> 0 and LIVE_MOVE_DIR_Y <> 0 then liveHopped = 1
+                    ` but made from the last cell of a song, it ends it the way a swap does. see A SPECIAL ENDS A SONG in
+                    ` fish_headers.
                     if liveHopped
-                        coralTrailClear()
+                        coralSwapMade(LIVE_MOVE_FROM_X, LIVE_MOVE_FROM_Y)
                     else
                         coralSwapStepped(LIVE_MOVE_FROM_X, LIVE_MOVE_FROM_Y, LIVE_MOVE_DIR_X, LIVE_MOVE_DIR_Y)
                     endif
@@ -2285,6 +2323,10 @@ function stepLiveMove()
                 ` is onto coral. see WHAT BREAKS IT in fish_headers_hot.
                 liveStepCoral = 0
                 if CORAL_CELLS(LIVE_MOVE_TO_X + LIVE_MOVE_TO_Y * CELL_COLUMN_COUNT) > 0 then liveStepCoral = 1
+                ` with "streak delay", a step onto a fish of the same kind is not a step of a walk either. see STREAK DELAY
+                ` in fish_headers_fourcards.
+                liveStepSame = streakDelayKeeps(LIVE_MOVE_A, LIVE_MOVE_B)
+                if liveStepSame then liveStepCoral = 1
                 hotCursorStep(liveStepCoral)
 
                 ` the cursor moved on its own, which may be a step of a hidden pattern. see CORAL in fish_headers.
@@ -2295,6 +2337,13 @@ function stepLiveMove()
                 schoolCursorStepped(LIVE_MOVE_FROM_X + LIVE_MOVE_FROM_Y * CELL_COLUMN_COUNT, LIVE_MOVE_TO_X + LIVE_MOVE_TO_Y * CELL_COLUMN_COUNT)
             endif
 
+            ` the cursor of a snatch stays where it was. see SNATCH in fish_headers_fourcards.
+            liveStayed = LIVE_MOVE_STAYS
+            LIVE_MOVE_STAYS = 0
+            if liveStayed
+                LIVE_MOVE_TO_X = LIVE_MOVE_FROM_X
+                LIVE_MOVE_TO_Y = LIVE_MOVE_FROM_Y
+            endif
             SELECTION_POS.x = LIVE_MOVE_TO_X
             SELECTION_POS.y = LIVE_MOVE_TO_Y
             position sprite SELECTION_SPRITE, getCellX(SELECTION_POS.x), getCellY(SELECTION_POS.y)
@@ -2307,8 +2356,10 @@ function stepLiveMove()
 
             ` with the "bottoms up" card, a fish that is belly up pops when the cursor comes to it.
             ` not one that a combo is already busy with, though.
-            if isCellLocked(LIVE_MOVE_B) = 0
-                popBellyUpFish(LIVE_MOVE_B)
+            if liveStayed = 0
+                if isCellLocked(LIVE_MOVE_B) = 0
+                    popBellyUpFish(LIVE_MOVE_B)
+                endif
             endif
 
             ` the board may have a new combo on it now
@@ -2644,7 +2695,8 @@ function tutorialMovesOff()
     isOff = 0
     if TUTORIAL_STAGE > 0 and TUTORIAL_STAGE < 3 then isOff = 1
     if PUZZLE_ON then isOff = 1
-    if QB_ON then isOff = 1
+    ` a lesson's board counts, with numbers of its own. see THE LESSON'S OWN NUMBERS in fish_headers_lesson.
+    if QB_ON and LESSON_ON = 0 then isOff = 1
 endfunction isOff
 
 ` 1 while the bar of the round is not on the screen yet, or the fish that brought it in are still popping
@@ -2652,11 +2704,19 @@ function tutorialScoreOff()
     isOff = 0
     if TUTORIAL_STAGE > 0 then isOff = 1
     if PUZZLE_ON then isOff = 1
-    if QB_ON then isOff = 1
+    if QB_ON and LESSON_ON = 0 then isOff = 1
     if TUTORIAL_SCORE_HOLD then isOff = 1
 endfunction isOff
 
 function registerMove(delta)
+    ` a lesson about the night counts the moves of its night, and no others. see THE NIGHT in fish_headers_lesson.
+    if LESSON_ON and TIDE_NIGHT
+        if delta > 0
+            tideMoveMade(delta)
+        endif
+        exitfunction
+    endif
+
     ` the very first game does not count moves until the count is on the screen
     if tutorialMovesOff() then exitfunction
 
@@ -2676,7 +2736,10 @@ function registerMove(delta)
     CURRENT_MOVE_COUNT = CURRENT_MOVE_COUNT + delta
     set text MOVE_COUNT_TEXT_ID, str$(CURRENT_MOVE_COUNT)
 
-    ` every move takes some of the air of a diver that is down. see THE AIR in fish_headers_diver.
-    diverMoveMade(delta)
+    ` every move takes some of the air of a diver that is down. see THE AIR in fish_headers_diver. a lesson's moves
+    ` are its own, and the game's diver waits with the game's board.
+    if LESSON_ON = 0
+        diverMoveMade(delta)
+    endif
 endfunction
 

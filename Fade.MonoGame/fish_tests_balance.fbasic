@@ -84,6 +84,21 @@ test long_balance_bot_plays_a_game from fishBoard
     if val(env$("FISH_BALANCE_BASE")) > 0 then SCORE_ROUND_BASE = val(env$("FISH_BALANCE_BASE"))
     if val(env$("FISH_BALANCE_POWER")) > 0 then SCORE_ROUND_POWER# = val(env$("FISH_BALANCE_POWER"))
     if env$("FISH_BALANCE_RAMP") <> "" then SCORE_ROUND_RAMP_PERCENT = val(env$("FISH_BALANCE_RAMP"))
+    ` and the levers of the streak and the cards (2026-11-20, when the streak made the later rounds fly by)
+    if env$("FISH_BALANCE_OVERFLOW") <> "" then OVERFLOW_TIER_MAX = val(env$("FISH_BALANCE_OVERFLOW"))
+    if env$("FISH_BALANCE_SMILE") <> "" then CONTAGIOUS_SMILE_CHANCE = val(env$("FISH_BALANCE_SMILE"))
+    if env$("FISH_BALANCE_HOT_GROW") <> "" then HOT_GROW = val(env$("FISH_BALANCE_HOT_GROW"))
+    if val(env$("FISH_BALANCE_HOT_ADD")) then HOT_ADDS = 1
+    ` FISH_BALANCE_CARD takes that card whenever it is dealt, before the first passive
+    tbWantCard = -1
+    if env$("FISH_BALANCE_CARD") <> "" then tbWantCard = val(env$("FISH_BALANCE_CARD"))
+    ` and FISH_BALANCE_BAN never takes that one
+    tbBanCard = -1
+    if env$("FISH_BALANCE_BAN") <> "" then tbBanCard = val(env$("FISH_BALANCE_BAN"))
+    ` FISH_BALANCE_STREAK=1 plays for the streak, the way a person does: while there is a streak, it takes the
+    ` best swap from where the cursor is, and only walks when nothing there pops
+    tbKeeps = val(env$("FISH_BALANCE_STREAK"))
+    print "balance: knobs base " + str$(SCORE_ROUND_BASE) + " ramp " + str$(SCORE_ROUND_RAMP_PERCENT) + " overflow " + str$(OVERFLOW_TIER_MAX) + " smile " + str$(CONTAGIOUS_SMILE_CHANCE) + " grow " + str$(HOT_GROW) + " adds " + str$(HOT_ADDS) + " card " + str$(tbWantCard) + " keeps " + str$(tbKeeps)
     ` and to stop after so many rounds
     tbLastWanted = val(env$("FISH_BALANCE_ROUNDS"))
     tbSeed = val(env$("FISH_BALANCE_SEED"))
@@ -119,6 +134,10 @@ test long_balance_bot_plays_a_game from fishBoard
         tbBest = 0
         tbBestCell = 0
         tbBestDown = 0
+        tbHere = SELECTION_POS.x + SELECTION_POS.y * CELL_COLUMN_COUNT
+        tbNearBest = 0
+        tbNearCell = 0
+        tbNearDown = 0
         for tbCell = 0 to CELL_COUNT - 1
             tbCol = tbCell mod CELL_COLUMN_COUNT
             tbRow = tbCell / CELL_COLUMN_COUNT
@@ -138,6 +157,16 @@ test long_balance_bot_plays_a_game from fishBoard
                     tbBestCell = tbCell
                     tbBestDown = 0
                 endif
+                tbNear = 0
+                if tbCell = tbHere then tbNear = 1
+                if tbCell + 1 = tbHere then tbNear = 1
+                if tbNear
+                    if tbW > tbNearBest
+                        tbNearBest = tbW
+                        tbNearCell = tbCell
+                        tbNearDown = 0
+                    endif
+                endif
             endif
             if tbRow < CELL_ROW_COUNT - 1
                 tbW = tbSwapWorth(tbCell, tbCell + CELL_COLUMN_COUNT)
@@ -147,8 +176,29 @@ test long_balance_bot_plays_a_game from fishBoard
                     tbBestCell = tbCell
                     tbBestDown = 1
                 endif
+                tbNear = 0
+                if tbCell = tbHere then tbNear = 1
+                if tbCell + CELL_COLUMN_COUNT = tbHere then tbNear = 1
+                if tbNear
+                    if tbW > tbNearBest
+                        tbNearBest = tbW
+                        tbNearCell = tbCell
+                        tbNearDown = 1
+                    endif
+                endif
             endif
         next
+        ` playing for the streak: a swap from where it is, if one pops, keeps it going
+        if tbKeeps
+            if tbNearBest > 0
+                tbGoing = HOT_BONUS + HOT_WAITING
+                if tbGoing > 0
+                    tbBest = tbNearBest
+                    tbBestCell = tbNearCell
+                    tbBestDown = tbNearDown
+                endif
+            endif
+        endif
         ` nothing that it can see pops, or all of it has been refused: a person would make some other swap,
         ` to shake the board up, so it takes the first one that has not been refused, from a place that moves on
         if tbBest = 0
@@ -248,6 +298,13 @@ test long_balance_bot_plays_a_game from fishBoard
                         tbPickedCard = -1
                     else
                         tbPick = -1
+                        if tbWantCard >= 0
+                            for tbCard = 0 to choiceCount
+                                if ABILITY_CHOICES(tbCard).abilityIndex = tbWantCard
+                                    if passiveNeedsRoom(tbWantCard) = 0 then tbPick = tbCard
+                                endif
+                            next
+                        endif
                         for tbCard = 0 to choiceCount
                             tbOffer = ABILITY_CHOICES(tbCard).abilityIndex
                             if tbPick < 0
@@ -258,6 +315,7 @@ test long_balance_bot_plays_a_game from fishBoard
                                 tbSkip = 0
                                 if tbOffer = ABILITY_INDEX_ANGLER then tbSkip = 1
                                 if tbOffer = ABILITY_INDEX_THINK_BIGGER then tbSkip = 1
+                                if tbOffer = tbBanCard then tbSkip = 1
                                 ` with every passive slot full, a new one opens MAKING ROOM, which only confirm
                                 ` would trade back and forth on for ever. see PASSIVE SLOTS in fish_headers.
                                 tbNeedsRoom = passiveNeedsRoom(tbOffer)

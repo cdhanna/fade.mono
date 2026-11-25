@@ -78,6 +78,40 @@ setup_book:
     set text render target BOOK_DESC_TEXT_ID, TARGET_UPGRADE
     hide text BOOK_DESC_TEXT_ID
 
+    ` THE KINDS: the word to the left of each of the three. see fish_headers_fast.
+    for bookN = 0 to 2
+        bookSectionText = 0
+        reserve text id(bookSectionText)
+        text bookSectionText, 0, 0, SCORE_FONT, " "
+        size text y bookSectionText, 14
+        set text offset bookSectionText, 1, .5
+        enable rich text bookSectionText
+        color text bookSectionText, rgb(64, 128, 255)
+        order text bookSectionText, ORDER_ABILITY_TEXT
+        set text render target bookSectionText, TARGET_UPGRADE
+        hide text bookSectionText
+        BOOK_SECTION_TEXT(bookN) = bookSectionText
+    next
+
+    ` THE DEALT CARDS: the button at the end of the last row. see fish_headers_fast.
+    reserve sprite id(BOOK_DEALT_PANEL)
+    sprite BOOK_DEALT_PANEL, 0, 0, TEX_PIXEL
+    set sprite offset BOOK_DEALT_PANEL, 0, 0
+    size sprite BOOK_DEALT_PANEL, BOOK_DEALT_W, BOOK_DEALT_H
+    order sprite BOOK_DEALT_PANEL, ORDER_ABILITY_CARD `under its word: a sprite at or over the order of a text hides it, on this render target
+    set sprite render target BOOK_DEALT_PANEL, TARGET_UPGRADE
+    hide sprite BOOK_DEALT_PANEL
+    BOOK_DEALT_BORDER = createInfoBorder(ORDER_ABILITY_ART)
+    setInfoBorderTarget(BOOK_DEALT_BORDER, TARGET_UPGRADE)
+    showInfoBorder(BOOK_DEALT_BORDER, 0)
+    reserve text id(BOOK_DEALT_TEXT)
+    text loc BOOK_DEALT_TEXT, 0, 0, SCORE_FONT, "book.dealt"
+    set text offset BOOK_DEALT_TEXT, .5, 0
+    size text y BOOK_DEALT_TEXT, 16
+    order text BOOK_DEALT_TEXT, ORDER_ABILITY_TEXT
+    set text render target BOOK_DEALT_TEXT, TARGET_UPGRADE
+    hide text BOOK_DEALT_TEXT
+
 return
 
 
@@ -126,13 +160,54 @@ book_show:
         sprite BOOK_SPRITES(bookN), getBookTileX(bookN), getBookTileY(bookN), CARDS(BOOK_CARDS(bookN)).artTexId
         size sprite BOOK_SPRITES(bookN), 24, 24
         show sprite BOOK_SPRITES(bookN)
+
+        ` THE DEALT CARDS: is it one of them?
+        BOOK_TILE_DEALT(bookN) = 0
+        for bookDealtN = 0 to choiceCount
+            if CARD_CHOICE_INDEXES(bookDealtN) = BOOK_CARDS(bookN) then BOOK_TILE_DEALT(bookN) = 1
+        next
     next
+
+    ` THE KINDS: the word for each, to the left of its first row
+    for bookN = 0 to 2
+        if BOOK_SECTION_ROW(bookN) >= 0
+            bookSectionY = getBookRowY(BOOK_SECTION_ROW(bookN))
+            bookSectionX = getBookTileX(0) - 18
+            if bookN = 0 then set text BOOK_SECTION_TEXT(bookN), loc$("ability.type.move")
+            if bookN = 1 then set text BOOK_SECTION_TEXT(bookN), loc$("ability.type.passive")
+            if bookN = 2 then set text BOOK_SECTION_TEXT(bookN), loc$("ability.type.instant")
+            size text y BOOK_SECTION_TEXT(bookN), 14
+            bookSectionRoom = bookSectionX - (WORLD_WIDTH / 2 - 265) - 6
+            size text max BOOK_SECTION_TEXT(bookN), bookSectionRoom, 14
+            set text position BOOK_SECTION_TEXT(bookN), bookSectionX, bookSectionY
+            show text BOOK_SECTION_TEXT(bookN)
+        else
+            hide text BOOK_SECTION_TEXT(bookN)
+        endif
+    next
+
+    ` the panel and the words under the grid go down as far as the grid does
+    bookUnder = getBookRowY(BOOK_ROWS - 1) + 18
+    bookDealtBelow = getBookDealtY() + BOOK_DEALT_H + 4
+    if bookDealtBelow > bookUnder then bookUnder = bookDealtBelow
+    set text position BOOK_NAME_TEXT_ID, WORLD_WIDTH / 2, bookUnder
+    set text position BOOK_KIND_TEXT_ID, WORLD_WIDTH / 2, bookUnder + 20
+    set text position BOOK_DESC_TEXT_ID, WORLD_WIDTH / 2, bookUnder + 38
+    bookPanelTall = bookUnder + 66 - 82
+    size sprite BOOK_PANEL_SPRITE, 530, bookPanelTall
+    position sprite BOOK_PANEL_SPRITE, WORLD_WIDTH / 2 - 265, 82
+
     show sprite BOOK_PANEL_SPRITE
     show text BOOK_NAME_TEXT_ID
     show text BOOK_KIND_TEXT_ID
     show text BOOK_DESC_TEXT_ID
 
     BOOK_SELECTED = 0
+    BOOK_DEALT_ON = 0
+    ` the button's word is fitted to it, every time, since the language can have changed
+    set text loc BOOK_DEALT_TEXT, "book.dealt"
+    size text y BOOK_DEALT_TEXT, 16
+    size text max BOOK_DEALT_TEXT, BOOK_DEALT_W - 8, 16
     gosub book_refresh
 
     if BOOK_INSTANT
@@ -149,6 +224,15 @@ return
 
 ` write what the highlighted card is, and which keys do what. this is called whenever that changes.
 book_refresh:
+
+    ` THE DEALT CARDS: the button says what is lit up
+    if BOOK_DEALT_ON
+        set text BOOK_NAME_TEXT_ID, loc$("book.dealt")
+        set text BOOK_KIND_TEXT_ID, " "
+        set text BOOK_DESC_TEXT_ID, loc$("book.dealt.show")
+        set text INFO_HINT_TEXT_ID, loc$("book.hint.dealt.show")
+        return
+    endif
 
     bookAboutCard = BOOK_CARDS(BOOK_SELECTED)
     set text BOOK_NAME_TEXT_ID, CARDS(bookAboutCard).name$
@@ -206,31 +290,42 @@ book_run:
         if new action down(ACT_UP) then bookDown = -1
 
         ` left and right go along the row, and around from one end of it to the other. up and down
-        ` go to the row above or below, and stop at the top and the bottom. the last row may be short.
+        ` go to the row above or below, as far along as it goes, and stop at the top and the bottom.
+        ` THE DEALT CARDS: the button is one more place at the end of the last row.
         bookWas = BOOK_SELECTED
+        bookWasOn = BOOK_DEALT_ON
         bookLastTile = BOOK_COUNT - 1
+
+        bookRow = BOOK_ROWS - 1
+        bookCol = BOOK_ROW_LEN(bookRow)
+        if BOOK_DEALT_ON = 0
+            bookRow = BOOK_TILE_ROW(BOOK_SELECTED)
+            bookCol = BOOK_TILE_COL(BOOK_SELECTED)
+        endif
+        bookRowLen = BOOK_ROW_LEN(bookRow)
+        if bookRow = BOOK_ROWS - 1 then bookRowLen = bookRowLen + 1 `the button
         if bookSide <> 0
-            bookRowFirst = (BOOK_SELECTED / BOOK_COLUMNS) * BOOK_COLUMNS
-            bookRowLast = bookRowFirst + BOOK_COLUMNS
-            bookRowLast = bookRowLast - 1
-            if bookRowLast > bookLastTile then bookRowLast = bookLastTile
-            BOOK_SELECTED = BOOK_SELECTED + bookSide
-            if BOOK_SELECTED < bookRowFirst then BOOK_SELECTED = bookRowLast
-            if BOOK_SELECTED > bookRowLast then BOOK_SELECTED = bookRowFirst
+            bookCol = bookCol + bookSide
+            if bookCol < 0 then bookCol = bookRowLen - 1
+            if bookCol >= bookRowLen then bookCol = 0
         endif
         if bookDown <> 0
-            bookJump = BOOK_SELECTED + bookDown * BOOK_COLUMNS
-            if bookJump >= 0
-                if bookJump > bookLastTile
-                    ` the row below is short. if there is one at all, go to the end of it.
-                    bookLastRow = bookLastTile / BOOK_COLUMNS
-                    bookThisRow = BOOK_SELECTED / BOOK_COLUMNS
-                    if bookLastRow > bookThisRow
-                        BOOK_SELECTED = bookLastTile
-                    endif
-                else
-                    BOOK_SELECTED = bookJump
-                endif
+            bookNewRow = bookRow + bookDown
+            if bookNewRow >= 0 and bookNewRow < BOOK_ROWS
+                bookRow = bookNewRow
+                bookRowLen = BOOK_ROW_LEN(bookRow)
+                if bookCol >= bookRowLen then bookCol = bookRowLen - 1
+            endif
+        endif
+        bookPressed = 0
+        if bookSide <> 0 then bookPressed = 1
+        if bookDown <> 0 then bookPressed = 1
+        if bookPressed
+            BOOK_DEALT_ON = 0
+            if bookCol >= BOOK_ROW_LEN(bookRow)
+                BOOK_DEALT_ON = 1
+            else
+                BOOK_SELECTED = BOOK_ROW_FIRST(bookRow) + bookCol
             endif
         endif
 
@@ -242,13 +337,28 @@ book_run:
             bookMsY = getBookTileY(bookMsN) - 14
             bookMsOn = mouseHover(bookMsX, bookMsY, 28, 28)
             bookMsHit = mouseClick(bookMsX, bookMsY, 28, 28)
-            if bookMsOn + bookMsHit > 0 then BOOK_SELECTED = bookMsN
+            if bookMsOn + bookMsHit > 0
+                BOOK_SELECTED = bookMsN
+                BOOK_DEALT_ON = 0
+            endif
             if bookMsHit then bookMsPick = 1
         next
+        bookMsDealt = 0
+        bookMsOn = mouseHover(getBookDealtX(), getBookDealtY(), BOOK_DEALT_W, BOOK_DEALT_H)
+        bookMsHit = mouseClick(getBookDealtX(), getBookDealtY(), BOOK_DEALT_W, BOOK_DEALT_H)
+        if bookMsOn + bookMsHit > 0 then BOOK_DEALT_ON = 1
+        if bookMsHit then bookMsDealt = 1
 
-        if BOOK_SELECTED <> bookWas
-            ` the outline leaves some bubbles behind on the tile that it was around
-            spawnWakeBubbles(getBookTileX(bookWas) - 14, getBookTileY(bookWas) - 14, 28, 28, 6, rgb(255, 255, 255), ORDER_OVERLAY_BUBBLES)
+        bookMoved = 0
+        if BOOK_SELECTED <> bookWas then bookMoved = 1
+        if BOOK_DEALT_ON <> bookWasOn then bookMoved = 1
+        if bookMoved
+            ` the outline leaves some bubbles behind on what it was around
+            if bookWasOn
+                spawnWakeBubbles(getBookDealtX(), getBookDealtY(), BOOK_DEALT_W, BOOK_DEALT_H, 6, rgb(255, 255, 255), ORDER_OVERLAY_BUBBLES)
+            else
+                spawnWakeBubbles(getBookTileX(bookWas) - 14, getBookTileY(bookWas) - 14, 28, 28, 6, rgb(255, 255, 255), ORDER_OVERLAY_BUBBLES)
+            endif
             gosub book_refresh
         endif
 
@@ -257,9 +367,13 @@ book_run:
         if bookMsBack then bookLeave = 1
         bookTake = new action down(ACT_CONFIRM)
         if bookMsPick then bookTake = 1
+        if bookMsDealt then bookTake = 1
         if bookTake
-            BOOK_PICK = BOOK_CARDS(BOOK_SELECTED)
-            bookLeave = 1
+            ` the button only shows the cards that were dealt, in the grid. it does not leave the book.
+            if BOOK_DEALT_ON = 0
+                BOOK_PICK = BOOK_CARDS(BOOK_SELECTED)
+                bookLeave = 1
+            endif
         endif
 
         gosub frame_ability_selection
@@ -315,6 +429,13 @@ book_hide:
     hide text BOOK_NAME_TEXT_ID
     hide text BOOK_KIND_TEXT_ID
     hide text BOOK_DESC_TEXT_ID
+    hide sprite BOOK_DEALT_PANEL
+    showInfoBorder(BOOK_DEALT_BORDER, 0)
+    hide text BOOK_DEALT_TEXT
+    for bookN = 0 to 2
+        hide text BOOK_SECTION_TEXT(bookN)
+    next
+    BOOK_DEALT_ON = 0
     BOOK_COUNT = 0
 return
 
@@ -328,22 +449,64 @@ frame_book:
 
     ` the pictures are the blue of the art of a card, and the highlighted one is white
     for bookN = 0 to BOOK_COUNT - 1
+        bookLit = 0
         if bookN = BOOK_SELECTED
-            color sprite BOOK_SPRITES(bookN), rgb(255, 255, 255, 255 * bookFade#)
-        else
-            if CARD_ART_COLOR
-                color sprite BOOK_SPRITES(bookN), rgb(190, 190, 190, 200 * bookFade#) `only dimmed. see THE ART IN COLOUR in fish_headers.
+            if BOOK_DEALT_ON = 0 then bookLit = 1
+        endif
+        ` THE DEALT CARDS: while the button is highlighted, they are lit, and the rest are dark
+        bookDark = 0
+        if BOOK_DEALT_ON
+            if BOOK_TILE_DEALT(bookN)
+                bookLit = 1
             else
-                color sprite BOOK_SPRITES(bookN), rgb(64, 128, 255, 200 * bookFade#)
+                bookDark = 1
             endif
         endif
+        if bookLit
+            color sprite BOOK_SPRITES(bookN), rgb(255, 255, 255, 255 * bookFade#)
+        else
+            if bookDark
+                color sprite BOOK_SPRITES(bookN), rgb(90, 90, 100, 90 * bookFade#)
+            else
+                if CARD_ART_COLOR
+                    color sprite BOOK_SPRITES(bookN), rgb(190, 190, 190, 200 * bookFade#) `only dimmed. see THE ART IN COLOUR in fish_headers.
+                else
+                    color sprite BOOK_SPRITES(bookN), rgb(64, 128, 255, 200 * bookFade#)
+                endif
+            endif
+        endif
+    next
+    for bookN = 0 to 2
+        set text alpha BOOK_SECTION_TEXT(bookN), 255 * bookFade#
     next
     color sprite BOOK_PANEL_SPRITE, rgb(10, 14, 30, 235 * bookFade#)
     set text alpha BOOK_NAME_TEXT_ID, 255 * bookFade#
     set text alpha BOOK_KIND_TEXT_ID, 255 * bookFade#
     set text alpha BOOK_DESC_TEXT_ID, 255 * bookFade#
 
-    layoutInfoBorder(ABILITY_CURSOR, getBookTileX(BOOK_SELECTED) - 14, getBookTileY(BOOK_SELECTED) - 14, 28, 28)
+    ` THE DEALT CARDS: the button, grey, and white when highlighted, like "done" on the passives page
+    bookDealtX = getBookDealtX()
+    bookDealtY = getBookDealtY()
+    position sprite BOOK_DEALT_PANEL, bookDealtX, bookDealtY
+    ` (no fill of its own: it is on the panel of the book now, and its fill covered its word)
+    hide sprite BOOK_DEALT_PANEL
+    layoutInfoBorder(BOOK_DEALT_BORDER, bookDealtX, bookDealtY, BOOK_DEALT_W, BOOK_DEALT_H)
+    colorInfoBorder(BOOK_DEALT_BORDER, rgb(130, 130, 135, 160 * bookFade#))
+    showInfoBorder(BOOK_DEALT_BORDER, 1)
+    bookDealtTone = 140
+    if BOOK_DEALT_ON then bookDealtTone = 255
+    color text BOOK_DEALT_TEXT, rgb(bookDealtTone, bookDealtTone, bookDealtTone)
+    set text alpha BOOK_DEALT_TEXT, 255 * bookFade#
+    bookDealtTextY# = get text size y(BOOK_DEALT_TEXT)
+    bookDealtTextY# = bookDealtY + (BOOK_DEALT_H - bookDealtTextY#) / 2 + 1
+    set text position BOOK_DEALT_TEXT, bookDealtX + BOOK_DEALT_W / 2, bookDealtTextY#
+    show text BOOK_DEALT_TEXT
+
+    if BOOK_DEALT_ON
+        layoutInfoBorder(ABILITY_CURSOR, bookDealtX - 2, bookDealtY - 2, BOOK_DEALT_W + 4, BOOK_DEALT_H + 4)
+    else
+        layoutInfoBorder(ABILITY_CURSOR, getBookTileX(BOOK_SELECTED) - 14, getBookTileY(BOOK_SELECTED) - 14, 28, 28)
+    endif
 
 return
 
@@ -351,18 +514,41 @@ return
 routines_book_exit:
 
 
-` which cards are in the book: every one that could be dealt, in the order of CARDS. BOOK_COUNT is
-` left as how many there are.
+` which cards are in the book: every one that could be dealt, the moves first, then the passives, then the
+` instants, each in the order of CARDS. BOOK_COUNT is left as how many there are, and the rows are laid out.
 function buildBookList()
     BOOK_COUNT = 0
-    bookLastCard = FAST_CARD_FROM - 1
-    for bookCard = 0 to bookLastCard
-        if BOOK_COUNT < BOOK_ROOM
-            if cardCanBeDealt(bookCard)
-                BOOK_CARDS(BOOK_COUNT) = bookCard
-                BOOK_COUNT = BOOK_COUNT + 1
+    BOOK_ROWS = 0
+    bookLastCard = CARD_LENGTH - 1
+    for bookSection = 0 to 2
+        bookKind = ABILITY_TYPE_MOVE
+        if bookSection = 1 then bookKind = ABILITY_TYPE_PASSIVE
+        if bookSection = 2 then bookKind = ABILITY_TYPE_INSTANT
+        BOOK_SECTION_ROW(bookSection) = -1
+        bookInRow = BOOK_COLUMNS `so that the first card of the section starts a row
+        for bookCard = 0 to bookLastCard
+            if BOOK_COUNT < BOOK_ROOM
+                if CARDS(bookCard).abilityType = bookKind
+                    if cardCanBeDealt(bookCard)
+                        if bookInRow >= BOOK_COLUMNS
+                            BOOK_ROW_FIRST(BOOK_ROWS) = BOOK_COUNT
+                            BOOK_ROW_LEN(BOOK_ROWS) = 0
+                            BOOK_ROW_SECTION(BOOK_ROWS) = bookSection
+                            if BOOK_SECTION_ROW(bookSection) < 0 then BOOK_SECTION_ROW(bookSection) = BOOK_ROWS
+                            BOOK_ROWS = BOOK_ROWS + 1
+                            bookInRow = 0
+                        endif
+                        bookRowNow = BOOK_ROWS - 1
+                        BOOK_CARDS(BOOK_COUNT) = bookCard
+                        BOOK_TILE_ROW(BOOK_COUNT) = bookRowNow
+                        BOOK_TILE_COL(BOOK_COUNT) = bookInRow
+                        BOOK_ROW_LEN(bookRowNow) = BOOK_ROW_LEN(bookRowNow) + 1
+                        bookInRow = bookInRow + 1
+                        BOOK_COUNT = BOOK_COUNT + 1
+                    endif
+                endif
             endif
-        endif
+        next
     next
 endfunction
 
@@ -370,11 +556,36 @@ endfunction
 ` where the middle of a tile of the grid is. the rows are in the middle of the screen, and a row that
 ` is short starts at the left, under the first tile of the row above it.
 function getBookTileX(bookTile)
-    bookTileColumn = bookTile mod BOOK_COLUMNS
+    bookTileColumn = BOOK_TILE_COL(bookTile)
     bookGridWide = (BOOK_COLUMNS - 1) * BOOK_TILE
     bookGridLeft = WORLD_WIDTH / 2 - bookGridWide / 2
 endfunction bookGridLeft + bookTileColumn * BOOK_TILE
 
 function getBookTileY(bookTile)
-    bookTileRow = bookTile / BOOK_COLUMNS
-endfunction BOOK_TOP + bookTileRow * BOOK_TILE
+    bookTileY = getBookRowY(BOOK_TILE_ROW(bookTile))
+endfunction bookTileY
+
+` the middle of a row. there is a little more room between the three kinds.
+function getBookRowY(bookRowAt)
+    if bookRowAt < 0 then bookRowAt = 0
+    bookRowSection = BOOK_ROW_SECTION(bookRowAt)
+    bookRowY = BOOK_TOP + bookRowAt * BOOK_TILE
+    bookRowY = bookRowY + bookRowSection * BOOK_SECTION_GAP
+endfunction bookRowY
+
+
+` THE DEALT CARDS: the top left of the button. it is at the right end of the last row, level with it, or on a row of its
+` own under it when the last row is too full.
+function getBookDealtX()
+    bookDealtGridWide = (BOOK_COLUMNS - 1) * BOOK_TILE
+    bookDealtRight = WORLD_WIDTH / 2 + bookDealtGridWide / 2 + 13
+endfunction bookDealtRight - BOOK_DEALT_W
+
+function getBookDealtY()
+    bookDealtRow = BOOK_ROWS - 1
+    bookDealtMidY = getBookRowY(bookDealtRow)
+    bookDealtUsed = 0
+    if bookDealtRow >= 0 then bookDealtUsed = BOOK_ROW_LEN(bookDealtRow) * BOOK_TILE
+    bookDealtRoom = BOOK_COLUMNS * BOOK_TILE - BOOK_DEALT_W - BOOK_TILE
+    if bookDealtUsed > bookDealtRoom then bookDealtMidY = bookDealtMidY + BOOK_TILE
+endfunction bookDealtMidY - BOOK_DEALT_H / 2

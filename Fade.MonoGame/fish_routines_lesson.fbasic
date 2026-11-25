@@ -1,0 +1,3960 @@
+goto routines_lesson_exit
+
+remstart
+    LESSONS. the rules are written in fish_headers_lesson.
+    - lesson_card is the card's part of Ava's scene: angler_run comes here when the card brought her.
+    - lessonBegin() turns the board over, once her scene has gone.
+    - qbSwapIn, qbLay, qbGiveBack, qbPlayStep and stepQboard come here while LESSON_ON, and so do questSwapDone,
+      questJudge and questSettled, schoolJudge and schoolPopKind.
+remend
+
+
+` the card brought her. she says what she can teach, the player picks one, and, for a topic met often enough, whether
+` to be tested on it instead. there is no line that goes back: the card has been taken. see THERE IS NO WAY OUT.
+lesson_card:
+    ` from the pause menu, it is every topic that is unlocked, and a line that goes back. see THE LESSONS PAGE.
+    if LESSON_FROM_MENU
+        lessonOfferOpen()
+    else
+        lessonOffer()
+    endif
+    if LESSON_OFFER_N = 0 then return
+    if LESSON_FROM_MENU
+        anglerSay(loc$("angler.lesson.menu.greet"))
+    else
+        anglerSay(loc$("angler.lesson.greet"))
+    endif
+    lcLast = LESSON_OFFER_N - 1
+    for lcN = 0 to lcLast
+        lessonLineText(ANGLER_LINE_TEXTS(lcN), LESSON_OFFER(lcN))
+    next
+    ANGLER_LINE_LAST = lcLast
+    if LESSON_FROM_MENU
+        set text loc ANGLER_LINE_TEXTS(LESSON_OFFER_N), "angler.line.nevermind"
+        ANGLER_LINE_LAST = LESSON_OFFER_N
+        LESSON_MENU_BACK = 1
+    endif
+    gosub angler_choose
+    LESSON_MENU_BACK = 0
+    if angChosen >= LESSON_OFFER_N then return
+    LESSON_TOPIC = LESSON_OFFER(angChosen)
+    LESSON_MODE = LESSON_TEACH
+
+    lcCanTest = lessonCanTest(LESSON_TOPIC)
+    if lcCanTest
+        anglerSay(loc$("angler.lesson.test.skip"))
+        set text loc ANGLER_LINE_TEXTS(0), "angler.lesson.line.test"
+        set text loc ANGLER_LINE_TEXTS(1), "angler.lesson.line.teach"
+        ANGLER_LINE_LAST = 1
+        gosub angler_choose
+        if angChosen = 0 then LESSON_MODE = LESSON_TEST
+    endif
+
+    set text loc INFO_HINT_TEXT_ID, "angler.hint.goon"
+    if LESSON_MODE = LESSON_TEST
+        anglerSay(loc$("angler.lesson.test.go"))
+    else
+        anglerSay(loc$("angler.lesson.teach.go"))
+    endif
+    gosub angler_wait
+    LESSON_START_DUE = 1
+return
+
+
+` the kinds of fish that the boards are made of. the pictures are loaded as the game starts, in the main part of the
+` script, where a function cannot see them. setup_qboard comes here.
+setup_lesson:
+    LESSON_GOLD = TEX_GOLDFISH
+    LESSON_ROCK = TEX_SAND_DOLLAR `which never matches anything. see A WHOLE BOARD in fish_headers_lesson.
+    ` and is made up by a shader, a different one in every cell. see ROCKS ARE MADE UP.
+    reserve effect id(ROCK_FX_ID)
+    effect ROCK_FX_ID, "Fish/Shaders/RockEffect"
+    LESSON_CAT = TEX_CATFISH
+    LESSON_PUFFER = TEX_PUFFER
+    LESSON_BASS = TEX_BASS
+return
+
+
+routines_lesson_exit:
+
+
+` ---------------------------------------------------------------------------------------------
+` THE TOPICS
+` ---------------------------------------------------------------------------------------------
+
+` 1 when a topic has a lesson to play. see THE TOPICS in fish_headers_lesson.
+function lessonBuilt(lbTopic)
+    if lbTopic = LESSON_SCHOOLS then exitfunction 1
+    if lbTopic = LESSON_NIGHT then exitfunction 1
+    if lbTopic = LESSON_CORAL then exitfunction 1
+    if lbTopic = LESSON_EXTINCT then exitfunction 1
+    if lbTopic = LESSON_CROOKED then exitfunction 1
+    if lbTopic = LESSON_HORROR then exitfunction 1
+    if lbTopic = LESSON_FIVE then exitfunction 1
+endfunction 0
+
+` 1 when a topic can be offered: the electives wait until the player has met what they are about
+function lessonOpen(loTopic)
+    loBuilt = lessonBuilt(loTopic)
+    if loBuilt = 0 then exitfunction 0
+    ` horror coral is a song with the dead in it: it comes once coral has been learned, since it does not teach songs
+    if loTopic = LESSON_HORROR
+        loCoral = lessonLearned(LESSON_CORAL)
+        if loCoral = 0 then exitfunction 0
+    endif
+    if loTopic < LESSON_CORE then exitfunction 1
+    loSeen = get pref(LESSON_PREF_SEEN + loTopic, 0)
+    if loSeen > 0 then exitfunction 1
+endfunction 0
+
+` 0 not learned, 1 learned in a lesson, 2 tested out
+function lessonLearned(llTopic)
+    llHow = get pref(LESSON_PREF + llTopic, 0)
+endfunction llHow
+
+` 1 once every topic of the core has been learned. see THE TOPICS.
+function lessonGraduated()
+    lgLast = LESSON_CORE - 1
+    for lgT = 0 to lgLast
+        lgHow = lessonLearned(lgT)
+        if lgHow = 0 then exitfunction 0
+    next
+endfunction 1
+
+` 1 when she offers a test for this topic instead of the lesson. see TESTING OUT.
+function lessonCanTest(lctTopic)
+    ` always, since passing it is what learns it (Chris, 2026-11-23, from a review: a player who knows the genre wants
+    ` the fast way). it was only offered once the topic had been met LESSON_TEST_AFTER times. see TESTING OUT.
+    lctBuilt = lessonBuilt(lctTopic)
+endfunction lctBuilt
+
+` 1 when what a topic is about may happen now: always on the game's board, and on a lesson's only when the lesson is
+` about it, so that a lesson about fives does not wipe a kind out too. see ONE THING AT A TIME in fish_headers_lesson.
+function lessonLets(llTopic)
+    if LESSON_ON = 0 then exitfunction 1
+    if LESSON_TOPIC = llTopic then exitfunction 1
+    if LESSON_TOPIC = LESSON_HORROR and llTopic = LESSON_CORAL then exitfunction 1
+endfunction 0
+
+` the game's board has had this. a lesson's, a puzzle's, the tutorial's and a demo's do not count.
+function lessonSaw(lsTopic)
+    if QB_ON then exitfunction
+    if PUZZLE_ON then exitfunction
+    if TUTORIAL_BOARD then exitfunction
+    if DEMO_MODE then exitfunction
+    lsSeen = get pref(LESSON_PREF_SEEN + lsTopic, 0)
+    if lsSeen < 1000000 then set pref LESSON_PREF_SEEN + lsTopic, lsSeen + 1
+endfunction
+
+` the topics she offers, into LESSON_OFFER. see WHAT SHE OFFERS.
+function lessonOffer()
+    LESSON_OFFER_N = 0
+    ` met, and not learned: the most often met first
+    loDone = 0
+    while loDone = 0
+        loBest = -1
+        loBestSeen = 0
+        for loT = 0 to LESSON_TOPICS - 1
+            loOk = lessonOpen(loT)
+            loHow = lessonLearned(loT)
+            if loHow > 0 then loOk = 0
+            loTaken = lessonOffered(loT)
+            if loTaken then loOk = 0
+            loSeen = get pref(LESSON_PREF_SEEN + loT, 0)
+            if loSeen <= 0 then loOk = 0
+            if loOk and loSeen > loBestSeen
+                loBest = loT
+                loBestSeen = loSeen
+            endif
+        next
+        if loBest < 0 or LESSON_OFFER_N >= 4
+            loDone = 1
+        else
+            lessonOfferAdd(loBest)
+        endif
+    endwhile
+    ` not met yet, in the order of the topics
+    for loT = 0 to LESSON_TOPICS - 1
+        loOk = lessonOpen(loT)
+        loHow = lessonLearned(loT)
+        if loHow > 0 then loOk = 0
+        loTaken = lessonOffered(loT)
+        if loTaken then loOk = 0
+        if loOk and LESSON_OFFER_N < 4
+            lessonOfferAdd(loT)
+        endif
+    next
+    ` and learned already, to go over again: the longest ago first
+    loDone = 0
+    while loDone = 0
+        loBest = -1
+        loBestWhen = 2000000000
+        for loT = 0 to LESSON_TOPICS - 1
+            loOk = lessonOpen(loT)
+            loHow = lessonLearned(loT)
+            if loHow = 0 then loOk = 0
+            loTaken = lessonOffered(loT)
+            if loTaken then loOk = 0
+            loWhen = get pref(LESSON_PREF_WHEN + loT, 0)
+            if loOk and loWhen < loBestWhen
+                loBest = loT
+                loBestWhen = loWhen
+            endif
+        next
+        if loBest < 0 or LESSON_OFFER_N >= 4
+            loDone = 1
+        else
+            lessonOfferAdd(loBest)
+        endif
+    endwhile
+endfunction
+
+` every topic that is unlocked, in the order of the topics, for the lessons page. see THE LESSONS PAGE.
+function lessonOfferOpen()
+    LESSON_OFFER_N = 0
+    for looT = 0 to LESSON_TOPICS - 1
+        looOk = lessonUnlocked(looT)
+        if looOk then lessonOfferAdd(looT)
+    next
+endfunction
+
+` 1 once a lesson of the topic has begun, or it is learned
+function lessonUnlocked(luTopic)
+    luBuilt = lessonBuilt(luTopic)
+    if luBuilt = 0 then exitfunction 0
+    if get pref(LESSON_PREF_OPEN + luTopic, 0) > 0 then exitfunction 1
+    luHow = lessonLearned(luTopic)
+    if luHow > 0 then exitfunction 1
+endfunction 0
+
+` 1 while the pause menu has "Lessons": a topic is unlocked, and the game's own board is up
+function lessonMenuOn()
+    if QB_ON or QB_PHASE > 0 then exitfunction 0
+    if PUZZLE_ON or DEMO_MODE then exitfunction 0
+    if TUTORIAL_STAGE > 0 and TUTORIAL_STAGE < 3 then exitfunction 0
+    for lmoT = 0 to LESSON_TOPICS - 1
+        lmoOk = lessonUnlocked(lmoT)
+        if lmoOk then exitfunction 1
+    next
+endfunction 0
+
+function lessonOfferAdd(loaTopic)
+    LESSON_OFFER(LESSON_OFFER_N) = loaTopic
+    LESSON_OFFER_N = LESSON_OFFER_N + 1
+endfunction
+
+function lessonOffered(lodTopic)
+    if LESSON_OFFER_N = 0 then exitfunction 0
+    for lodN = 0 to LESSON_OFFER_N - 1
+        if LESSON_OFFER(lodN) = lodTopic then exitfunction 1
+    next
+endfunction 0
+
+` the name of a topic, as a key of the strings
+function lessonNameKey(lnTopic)
+    lnKey$ = "angler.lesson.topic.schools"
+    if lnTopic = LESSON_EXTINCT then lnKey$ = "angler.lesson.topic.extinct"
+    if lnTopic = LESSON_CORAL then lnKey$ = "angler.lesson.topic.coral"
+    if lnTopic = LESSON_HORROR then lnKey$ = "angler.lesson.topic.horror"
+    if lnTopic = LESSON_NIGHT then lnKey$ = "codec.night.name"
+    if lnTopic = LESSON_QUESTS then lnKey$ = "angler.lesson.topic.quests"
+    if lnTopic = LESSON_FIVE then lnKey$ = "angler.lesson.topic.five"
+    if lnTopic = LESSON_CROOKED then lnKey$ = "codec.crooked.name"
+    if lnTopic = LESSON_BOTTLES then lnKey$ = "angler.lesson.topic.bottles"
+    if lnTopic = LESSON_TRIDENT then lnKey$ = "angler.lesson.topic.trident"
+endfunction lnKey$
+
+` a line of her list: the topic, or the topic again, for one that has been learned
+function lessonLineText(lltText, lltTopic)
+    lltHow = lessonLearned(lltTopic)
+    lltName$ = loc$(lessonNameKey(lltTopic))
+    if lltHow > 0
+        set text loc lltText, "angler.lesson.line.again", "topic", lltName$
+    else
+        set text loc lltText, "angler.lesson.line.new", "topic", lltName$
+    endif
+endfunction
+
+
+` ---------------------------------------------------------------------------------------------
+` THE LESSON'S BOARD
+` ---------------------------------------------------------------------------------------------
+
+` a lesson was picked, and her scene has gone. the board turns over to the lesson's, and she comes back beside it.
+function lessonBegin()
+    LESSON_ON = 1
+    set pref LESSON_PREF_OPEN + LESSON_TOPIC, 1 `it is on the lessons page from now on. see THE LESSONS PAGE.
+    LESSON_LEAVE_DUE = 0
+    LESSON_HINT_NOW = -1
+    LESSON_MIRROR = 0
+    LESSON_NUDGE_CELL = -1
+    set text loc HINT_PART_TEXTS(3), "angler.lesson.hint.showme" `see SHE SHOWS IT
+    LESSON_SONG_KEEP = 0
+    LESSON_ASK_ON = 0
+    LESSON_DEMO_ON = 0
+    LESSON_DEMO_WANT = 0
+    LESSON_DEMO_JUST = 0
+    LESSON_DEMO_AUTO = 0
+    LESSON_SHOWN_STEP = 0 `she shows every board first. see A CHAPTER.
+    LESSON_STEP = 1
+    LESSON_MISSES = 0
+    LESSON_PASSED = 0
+    LESSON_TIDE_ON = 0
+    LESSON_TIDE_SET = 0
+    LESSON_TIDE_SWAP = 0
+    lessonExamReset()
+    LESSON_WAIT_GUIDE = 0
+    LESSON_PENDING = 0
+    set pref LESSON_PREF_OWED, LESSON_TOPIC + 1
+    set pref LESSON_PREF_OWED_MODE, LESSON_MODE
+    QB_NIGHT_WANT = 0
+    QB_FORCE_PAIR = 0
+    QB_PAIR_PLAY = 0
+    qbEnter(0)
+    lessonGuideIn()
+endfunction
+
+` she swims in beside the board, the way that the guide talks from beside a whole board. see fish_headers_guide.
+function lessonGuideIn()
+    guideShow()
+    GUIDE_SIDE = 1
+    create basic tween GUIDE_SIDE_TWEEN_ID, 1, 1, 1, 0
+    size sprite ANGLER_BOX_SPRITE, GUIDE_SIDE_BOX_W, GUIDE_SIDE_BOX_H
+    set text wrap ANGLER_SAY_TEXT_ID, GUIDE_SIDE_BOX_W - 20
+    create basic tween ANGLER_SWIM_TWEEN_ID, 0, 1, 900, 0
+    create basic tween GUIDE_GLOW_TWEEN_ID, 0, 1, 600, 0
+    create basic tween GUIDE_BOX_TWEEN_ID, 0, 1, 400, 300
+endfunction
+
+` halfway through the turn, while the board is edge on. qbSwapIn has cleared the game's board, and the lesson's
+` board goes on it, with nothing of a quest's.
+function lessonSwapIn()
+    TUTORIAL_BOARD = 0 `a whole board, whose fish fall in. see A WHOLE BOARD in fish_headers_lesson.
+    lessonKeepFlock()
+    flockReset()
+    LESSON_KEEP_SCHOOLS = SCHOOL_COUNT
+    LESSON_KEEP_DEPARTS = SCHOOL_DEPART_COUNT
+    LESSON_KEEP_RAIN_SPAWN = RAINBOW_FISH_SPAWN
+    LESSON_KEEP_RAIN_KEEP = RAINBOW_CURSOR_KEEP
+    LESSON_KEEP_RAIN_WAIT = RAINBOW_SEED_WAIT_CELL
+    LESSON_KEEP_RAIN_NO_BREED = RAINBOW_NO_BREED
+    LESSON_KEEP_BUBBLED_COUNT = BUBBLED_COUNT
+    LESSON_KEEP_WILD_COUNT = RAINBOW_WILD_COUNT
+    lessonKeepNight()
+    lessonKeepCoral()
+    lessonKeepExtinct()
+    for lsiD = 0 to 399
+        LESSON_KEEP_DIAG_PAID(lsiD) = DIAGONAL_PAID(lsiD)
+    next
+    lessonKeepNumbers()
+    for lsiK = 0 to 15
+        QB_HAS(lsiK) = 0
+    next
+    QB_MODE = 0
+    QB_MODE2 = 0
+    QB_EGGS = 0
+    QB_PAIR = 0
+    QB_SHARK_START = 0
+    lessonLayStep()
+    lessonAutoShow()
+    resizeGrid(QB_W, QB_H)
+    scale sprite SELECTION_SPRITE, CELL_SIZE, CELL_SIZE
+    qbLay()
+    coralRecount()
+    inkRowsUpdate()
+    QUEST_PICK_CELL = -1
+    lessonSayStep()
+endfunction
+
+` the board of the step that is up, into QB_START_G and LESSON_START_FACE
+function lessonLayStep()
+    QB_W = LESSON_W
+    QB_H = LESSON_H
+    for llsI = 0 to 99
+        QB_START_G(llsI) = 0
+        QB_START_GE(llsI) = 0
+        LESSON_START_FACE(llsI) = 0
+        LESSON_START_FLAGS(llsI) = 0
+        LESSON_START_CORAL(llsI) = 0
+    next
+    LESSON_SONG = 0
+    LESSON_SONG_START = -1
+    LESSON_CURSOR_START = -1
+    LESSON_NIGHT_MOVES = 0
+    LESSON_DUD_SAID = 0
+    ` a lesson's boards are its steps, and the test, and the exam, is board 9
+    llsBoard = LESSON_STEP
+    if LESSON_MODE <> LESSON_TEACH then llsBoard = 9
+    if LESSON_TOPIC = LESSON_SCHOOLS
+        lessonSchoolsBoard(llsBoard)
+    endif
+    if LESSON_TOPIC = LESSON_FIVE
+        lessonFiveBoard(llsBoard)
+    endif
+    if LESSON_TOPIC = LESSON_NIGHT
+        lessonNightBoard(llsBoard)
+    endif
+    if LESSON_TOPIC = LESSON_CORAL or LESSON_TOPIC = LESSON_HORROR
+        lessonCoralBoard(llsBoard)
+    endif
+    if LESSON_TOPIC = LESSON_EXTINCT
+        lessonExtinctBoard(llsBoard)
+    endif
+    if LESSON_TOPIC = LESSON_CROOKED
+        lessonCrookedBoard(llsBoard)
+    endif
+    if LESSON_MIRROR and llsBoard <> 9
+        lessonMirrorLay()
+    endif
+    LESSON_SONG_KEEP = 0 `a miss lays the same board again, once. see SONGS ARE MADE UP and THE EXAM IS A NEW PUZZLE.
+    ` what falls in is never the kind that the lesson is about, but for extinction, where it is the point
+    LESSON_NO_FILL = LESSON_GOLD
+    if LESSON_TOPIC = LESSON_EXTINCT then LESSON_NO_FILL = -1
+    lessonFillRest()
+endfunction
+
+` one fish of a board: 1 faces right, and -1 left
+function lessonPut(lpX, lpY, lpKind, lpWay)
+    lpI = lessonAt(lpX, lpY)
+    QB_START_G(lpI) = lpKind
+    LESSON_START_FACE(lpI) = lpWay
+endfunction
+
+` the cell of a board's layout, which is the bottom five rows: y is 0 to 4, and 4 is the floor
+function lessonAt(laX, laY)
+    laCell = laX + (laY + LESSON_H - 5) * LESSON_W
+endfunction laCell
+
+` every cell that the layout leaves empty gets a rock, which never matches anything, so that a swap that goes wrong pops
+` nothing that the lesson did not lay, and sets off no long run of falling fish to wait through (Chris, 2026-11-21)
+function lessonFillRest()
+    for lfrY = 0 to LESSON_H - 1
+        for lfrX = 0 to LESSON_W - 1
+            lfrI = lfrX + lfrY * LESSON_W
+            if QB_START_G(lfrI) = 0
+                QB_START_G(lfrI) = LESSON_ROCK
+                LESSON_START_FACE(lfrI) = 1
+                if (lfrX + lfrY) mod 2 = 1 then LESSON_START_FACE(lfrI) = -1
+            endif
+        next
+    next
+endfunction
+
+` qbLay has put the fish down. they face the way that the board says, and the cursor goes where it says.
+function lessonFaces()
+    lfLast = CELL_COUNT - 1
+    for lfI = 0 to lfLast
+        if CELLS(lfI).value > 0
+            lessonFace(lfI, LESSON_START_FACE(lfI))
+            ` a fish that starts in a bubble. a rainbow fish is laid by qbLay, from QB_RAINBOW_MARK.
+            if LESSON_START_FLAGS(lfI) > 0
+                puzzleFishSet(lfI, LESSON_START_FLAGS(lfI))
+            endif
+        endif
+    next
+    lessonCursorHome()
+    LESSON_LAY_SWAPS = 0
+    LESSON_INPUT_AT = game ms() + LESSON_LAY_HOLD_MS `it grows in first. see HANDS OFF.
+    lessonNumbersFresh()
+    lessonCountLay()
+    lessonNightLay()
+    lessonCoralLay()
+    lessonExtinctLay()
+    lessonCrookedLay()
+    ` the board was laid for her to show it on. see SHE SHOWS IT in fish_headers_lesson.
+    LESSON_DEMO_ON = 0
+    if LESSON_DEMO_WANT
+        LESSON_DEMO_WANT = 0
+        lessonDemoStart()
+    endif
+    LESSON_PENDING = 0
+    LESSON_SCHOOLS_NOW = 0
+    LESSON_POPS_NOW = 0
+    LESSON_FLUSHED_NOW = 0
+    LESSON_DEPART_MARK = SCHOOL_DEPART_COUNT
+endfunction
+
+` a fish faces this way, and is drawn that way at once
+function lessonFace(lfcCell, lfcWay)
+    if lfcWay = 0 then lfcWay = 1
+    SCHOOL_FACE(lfcCell) = lfcWay
+    lfcArt = schoolArtFace(CELLS(lfcCell).value)
+    SCHOOL_SHOWN#(lfcCell) = 0
+    if lfcArt <> 0
+        if lfcArt <> lfcWay then SCHOOL_SHOWN#(lfcCell) = 1
+    endif
+endfunction
+
+function lessonCursorHome()
+    if LESSON_CURSOR_START < 0 then exitfunction
+    SELECTION_POS.x = LESSON_CURSOR_START mod CELL_COLUMN_COUNT
+    SELECTION_POS.y = LESSON_CURSOR_START / CELL_COLUMN_COUNT
+    position sprite SELECTION_SPRITE, getCellX(SELECTION_POS.x), getCellY(SELECTION_POS.y)
+endfunction
+
+` the same board again, or the next one, grown in where the last one was
+function lessonRelay()
+    lessonLayStep()
+    lessonAutoShow()
+    QB_UNDO_N = 0
+    QB_UNDO_TOP = 0
+    QB_UNDO_WANT = 0
+    QB_REDO_WANT = 0
+    QB_UNDO_ALL = 0
+    qbLay()
+    for lrI = 0 to CELL_COUNT - 1
+        create basic tween CELLS(lrI).scaleWaveTweenId, 0, 1, 260, lrI * 6
+    next
+    position sprite SELECTION_SPRITE, getCellX(SELECTION_POS.x), getCellY(SELECTION_POS.y)
+    lessonSayStep()
+endfunction
+
+` the undo keeps the way that the fish faced. qbUndoPush and qbUndo come here.
+function lessonUndoPush(lupN)
+    lupBase = lupN * 100
+    for lupI = 0 to CELL_COUNT - 1
+        LESSON_UNDO_FACE(lupBase + lupI) = SCHOOL_FACE(lupI)
+        LESSON_UNDO_BANK(lupBase + lupI) = TIDE_BANKED(lupI)
+    next
+    LESSON_UNDO_NIGHT(lupN) = TIDE_NIGHT + TIDE_NIGHT_LEFT * 10
+    LESSON_UNDO_TIDE(lupN) = TIDE_LEVEL + TIDE_EBBED * 10 + TIDE_CYCLES * 100
+    if TIDE_FLOW > 0 then LESSON_UNDO_TIDE(lupN) = LESSON_UNDO_TIDE(lupN) + 1000
+    for lupI = 0 to CELL_COUNT - 1
+        LESSON_UNDO_CORAL(lupBase + lupI) = CORAL_CELLS(lupI) + CORAL_SICK(lupI) * 2
+        LESSON_UNDO_SUNG(lupBase + lupI) = CORAL_SUNG(lupI)
+    next
+    for lupR = 0 to EXTINCT_RUNGS - 1
+        LESSON_UNDO_RUNG(lupN * 4 + lupR) = EXTINCT_RUNG(lupR)
+    next
+    ` and its numbers. see THE LESSON'S OWN NUMBERS.
+    LESSON_UNDO_MOVES(lupN) = CURRENT_MOVE_COUNT
+    LESSON_UNDO_SCORE(lupN) = CURRENT_SCORE
+    LESSON_UNDO_MULT(lupN) = SCORE_MULTIPLIER * 1000 + MULT_PROGRESS
+    LESSON_UNDO_HOT(lupN) = HOT_BONUS + HOT_WALKED * 100000
+endfunction
+
+function lessonUndoBack(lubN)
+    lubBase = lubN * 100
+    for lubI = 0 to CELL_COUNT - 1
+        if CELLS(lubI).value > 0
+            lessonFace(lubI, LESSON_UNDO_FACE(lubBase + lubI))
+        endif
+        TIDE_BANKED(lubI) = LESSON_UNDO_BANK(lubBase + lubI)
+    next
+    TIDE_NIGHT = LESSON_UNDO_NIGHT(lubN) mod 10
+    TIDE_NIGHT_LEFT = LESSON_UNDO_NIGHT(lubN) / 10
+    ` and the water, on the boards where it moves. see SHE SHOWS HOW THE NIGHT IS CALLED.
+    if LESSON_TIDE_ON
+        lubTide = LESSON_UNDO_TIDE(lubN)
+        TIDE_LEVEL = lubTide mod 10
+        lubTide10 = lubTide / 10
+        TIDE_EBBED = lubTide10 mod 10
+        lubTide100 = lubTide / 100
+        TIDE_CYCLES = lubTide100 mod 10
+        TIDE_FLOW = -1
+        if lubTide >= 1000 then TIDE_FLOW = 1
+        tideNightMusic(TIDE_NIGHT)
+    endif
+    LESSON_DAWN_DUE = 0
+    if TIDE_NIGHT then LESSON_DAWN_DUE = 1
+    LESSON_PENDING = 0
+    LESSON_JUDGE_DUE = 0
+    ` the coral and the fish that have sung on it. a song being walked is walked again.
+    for lubI = 0 to CELL_COUNT - 1
+        CORAL_CELLS(lubI) = LESSON_UNDO_CORAL(lubBase + lubI) mod 2
+        CORAL_SICK(lubI) = LESSON_UNDO_CORAL(lubBase + lubI) / 2
+        CORAL_SUNG(lubI) = LESSON_UNDO_SUNG(lubBase + lubI)
+        CORAL_SING_DUE(lubI) = 0
+    next
+    CORAL_TRAIL_COUNT = 0
+    CORAL_TRAIL_TOTAL = CORAL_TRAIL_SPOILED `back before a swap: the song is opened again by one
+    CORAL_TRAIL_SWAP_FIRST = 0
+    CORAL_PENDING_SLOT = -1
+    LESSON_SONG_SEEN = -1
+    coralClearHint()
+    coralRecount()
+    ` and the ladder
+    for lubR = 0 to EXTINCT_RUNGS - 1
+        EXTINCT_RUNG(lubR) = LESSON_UNDO_RUNG(lubN * 4 + lubR)
+    next
+    EXTINCT_CURSOR_OUT = 0
+    LESSON_FLIPPED = 0
+    extinctRecount()
+    ` and its numbers. see THE LESSON'S OWN NUMBERS.
+    lessonNumbersSet(LESSON_UNDO_MOVES(lubN), LESSON_UNDO_SCORE(lubN), LESSON_UNDO_MULT(lubN) / 1000, LESSON_UNDO_MULT(lubN) mod 1000, LESSON_UNDO_HOT(lubN) mod 100000, LESSON_UNDO_HOT(lubN) / 100000)
+endfunction
+
+` ---------------------------------------------------------------------------------------------
+` A CHAPTER. see fish_headers_lesson.
+` ---------------------------------------------------------------------------------------------
+
+` HANDS OFF. 1 while the player's keys do nothing on a lesson's board. see fish_headers_lesson.
+function lessonHoldsInput()
+    if LESSON_ON = 0 then exitfunction 0
+    if QB_PHASE <> 2 then exitfunction 1
+    if LESSON_DEMO_ON or LESSON_DEMO_WANT then exitfunction 1
+    if LESSON_WAIT_GUIDE > 0 then exitfunction 1
+    if LESSON_LEAVE_DUE or LESSON_PASSED then exitfunction 1
+    if game ms() < LESSON_INPUT_AT then exitfunction 1
+endfunction 0
+
+` 1 while a swap waits, though the cursor can move: the last swap is still settling or being judged, or the night's
+` last move has been made and the day is coming
+function lessonHoldsSwaps()
+    if LESSON_PENDING or LESSON_JUDGE_DUE then exitfunction 1
+    if TIDE_NIGHT and TIDE_NIGHT_LEFT <= 0 then exitfunction 1
+endfunction 0
+
+` the board has just been worked out, and is about to be laid: the first lay of a board she teaches is hers to show
+function lessonAutoShow()
+    if LESSON_DEMO_WANT then exitfunction `she was asked to show it, with {move3}
+    LESSON_DEMO_AUTO = 0
+    if LESSON_SHOW_FIRST = 0 then exitfunction
+    if LESSON_MODE <> LESSON_TEACH then exitfunction
+    if LESSON_MISSES > 0 or LESSON_DEMO_JUST then exitfunction
+    if LESSON_SHOWN_STEP = LESSON_STEP then exitfunction
+    if LESSON_TOPIC = LESSON_CORAL or LESSON_TOPIC = LESSON_HORROR
+        if LESSON_SONG <= 0 then exitfunction `fish at home on coral: no song for her to walk
+        if LESSON_TOPIC = LESSON_CORAL and LESSON_STEP = 2 then exitfunction `the song that is read alone
+    endif
+    LESSON_SHOWN_STEP = LESSON_STEP
+    LESSON_DEMO_WANT = 1
+    LESSON_DEMO_AUTO = 1
+endfunction
+
+` the one line that a board has, which she says while she shows it
+function lessonIntroKey()
+    likKey$ = "angler.lesson.demo.go"
+    likS = LESSON_STEP
+    if LESSON_TOPIC = LESSON_SCHOOLS
+        if likS = 1 then likKey$ = "angler.lesson.schools.s1"
+        if likS = 2 then likKey$ = "angler.lesson.schools.s2"
+        if likS = 3 then likKey$ = "angler.lesson.schools.s3"
+    endif
+    if LESSON_TOPIC = LESSON_FIVE
+        if likS = 1 then likKey$ = "angler.lesson.five.s1"
+        if likS = 2 then likKey$ = "angler.lesson.five.s2"
+        if likS = 3 then likKey$ = "angler.lesson.five.s3"
+        if likS = 4 then likKey$ = "angler.lesson.five.s4"
+    endif
+    if LESSON_TOPIC = LESSON_NIGHT
+        if likS = 1 then likKey$ = "angler.lesson.night.call1"
+        if likS = 2 then likKey$ = "angler.lesson.night.call2"
+        if likS = 3 then likKey$ = "angler.lesson.night.s1"
+        if likS = 4 then likKey$ = "angler.lesson.night.s2"
+    endif
+    if LESSON_TOPIC = LESSON_CORAL
+        if likS = 1 then likKey$ = "angler.lesson.coral.s1"
+    endif
+    if LESSON_TOPIC = LESSON_HORROR
+        if likS = 1 then likKey$ = "angler.lesson.horror.s1"
+        if likS = 2 then likKey$ = "angler.lesson.horror.s2"
+    endif
+    if LESSON_TOPIC = LESSON_EXTINCT
+        if likS = 1 then likKey$ = "angler.lesson.extinct.s1"
+        if likS = 2 then likKey$ = "angler.lesson.extinct.s1c"
+        if likS = 3 then likKey$ = "angler.lesson.extinct.s2"
+    endif
+    if LESSON_TOPIC = LESSON_CROOKED
+        if likS = 1 then likKey$ = "angler.lesson.crooked.s0"
+        if likS = 2 then likKey$ = "angler.lesson.crooked.s1b"
+    endif
+endfunction likKey$
+
+` a grudging word, never the same one twice in a row
+function lessonWinKey()
+    lwkPick = rnd(5) + 1
+    if lwkPick = LESSON_WIN_LAST
+        lwkPick = lwkPick + 1
+        if lwkPick > 5 then lwkPick = 1
+    endif
+    LESSON_WIN_LAST = lwkPick
+    lwkKey$ = "angler.lesson.win.1"
+    if lwkPick = 2 then lwkKey$ = "angler.lesson.win.2"
+    if lwkPick = 3 then lwkKey$ = "angler.lesson.win.3"
+    if lwkPick = 4 then lwkKey$ = "angler.lesson.win.4"
+    if lwkPick = 5 then lwkKey$ = "angler.lesson.win.5"
+endfunction lwkKey$
+
+` a board is done: two fireworks over the top of the board, behind it, a chord of the schools' fanfare (the next one of
+` its run, so a lesson climbs), and its pip lights
+function lessonWinBurst()
+    fireworksBurst(190 + rnd(70), 30 + rnd(24), 0)
+    fireworksBurst(320 + rnd(70), 30 + rnd(24), 1)
+    schoolChord(SCHOOL_FANFARE_BIG)
+    LESSON_PIP_DONE_MS = game ms()
+endfunction
+
+` THE PIPS, in the bottom left of her box, on every frame of a lesson
+function lessonPipsDraw()
+    if LESSON_PIPS_MADE = 0
+        LESSON_PIPS_MADE = 1
+        for lpdI = 0 to LESSON_PIPS - 1
+            lpdMade = 0
+            reserve sprite id(lpdMade)
+            sprite lpdMade, -100, -100, TEX_PIXEL
+            set sprite offset lpdMade, .5, .5
+            size sprite lpdMade, LESSON_PIP_SIZE, LESSON_PIP_SIZE
+            order sprite lpdMade, ORDER_INFO_TEXT
+            hide sprite lpdMade
+            LESSON_PIP_SPRITE(lpdI) = lpdMade
+        next
+    endif
+    lpdSteps = lessonSteps(LESSON_TOPIC)
+    lpdCount = lpdSteps + 1
+    lpdOn = 1
+    if LESSON_ON = 0 or QB_PHASE <> 2 or GUIDE_SIDE = 0 then lpdOn = 0
+    if LESSON_MODE = LESSON_TEST then lpdOn = 0 `the test is the exam alone
+    if lpdCount > LESSON_PIPS then lpdCount = LESSON_PIPS
+    lpdAt = LESSON_STEP - 1
+    if LESSON_MODE <> LESSON_TEACH then lpdAt = lpdSteps
+    ` the board just done shows as done while she says so, before the next one is laid
+    if LESSON_WAIT_GUIDE = LESSON_NEXT_STEP then lpdAt = lpdAt + 1
+    lpdBox# = tweenVal(GUIDE_BOX_TWEEN_ID)
+    lpdNow = game ms()
+    lpdPop# = 0
+    if LESSON_PIP_DONE_MS >= 0
+        lpdSince = lpdNow - LESSON_PIP_DONE_MS
+        if lpdSince < 400
+            lpdPop# = 1 - lpdSince / 400.0
+        endif
+    endif
+    lpdX = GUIDE_SIDE_BOX_X + 12
+    lpdY = GUIDE_SIDE_BOX_Y + GUIDE_SIDE_BOX_H - 9
+    for lpdI = 0 to LESSON_PIPS - 1
+        lpdS = LESSON_PIP_SPRITE(lpdI)
+        if lpdOn = 0 or lpdI >= lpdCount
+            hide sprite lpdS
+        else
+            show sprite lpdS
+            position sprite lpdS, lpdX + lpdI * LESSON_PIP_GAP, lpdY
+            lpdSize# = LESSON_PIP_SIZE
+            if lpdI < lpdAt
+                lpdA# = 230 * lpdBox#
+                color sprite lpdS, rgb(255, 210, 120, lpdA#)
+                if lpdI = lpdAt - 1 then lpdSize# = lpdSize# + 3 * lpdPop#
+            endif
+            if lpdI = lpdAt
+                lpdA# = (150 + 90 * sin(lpdNow * .006)) * lpdBox#
+                color sprite lpdS, rgb(255, 245, 215, lpdA#)
+            endif
+            if lpdI > lpdAt
+                lpdA# = 55 * lpdBox#
+                color sprite lpdS, rgb(255, 210, 120, lpdA#)
+            endif
+            size sprite lpdS, lpdSize#, lpdSize#
+        endif
+    next
+endfunction
+
+function lessonPipsHide()
+    if LESSON_PIPS_MADE = 0 then exitfunction
+    for lphI = 0 to LESSON_PIPS - 1
+        hide sprite LESSON_PIP_SPRITE(lphI)
+    next
+endfunction
+
+` ---------------------------------------------------------------------------------------------
+` THE LESSON'S OWN NUMBERS. see fish_headers_lesson.
+` ---------------------------------------------------------------------------------------------
+
+` the board turns over to the lesson: what qbKeep does not keep of the game's numbers waits here
+function lessonKeepNumbers()
+    LESSON_KEEP_STAKES = SCHOOL_STAKES
+    LESSON_KEEP_HOT_BONUS = HOT_BONUS
+    LESSON_KEEP_HOT_WAITING = HOT_WAITING
+    LESSON_KEEP_HOT_SHOWN = HOT_SHOWN
+    LESSON_KEEP_HOT_WALKED = HOT_WALKED
+    LESSON_KEEP_HOT_FLIES = HOT_FLIES_GAME
+    LESSON_KEEP_HOT_CHEER = HOT_CHEER_LAST_PAID
+endfunction
+
+` the game's board is back, and qbGiveBack has put back its score, moves and multiplier: the rest goes back too
+function lessonGiveNumbers()
+    lessonNumbersQuiet()
+    SCHOOL_STAKES = LESSON_KEEP_STAKES
+    hotReset()
+    HOT_BONUS = LESSON_KEEP_HOT_BONUS
+    HOT_WAITING = LESSON_KEEP_HOT_WAITING
+    HOT_SHOWN = LESSON_KEEP_HOT_SHOWN
+    HOT_WALKED = LESSON_KEEP_HOT_WALKED
+    HOT_FLIES_GAME = LESSON_KEEP_HOT_FLIES
+    HOT_CHEER_LAST_PAID = LESSON_KEEP_HOT_CHEER
+    HOT_MULT_SHOWN = -1
+    LESSON_SCORE_BAR = 0
+    refreshMultiplier(1)
+endfunction
+
+` whatever of the numbers is still on its way somewhere stops: a "+1" flying to the multiplier, the streak's fly-ins,
+` and points flying to the bar
+function lessonNumbersQuiet()
+    MULT_PENDING_SWAPS = 0
+    MULT_PUNCH_DIR = 0
+    MULT_FLY_AT = -1
+    MULT_FLY_COUNT = 0
+    MULT_CHAIN_LIVE = 0
+    MULT_CHAIN_UPS = 0
+    MULT_CATCH_STATE = MULT_CATCH_IDLE
+    set text alpha MULT_FLY_TEXT_ID, 0
+    create basic tween MULT_PUNCH_TWEEN_ID, 0, 0, 1, 0
+    hotFlyClear()
+endfunction
+
+` a board is laid: everything counts from nothing
+function lessonNumbersFresh()
+    lessonNumbersQuiet()
+    SCHOOL_STAKES = 1
+    ` the first fly-ins are slow for a new player (see fish_headers_hot); a lesson's boards do not start that over
+    lnfFlies = HOT_FLIES_GAME
+    hotReset()
+    HOT_FLIES_GAME = lnfFlies
+    lessonNumbersSet(0, 0, 1, 0, 0, 0)
+    lessonHud()
+endfunction
+
+` the numbers are these, and show it at once
+function lessonNumbersSet(lnsMoves, lnsScore, lnsMult, lnsProgress, lnsHot, lnsWalked)
+    CURRENT_MOVE_COUNT = lnsMoves
+    PENDING_FREE_MOVES = 0
+    set text MOVE_COUNT_TEXT_ID, str$(CURRENT_MOVE_COUNT)
+    CURRENT_SCORE = lnsScore
+    SCORE_BAR.startVal = 0
+    SCORE_BAR.endVal = LESSON_SCORE_TOP
+    PROGRESS_BARS(0) = SCORE_BAR
+    syncScoreShown()
+    setProgressTween(SCORE_BAR, CURRENT_SCORE)
+    SCORE_MULTIPLIER = lnsMult
+    MULT_PROGRESS = lnsProgress
+    MULT_FLY_AT = -1
+    refreshMultiplier(1)
+    HOT_BONUS = lnsHot
+    HOT_SHOWN = lnsHot
+    HOT_WALKED = lnsWalked
+    HOT_MULT_SHOWN = -1
+endfunction
+
+` what shows around a lesson's board: the moves, the multiplier and the streak (which shows itself while there is
+` one), and the bar of the score only while LESSON_SCORE_BAR says so. never the rounds or the cards.
+function lessonHud()
+    qbHud(1)
+    if LESSON_SCORE_BAR = 0
+        hide sprite SCORE_BAR.backgroundSpriteId
+        hide sprite SCORE_BAR.shadowLeftId
+        hide sprite SCORE_BAR.shadowBottomId
+        hide sprite SCORE_BAR.foregroundSpriteId
+        hide text SCORE_BAR.textNumId
+        hide text SCORE_BAR.textTitleId
+        setInfoBlobEnabled(INFO_INDEX_SCORE_BAR, 0)
+    endif
+    for lhI = 0 to CHARGE_SLICE_COUNT - 1
+        hide sprite CHARGE_OVER_SPRITES(lhI)
+        hide sprite CHARGE_SPRITES(lhI)
+    next
+    hide text CHARGE_TEXT_ID
+    hide text ROUNDS_LABEL_TEXT_ID
+    hide text ROUND_COUNT_TEXT_ID
+    hide sprite ROUNDS_BAR_BACK_SPRITE
+    hide sprite ROUNDS_BAR_SHADOW_L
+    hide sprite ROUNDS_BAR_SHADOW_B
+    hide sprite ROUNDS_BAR_FILL_SPRITE
+    setInfoBlobEnabled(INFO_INDEX_ROUNDS, 0)
+    HUD_KEEP_CARDS# = 0
+    applyHudFade()
+endfunction
+
+` the keys of the quest board, which a test does not have, and nothing while she is about to go on. qbPlayStep comes here.
+function lessonKeys()
+    ` the third move key has her show the board. see SHE SHOWS IT.
+    if new action down(ACT_ABILITY(2))
+        lessonShowMe()
+    endif
+    lkOff = lessonHoldsInput() `see HANDS OFF
+    if LESSON_PENDING or LESSON_JUDGE_DUE then lkOff = 1
+    if lkOff
+        QB_UNDO_WANT = 0
+        QB_REDO_WANT = 0
+        QB_AGAIN_WANT = 0
+    endif
+endfunction
+
+
+` ---------------------------------------------------------------------------------------------
+` PLAYING IT
+` ---------------------------------------------------------------------------------------------
+
+` a swap is done, and it is not known yet what it popped
+function lessonSwapped(lswA, lswB)
+    LESSON_NUDGE_CELL = -1
+    LESSON_PENDING = 1
+    LESSON_LAY_SWAPS = LESSON_LAY_SWAPS + 1
+    LESSON_JUDGE_DUE = 0
+    LESSON_CORAL_NOW = 0
+    LESSON_DIAG_NOW = 0
+    LESSON_HORROR_NOW = 0
+    LESSON_SANG_NOW = 0
+    LESSON_SCHOOLS_NOW = 0
+    LESSON_POPS_NOW = 0
+    LESSON_FLUSHED_NOW = 0
+    LESSON_EXTINCT_NOW = 0
+endfunction
+
+` handle_combos has looked at the board, and this many groups pop
+function lessonJudged(ljCount)
+    LESSON_POPS_NOW = LESSON_POPS_NOW + ljCount
+endfunction
+
+` the board is still. what the swap did is known now.
+function lessonSettled()
+    if LESSON_PENDING = 0 then exitfunction
+    if LESSON_WAIT_GUIDE > 0 then exitfunction
+    LESSON_PENDING = 0
+    ` it is judged a moment later: a new rainbow fish is only made a frame or two after the board is still
+    LESSON_JUDGE_DUE = 1
+    LESSON_JUDGE_MS = game ms() + LESSON_JUDGE_WAIT
+endfunction
+
+` what the swap did is known now. lessonFrame comes here.
+function lessonJudgeNow()
+    LESSON_JUDGE_DUE = 0
+    if LESSON_TOPIC = LESSON_SCHOOLS
+        lessonSchoolsJudge()
+    endif
+    if LESSON_TOPIC = LESSON_FIVE
+        lessonFiveJudge()
+    endif
+    if LESSON_TOPIC = LESSON_NIGHT
+        lessonNightJudge()
+    endif
+    if LESSON_TOPIC = LESSON_CORAL or LESSON_TOPIC = LESSON_HORROR
+        lessonCoralJudge()
+    endif
+    if LESSON_TOPIC = LESSON_EXTINCT
+        lessonExtinctJudge()
+    endif
+    if LESSON_TOPIC = LESSON_CROOKED
+        lessonCrookedJudge()
+    endif
+    lessonDudSay()
+    if LESSON_WAIT_GUIDE = 0 and LESSON_DAWN_DUE = 0 then QB_STUCK_DUE = 1
+endfunction
+
+` a swap that popped nothing, and nothing was said of it: the board may not be doable now, so she says how to get it back,
+` once a board. not where a swap that pops nothing is part of the way (extinction, the night, a song). see A SWAP THAT
+` POPS NOTHING in fish_headers_lesson.
+function lessonDudSay()
+    if LESSON_POPS_NOW > 0 then exitfunction
+    if LESSON_WAIT_GUIDE > 0 then exitfunction
+    if LESSON_DEMO_ON then exitfunction
+    if LESSON_MODE <> LESSON_TEACH then exitfunction `on the exam, a swap that pops nothing is the player's to take back
+    if LESSON_SONG > 0 then exitfunction
+    if LESSON_TOPIC = LESSON_EXTINCT or LESSON_TOPIC = LESSON_NIGHT then exitfunction
+    if LESSON_TOPIC = LESSON_CORAL or LESSON_TOPIC = LESSON_HORROR then exitfunction
+    ` a bubble fish goes where it likes, for free, popping nothing on the way
+    ldsCur = SELECTION_POS.x + SELECTION_POS.y * CELL_COLUMN_COUNT
+    if ldsCur >= 0 and ldsCur < CELL_COUNT
+        if BUBBLED_AT(ldsCur) then exitfunction
+    endif
+    ` taken back at once, and nothing more is said about it. see A CHAPTER.
+    if QB_UNDO_N = 0 then exitfunction
+    guideSay("angler.lesson.notthat")
+    qbUndo()
+    QB_UNDO_TOP = QB_UNDO_N + 1 `and it is not there to be put back
+    LESSON_INPUT_AT = game ms() + LESSON_UNDO_HOLD_MS `see HANDS OFF
+endfunction
+
+` nothing on the board pops any more, and the board is not done. qbPlayStep comes here.
+function lessonStuck()
+    if LESSON_WAIT_GUIDE > 0 then exitfunction
+    if LESSON_JUDGE_DUE then exitfunction
+    if LESSON_PENDING then exitfunction
+    if LESSON_DAWN_DUE then exitfunction
+    lessonMiss("angler.lesson.stuck")
+endfunction
+
+` the board is done. she says so, and the next one comes once she has. on the exam, it is counted, and the board is laid
+` again until it has been done enough times. see THE EXAM in fish_headers_lesson.
+function lessonGood(lgKey$)
+    ` her own song, played with the player's cursor, does not count: she says what it did, and the same board comes
+    ` back for the player. see SHE SHOWS IT.
+    if LESSON_DEMO_ON
+        guideSay(lgKey$) `she names what she did. see A CHAPTER.
+        LESSON_DEMO_ON = 0
+        LESSON_DEMO_AUTO = 0
+        LESSON_DEMO_JUST = 1
+        LESSON_SONG_KEEP = 1
+        LESSON_TIDE_SET = 0 `the water starts over for the player. see SHE SHOWS HOW THE NIGHT IS CALLED.
+        ` and a board that she drew is turned around, so that it is not copied move for move. see THE MIRROR.
+        lgMirror = lessonMirrors()
+        if lgMirror then LESSON_MIRROR = 1 - LESSON_MIRROR
+        LESSON_WAIT_GUIDE = LESSON_SAME_STEP
+        LESSON_WAIT_MS = game ms() + 900
+        exitfunction
+    endif
+    lgExam = lessonExamOn()
+    if lgExam
+        ` the night is done at its one dawn, and coral at its one song. see ONE BOARD, BOTH THINGS.
+        lgWhole = 0
+        if LESSON_TOPIC = LESSON_NIGHT or LESSON_TOPIC = LESSON_CORAL or LESSON_TOPIC = LESSON_HORROR then lgWhole = 1
+        if lgWhole then LESSON_EXAM_GOT = LESSON_EXAM_NEED - 1
+        LESSON_EXAM_GOT = LESSON_EXAM_GOT + 1
+        lgDone = 0
+        if LESSON_EXAM_GOT >= LESSON_EXAM_NEED then lgDone = 1
+        if lgDone
+            lessonWinBurst()
+        endif
+        lessonExamSay(lgKey$, lgDone)
+        exitfunction
+    endif
+    ` A SMALL WIN. after she showed it, a grudging word; a board she did not show says what was done.
+    lessonWinBurst()
+    if LESSON_SHOWN_STEP = LESSON_STEP
+        guideSay(lessonWinKey())
+    else
+        guideSay(lgKey$)
+    endif
+    LESSON_WAIT_GUIDE = LESSON_NEXT_STEP
+    LESSON_WAIT_MS = game ms() + 700
+endfunction
+
+` 1 on the exam board: the end of a lesson, or the test. see THE EXAM.
+function lessonExamOn()
+    if LESSON_MODE = LESSON_TEST then exitfunction 1
+    if LESSON_MODE = LESSON_EXAM then exitfunction 1
+endfunction 0
+
+function lessonExamReset()
+    LESSON_EXAM_GOT = 0
+    LESSON_EXAM_BUBBLES = 0
+    LESSON_EXAM_RAINBOWS = 0
+endfunction
+
+` she says what was done, and then how far the exam has got, and the board is laid again; or it is done
+function lessonExamSay(lesSay$, lesDone)
+    guideSay(lesSay$)
+    LESSON_MISSES = 0
+    LESSON_WAIT_MS = game ms() + 700
+    if lesDone
+        LESSON_WAIT_GUIDE = LESSON_NEXT_STEP
+        exitfunction
+    endif
+    if LESSON_TOPIC = LESSON_FIVE
+        guideThenWords(loc$("angler.lesson.five.tally", "bubbles", LESSON_EXAM_BUBBLES, "rainbows", LESSON_EXAM_RAINBOWS, "need", LESSON_EXAM_NEED))
+    else
+        guideThenWords(loc$("angler.lesson.exam.tally", "got", LESSON_EXAM_GOT, "need", LESSON_EXAM_NEED))
+    endif
+    LESSON_WAIT_GUIDE = LESSON_SAME_STEP
+    ` a board of two stays: the other thing is still on it. see ONE BOARD, BOTH THINGS.
+    if LESSON_EXAM_TWO then LESSON_WAIT_GUIDE = 0
+endfunction
+
+` the exam of the fives: a swap made a bubble, or a rainbow fish, or both. one that is not wanted any more is said, and
+` the board is laid again.
+function lessonExamFive(lefBubbled, lefRained)
+    ` one bubble fish and one rainbow fish, from the one board, in either order; a second of the one she has is a miss
+    ` (Chris, 2026-11-24). it was a bubble and then a rainbow, a board each (2026-11-23), and two of each before that.
+    ` see ONE BOARD, BOTH THINGS.
+    lefHaveB = 0
+    if LESSON_EXAM_BUBBLES >= LESSON_FIVE_NEED then lefHaveB = 1
+    lefHaveR = 0
+    if LESSON_EXAM_RAINBOWS >= LESSON_FIVE_NEED then lefHaveR = 1
+    if lefBubbled and lefHaveB
+        lessonMiss("angler.lesson.five.enough.bubbles")
+        exitfunction
+    endif
+    if lefRained and lefHaveR
+        lessonMiss("angler.lesson.five.enough.rainbows")
+        exitfunction
+    endif
+    if lefBubbled then LESSON_EXAM_BUBBLES = LESSON_EXAM_BUBBLES + 1
+    if lefRained then LESSON_EXAM_RAINBOWS = LESSON_EXAM_RAINBOWS + 1
+    lefKey$ = "angler.lesson.five.g9"
+    if lefBubbled and lefRained = 0 then lefKey$ = "angler.lesson.five.g9b"
+    lefDone = 0
+    if LESSON_EXAM_BUBBLES >= LESSON_FIVE_NEED and LESSON_EXAM_RAINBOWS >= LESSON_FIVE_NEED then lefDone = 1
+    if lefDone
+        lessonExamSay(lefKey$, 1)
+        exitfunction
+    endif
+    guideSay(lefKey$)
+    if LESSON_EXAM_BUBBLES >= LESSON_FIVE_NEED
+        guideThen("angler.lesson.five.next")
+    else
+        guideThen("angler.lesson.five.next2")
+    endif
+    LESSON_MISSES = 0
+    LESSON_WAIT_MS = game ms() + 700
+    LESSON_WAIT_GUIDE = LESSON_SAME_STEP
+    if LESSON_EXAM_TWO then LESSON_WAIT_GUIDE = 0 `the other is still on the board
+endfunction
+
+` (as it was: two of each, in any order)
+function lessonExamFiveTwo(lefBubbled, lefRained)
+    lefNew = 0
+    if lefBubbled and LESSON_EXAM_BUBBLES < LESSON_EXAM_NEED
+        LESSON_EXAM_BUBBLES = LESSON_EXAM_BUBBLES + 1
+        lefNew = 1
+    endif
+    if lefRained and LESSON_EXAM_RAINBOWS < LESSON_EXAM_NEED
+        LESSON_EXAM_RAINBOWS = LESSON_EXAM_RAINBOWS + 1
+        lefNew = 1
+    endif
+    if lefNew = 0
+        lefKey$ = "angler.lesson.five.enough.rainbows"
+        if lefBubbled then lefKey$ = "angler.lesson.five.enough.bubbles"
+        guideSay(lefKey$)
+        LESSON_WAIT_GUIDE = LESSON_SAME_STEP
+        LESSON_WAIT_MS = game ms() + 900
+        exitfunction
+    endif
+    lefDone = 0
+    if LESSON_EXAM_BUBBLES >= LESSON_EXAM_NEED and LESSON_EXAM_RAINBOWS >= LESSON_EXAM_NEED then lefDone = 1
+    lefKey$ = "angler.lesson.five.g9"
+    if lefBubbled then lefKey$ = "angler.lesson.five.g9b"
+    lessonExamSay(lefKey$, lefDone)
+endfunction
+
+` the way-out key, on the exam: she teaches it again, from its first board, and the exam comes after, from nothing.
+` qbQuit comes here. see THE EXAM.
+function lessonGiveUp()
+    lguExam = lessonExamOn()
+    ` while she teaches, it does nothing: a lesson is left from the pause menu (Chris, 2026-11-24). see THE WAY OUT.
+    if lguExam = 0 then exitfunction
+    if LESSON_WAIT_GUIDE > 0 then exitfunction
+    if LESSON_PENDING or LESSON_JUDGE_DUE then exitfunction
+    guideSay("angler.lesson.reteach")
+    LESSON_SHOWN_STEP = 0 `and she shows every board first again. see A CHAPTER.
+    LESSON_MODE = LESSON_TEACH
+    set pref LESSON_PREF_OWED_MODE, LESSON_TEACH
+    lessonExamReset()
+    LESSON_GO_TO = 1
+    LESSON_WAIT_GUIDE = LESSON_GO_STEP
+    LESSON_WAIT_MS = game ms() + 900
+endfunction
+
+` the board was missed. it starts over, and after a few misses she says what to do. nothing fails the exam: it is the
+` same. see THE EXAM.
+function lessonMiss(lmKey$)
+    lessonMissWords(loc$(lmKey$))
+endfunction
+
+` the same, with words that have already been looked up
+function lessonMissWords(lmwSay$)
+    LESSON_DEMO_ON = 0
+    LESSON_DEMO_WANT = 0
+    LESSON_DEMO_AUTO = 0
+    guideSayWords(lmwSay$)
+    LESSON_SONG_KEEP = 1 `the same song, again. see SONGS ARE MADE UP.
+    LESSON_MISSES = LESSON_MISSES + 1
+    LESSON_WAIT_GUIDE = LESSON_SAME_STEP
+    LESSON_WAIT_MS = game ms() + 900
+endfunction
+
+` the lesson is left, once the fish are still: the key of the way out, or "Leave Lesson" on the pause menu. see THE
+` WAY OUT in fish_headers_lesson.
+function lessonLeave()
+    if LESSON_WAIT_GUIDE = LESSON_END then exitfunction
+    if LESSON_PASSED then exitfunction
+    ` her own song stops where it is
+    LESSON_DEMO_ON = 0
+    LESSON_DEMO_WANT = 0
+    LESSON_LEAVE_DUE = 1
+endfunction
+
+function lessonLeaveNow()
+    LESSON_LEAVE_DUE = 0
+    set pref LESSON_PREF_OWED, 0
+    LESSON_PENDING = 0
+    LESSON_JUDGE_DUE = 0
+    LESSON_ASK_ON = 0
+    LESSON_DAWN_DUE = 0
+    LESSON_TIDE_ON = 0
+    guideSay("angler.lesson.leave")
+    LESSON_WAIT_GUIDE = LESSON_END
+    LESSON_WAIT_MS = game ms() + 600
+endfunction
+
+` what the key of the way out says on the hint row, as it changes. see THE WAY OUT.
+function lessonHintStep()
+    lhsWant = 0
+    lhsExam = lessonExamOn()
+    if lhsExam then lhsWant = 2
+    if lhsWant = LESSON_HINT_NOW then exitfunction
+    LESSON_HINT_NOW = lhsWant
+    if lhsWant = 0 then set text loc HINT_PART_TEXTS(4), "quest.q2.hint.leave"
+    if lhsWant = 2 then set text loc HINT_PART_TEXTS(4), "angler.lesson.hint.reteach"
+endfunction
+
+` every frame while the lesson is up. stepQboard comes here.
+function lessonFrame()
+    lessonPipsDraw()
+    if QB_PHASE <> 2 then exitfunction
+    ` a board done or missed: whatever the player had queued up is dropped. see HANDS OFF.
+    if LESSON_WAIT_GUIDE > 0 and LESSON_DEMO_ON = 0 and LESSON_DEMO_WANT = 0
+        QUEUED_MOVE_NUM = 0
+        QUEUED_MOVE_TAIL = 0
+    endif
+    lessonHintStep()
+    lessonNudgeStep()
+    if LESSON_LEAVE_DUE
+        lflBusy = REQUEST_COMBO_CHECK + LIVE_MOVE_ACTIVE + COMBO_PHASE + QUEUED_MOVE_NUM
+        if lflBusy = 0 then lessonLeaveNow()
+        exitfunction
+    endif
+    lessonDemoStep()
+    if LESSON_JUDGE_DUE
+        lfjBusy = REQUEST_COMBO_CHECK + LIVE_MOVE_ACTIVE + COMBO_PHASE + QUEUED_MOVE_NUM
+        if lfjBusy = 0 and game ms() >= LESSON_JUDGE_MS
+            lessonJudgeNow()
+        endif
+        exitfunction
+    endif
+    if LESSON_WAIT_GUIDE = 0
+        if LESSON_TOPIC = LESSON_SCHOOLS
+            lessonSchoolsWatch()
+        endif
+        if LESSON_TOPIC = LESSON_NIGHT
+            lessonNightWatch()
+        endif
+        if LESSON_TOPIC = LESSON_EXTINCT
+            lessonExtinctWatch()
+        endif
+        if LESSON_TOPIC = LESSON_CORAL or LESSON_TOPIC = LESSON_HORROR
+            lessonSongWatch()
+        endif
+        exitfunction
+    endif
+    lfBusy = REQUEST_COMBO_CHECK + LIVE_MOVE_ACTIVE + COMBO_PHASE + QUEUED_MOVE_NUM
+    if lfBusy > 0 then exitfunction
+    if game ms() < LESSON_WAIT_MS then exitfunction
+    lfReady = guideReady()
+    if lfReady = 0 then exitfunction
+    lfWhat = LESSON_WAIT_GUIDE
+    LESSON_WAIT_GUIDE = 0
+    if lfWhat = LESSON_NEXT_STEP
+        lessonNext()
+    endif
+    if lfWhat = LESSON_SAME_STEP
+        lessonRelay()
+    endif
+    if lfWhat = LESSON_GO_STEP
+        LESSON_STEP = LESSON_GO_TO
+        LESSON_MISSES = 0
+        LESSON_MIRROR = 0
+        lessonRelay()
+    endif
+    if lfWhat = LESSON_END
+        qbLeave()
+    endif
+endfunction
+
+` the board was done: the next one, the exam, or the end
+function lessonNext()
+    if LESSON_MODE = LESSON_TEST
+        lessonPassed(2)
+        exitfunction
+    endif
+    if LESSON_MODE = LESSON_EXAM
+        lessonPassed(1)
+        exitfunction
+    endif
+    lnSteps = lessonSteps(LESSON_TOPIC)
+    if LESSON_STEP < lnSteps
+        LESSON_STEP = LESSON_STEP + 1
+        LESSON_MISSES = 0
+        LESSON_MIRROR = 0
+        lessonRelay()
+        exitfunction
+    endif
+    ` and then the exam. see THE EXAM.
+    LESSON_MODE = LESSON_EXAM
+    LESSON_STEP = 1
+    LESSON_MISSES = 0
+    lessonExamReset()
+    lessonRelay()
+endfunction
+
+` how many boards the lesson of a topic has
+function lessonSteps(lstTopic)
+    if lstTopic = LESSON_SCHOOLS then exitfunction 3
+    if lstTopic = LESSON_FIVE then exitfunction 4
+    if lstTopic = LESSON_NIGHT then exitfunction 4 `two to call the night, and two in it. see SHE SHOWS HOW THE NIGHT IS CALLED.
+    if lstTopic = LESSON_CORAL then exitfunction 3 `a song she counts, a song read alone, and fish at home on coral
+    if lstTopic = LESSON_CROOKED then exitfunction 2 `three corner to corner do nothing, and four pay
+    if lstTopic = LESSON_HORROR then exitfunction 2
+    if lstTopic = LESSON_EXTINCT then exitfunction 3
+endfunction 1
+
+` the topic is learned: 1 in a lesson, 2 by a test. she says goodbye, and the board turns back.
+function lessonPassed(lpHow)
+    LESSON_PASSED = 1
+    lpWas = lessonLearned(LESSON_TOPIC)
+    if lpWas = 0 or lpHow < lpWas
+        set pref LESSON_PREF + LESSON_TOPIC, lpHow
+    endif
+    lpStamp = get pref(LESSON_PREF_STAMP, 0) + 1
+    set pref LESSON_PREF_STAMP, lpStamp
+    set pref LESSON_PREF_WHEN + LESSON_TOPIC, lpStamp
+    set pref LESSON_PREF_OWED, 0
+    if lpHow = 2
+        guideSay("angler.lesson.test.pass")
+    else
+        guideSay("angler.lesson.done")
+    endif
+    LESSON_WAIT_GUIDE = LESSON_END
+    LESSON_WAIT_MS = game ms() + 900
+endfunction
+
+` the game's board is back, and so is everything of the game that a lesson keeps. qbGiveBack comes here, in place
+` of what it does for a quest.
+function lessonBack()
+    lessonGiveFlock()
+    SCHOOL_COUNT = LESSON_KEEP_SCHOOLS
+    SCHOOL_DEPART_COUNT = LESSON_KEEP_DEPARTS
+    RAINBOW_FISH_SPAWN = LESSON_KEEP_RAIN_SPAWN
+    RAINBOW_CURSOR_KEEP = LESSON_KEEP_RAIN_KEEP
+    RAINBOW_SEED_WAIT_CELL = LESSON_KEEP_RAIN_WAIT
+    RAINBOW_NO_BREED = LESSON_KEEP_RAIN_NO_BREED
+    BUBBLED_COUNT = LESSON_KEEP_BUBBLED_COUNT
+    RAINBOW_WILD_COUNT = LESSON_KEEP_WILD_COUNT
+    LESSON_JUDGE_DUE = 0
+    lessonGiveNight()
+    lessonGiveCoral()
+    lessonGiveExtinct()
+    lessonGiveNumbers()
+    lessonPipsHide()
+    for lbkD = 0 to 399
+        DIAGONAL_PAID(lbkD) = LESSON_KEEP_DIAG_PAID(lbkD)
+    next
+    LESSON_ON = 0
+    LESSON_TIDE_ON = 0
+    LESSON_TIDE_SWAP = 0
+    LESSON_WAIT_GUIDE = 0
+    LESSON_PENDING = 0
+    QUEST_ID = 0
+    QUEST_STATE = QSTATE_NONE
+    set text loc HINT_PART_TEXTS(4), "quest.q2.hint.leave"
+    LESSON_ASK_ON = 0
+    LESSON_DEMO_ON = 0
+    LESSON_DEMO_WANT = 0
+    LESSON_DEMO_JUST = 0
+    guideLeave()
+endfunction
+
+` what she says as a board comes up
+function lessonSayStep()
+    LESSON_ASK_ON = 0
+    ` on the exam the way-out key teaches it again. see THE EXAM.
+    lssExam = lessonExamOn()
+    if lssExam
+        LESSON_HINT_NOW = -1 `lessonHintStep says so
+        if LESSON_EXAM_GOT + LESSON_EXAM_BUBBLES + LESSON_EXAM_RAINBOWS = 0 and LESSON_MISSES = 0
+            lessonGoalSay()
+            exitfunction
+        endif
+    endif
+    ` she has the cursor, or has just shown it. a song says its own. see SHE SHOWS IT.
+    lssSong = 0
+    if LESSON_TOPIC = LESSON_CORAL or LESSON_TOPIC = LESSON_HORROR then lssSong = 1
+    if lssSong = 0
+        if LESSON_DEMO_ON
+            lessonDemoSay()
+            exitfunction
+        endif
+        if LESSON_DEMO_JUST
+            LESSON_DEMO_JUST = 0
+            if LESSON_MIRROR
+                guideSay("angler.lesson.demo.you2")
+            else
+                guideSay("angler.lesson.demo.you")
+            endif
+            exitfunction
+        endif
+    endif
+    if LESSON_TOPIC = LESSON_SCHOOLS
+        lessonSchoolsSay()
+    endif
+    if LESSON_TOPIC = LESSON_FIVE
+        lessonFiveSay()
+    endif
+    if LESSON_TOPIC = LESSON_NIGHT
+        lessonNightSay()
+    endif
+    if LESSON_TOPIC = LESSON_CORAL or LESSON_TOPIC = LESSON_HORROR
+        lessonCoralSay()
+    endif
+    if LESSON_TOPIC = LESSON_EXTINCT
+        lessonExtinctSay()
+    endif
+    if LESSON_TOPIC = LESSON_CROOKED
+        lessonCrookedSay()
+    endif
+    ` the hints come in steps: a miss says what happened; the second points at where to start; the third says what to
+    ` do. a song says what to do from the start (Chris), so it has no pointing. she no longer warns about swaps that
+    ` pop nothing (they are taken back), or says how to have her show it: she shows every board first, and the hint
+    ` row says {move3}. see A CHAPTER.
+    LESSON_NUDGE_CELL = -1
+    if LESSON_MODE = LESSON_TEACH and LESSON_DEMO_ON = 0
+        if LESSON_MISSES = 2 and lssSong = 0 then lessonNudge()
+    endif
+endfunction
+
+` THE HINTS COME IN STEPS. the second miss of a board: bubbles come up, now and then, from where her own first swap
+` starts, until the next swap. see lessonDemoPlan.
+function lessonNudge()
+    LESSON_DEMO_FIRST = -1
+    lessonDemoPlan()
+    LESSON_DEMO_COUNT = 0
+    if LESSON_DEMO_FIRST < 0 then exitfunction
+    LESSON_NUDGE_CELL = LESSON_DEMO_FIRST
+    LESSON_NUDGE_MS = 0
+    guideThen("angler.lesson.nudge")
+endfunction
+
+function lessonNudgeStep()
+    if LESSON_NUDGE_CELL < 0 then exitfunction
+    if LESSON_NUDGE_CELL >= CELL_COUNT then exitfunction
+    lnsNow = game ms()
+    if lnsNow < LESSON_NUDGE_MS then exitfunction
+    LESSON_NUDGE_MS = lnsNow + LESSON_NUDGE_EVERY
+    lnsX = LESSON_NUDGE_CELL mod CELL_COLUMN_COUNT
+    lnsY = LESSON_NUDGE_CELL / CELL_COLUMN_COUNT
+    spawnBubbles(getCellX(lnsX), getCellY(lnsY), CELL_SIZE / 3, 12, 0, rgb(255, 245, 200))
+endfunction
+
+` THE MIRROR. the boards that she draws, turned left for right, for the player after she has shown one: a fish faces
+` the other way, and her moves go the other way. the songs, the ladder of extinction (it is on the left) and the exam,
+` which is made up anyway, are not turned. the hints never say left or right for that reason.
+function lessonMirrors()
+    if LESSON_TOPIC = LESSON_SCHOOLS then exitfunction 1
+    if LESSON_TOPIC = LESSON_FIVE then exitfunction 1
+    if LESSON_TOPIC = LESSON_NIGHT then exitfunction 1
+    if LESSON_TOPIC = LESSON_CROOKED then exitfunction 1
+endfunction 0
+
+function lessonMirrorLay()
+    lmlOk = lessonMirrors()
+    if lmlOk = 0 then exitfunction
+    lmlHalf = LESSON_W / 2
+    for lmlY = 0 to LESSON_H - 1
+        for lmlX = 0 to lmlHalf - 1
+            lmlA = lmlX + lmlY * LESSON_W
+            lmlB = (LESSON_W - 1 - lmlX) + lmlY * LESSON_W
+            lmlT = QB_START_G(lmlA)
+            QB_START_G(lmlA) = QB_START_G(lmlB)
+            QB_START_G(lmlB) = lmlT
+            lmlT = QB_START_GE(lmlA)
+            QB_START_GE(lmlA) = QB_START_GE(lmlB)
+            QB_START_GE(lmlB) = lmlT
+            lmlT = LESSON_START_FACE(lmlA)
+            LESSON_START_FACE(lmlA) = LESSON_START_FACE(lmlB)
+            LESSON_START_FACE(lmlB) = lmlT
+            lmlT = LESSON_START_FLAGS(lmlA)
+            LESSON_START_FLAGS(lmlA) = LESSON_START_FLAGS(lmlB)
+            LESSON_START_FLAGS(lmlB) = lmlT
+            lmlT = LESSON_START_CORAL(lmlA)
+            LESSON_START_CORAL(lmlA) = LESSON_START_CORAL(lmlB)
+            LESSON_START_CORAL(lmlB) = lmlT
+        next
+    next
+    for lmlI = 0 to LESSON_W * LESSON_H - 1
+        LESSON_START_FACE(lmlI) = 0 - LESSON_START_FACE(lmlI)
+    next
+    if LESSON_CURSOR_START >= 0
+        lmlCX = LESSON_CURSOR_START mod LESSON_W
+        lmlCY = LESSON_CURSOR_START / LESSON_W
+        LESSON_CURSOR_START = (LESSON_W - 1 - lmlCX) + lmlCY * LESSON_W
+    endif
+endfunction
+
+` the start of the exam: what she wants, and how many times
+function lessonGoalSay()
+    lgsKey$ = "angler.lesson.schools.goal"
+    if LESSON_TOPIC = LESSON_FIVE then lgsKey$ = "angler.lesson.five.goal"
+    if LESSON_TOPIC = LESSON_NIGHT then lgsKey$ = "angler.lesson.night.goal"
+    if LESSON_TOPIC = LESSON_CORAL then lgsKey$ = "angler.lesson.coral.goal"
+    if LESSON_TOPIC = LESSON_HORROR then lgsKey$ = "angler.lesson.horror.goal"
+    if LESSON_TOPIC = LESSON_EXTINCT then lgsKey$ = "angler.lesson.extinct.goal"
+    if LESSON_TOPIC = LESSON_CROOKED then lgsKey$ = "angler.lesson.crooked.goal"
+    guideSay(lgsKey$)
+endfunction
+
+` a lesson was started and the game was left before it was done. it is played the next time. handle_angler asks.
+function lessonOwedDue()
+    if LESSON_ON then exitfunction 0
+    if QB_PHASE > 0 then exitfunction 0
+    if PUZZLE_ON then exitfunction 0
+    if TUTORIAL_BOARD then exitfunction 0
+    lodOwed = get pref(LESSON_PREF_OWED, 0)
+    if lodOwed <= 0 then exitfunction 0
+    lodGone = puzzleGone()
+    if lodGone then exitfunction 0
+    lodBusy = REQUEST_COMBO_CHECK + LIVE_MOVE_ACTIVE + COMBO_PHASE + QUEUED_MOVE_NUM
+    if lodBusy > 0 then exitfunction 0
+endfunction 1
+
+function lessonOwedStart()
+    LESSON_TOPIC = get pref(LESSON_PREF_OWED, 0) - 1
+    LESSON_MODE = get pref(LESSON_PREF_OWED_MODE, LESSON_TEACH)
+    if LESSON_MODE <> LESSON_TEST then LESSON_MODE = LESSON_TEACH
+    lessonBegin()
+endfunction
+
+
+` ---------------------------------------------------------------------------------------------
+` THE EXAM IS A NEW PUZZLE. see fish_headers_lesson.
+` ---------------------------------------------------------------------------------------------
+
+` the layout's cells, before a board is made up on them
+function lessonLayClear()
+    ` the second half of a board of two starts from the first. see ONE BOARD, BOTH THINGS.
+    if LESSON_EXAM_HALF = 2
+        for llcI = 0 to 99
+            QB_START_G(llcI) = LESSON_EXAM_SNAP_G(llcI)
+            QB_START_GE(llcI) = 0
+            LESSON_START_FACE(llcI) = LESSON_EXAM_SNAP_FACE(llcI)
+            LESSON_START_FLAGS(llcI) = LESSON_EXAM_SNAP_FLAGS(llcI)
+            LESSON_START_CORAL(llcI) = 0
+        next
+        for llcM = 0 to 3
+            LESSON_EXAM_MOVE_CELL(llcM) = -1
+        next
+        exitfunction
+    endif
+    for llcI = 0 to 99
+        QB_START_G(llcI) = 0
+        QB_START_GE(llcI) = 0
+        LESSON_START_FACE(llcI) = 0
+        LESSON_START_FLAGS(llcI) = 0
+        LESSON_START_CORAL(llcI) = 0
+    next
+    for llcM = 0 to 7
+        LESSON_EXAM_MOVE_CELL(llcM) = -1
+    next
+endfunction
+
+` 1 when a cell of the layout is on the board and nothing has been put on it yet
+function lessonFree(lfX, lfY)
+    if lfX < 0 or lfX >= LESSON_W then exitfunction 0
+    if lfY < LESSON_SONG_TOP or lfY > 4 then exitfunction 0
+    if LESSON_EXAM_HALF = 2
+        if LESSON_EXAM_COL_USED(lfX) then exitfunction 0
+    endif
+    lfCell = lessonAt(lfX, lfY)
+    if QB_START_G(lfCell) <> 0 then exitfunction 0
+endfunction 1
+
+` a move of the exam's: which fish the cursor is on, and which way it swaps. see LESSON_EXAM_MOVE_CELL.
+function lessonExamMove(lemRole, lemX, lemY, lemDX, lemDY)
+    LESSON_EXAM_MOVE_CELL(lemRole) = lessonAt(lemX, lemY)
+    LESSON_EXAM_MOVE_DX(lemRole) = lemDX
+    LESSON_EXAM_MOVE_DY(lemRole) = lemDY
+endfunction
+
+` a few other fish here and there, each with nothing beside it, so that the board is not only the answer
+function lessonExamScatter(lesCount, lesKindA, lesKindB)
+    if LESSON_EXAM_HALF = 1 then exitfunction `the second half scatters, on what the first left free
+    lesPut = 0
+    for lesTry = 1 to 200
+        if lesPut >= lesCount then exitfunction
+        lesX = rnd(LESSON_W)
+        lesY = LESSON_SONG_TOP + rnd(5 - LESSON_SONG_TOP)
+        lesOk = lessonFree(lesX, lesY)
+        if lesOk
+            for lesD = 0 to 3
+                lesNX = lesX + coralDirX(lesD)
+                lesNY = lesY + coralDirY(lesD)
+                if lesNX >= 0 and lesNX < LESSON_W and lesNY >= 0 - (LESSON_H - 5) and lesNY <= 4
+                    lesNear = lessonAt(lesNX, lesNY)
+                    if QB_START_G(lesNear) <> 0 then lesOk = 0
+                endif
+            next
+        endif
+        if lesOk
+            lesKind = lesKindA
+            if rnd(2) = 1 then lesKind = lesKindB
+            lesWay = 1
+            if rnd(2) = 1 then lesWay = -1
+            lessonPut(lesX, lesY, lesKind, lesWay)
+            lesPut = lesPut + 1
+        endif
+    next
+endfunction
+
+` THE SIMULATOR. the board that is being made up, copied, so that a swap can be tried on it: what is empty is a rock.
+function lessonSimLoad()
+    for lslI = 0 to LESSON_W * LESSON_H - 1
+        LESSON_SIM_G(lslI) = QB_START_G(lslI)
+    next
+endfunction
+
+function lessonSimSwap(lssCell, lssDX, lssDY)
+    lssX = lssCell mod LESSON_W
+    lssY = lssCell / LESSON_W
+    lssTo = (lssX + lssDX) + (lssY + lssDY) * LESSON_W
+    lssKeep = LESSON_SIM_G(lssCell)
+    LESSON_SIM_G(lssCell) = LESSON_SIM_G(lssTo)
+    LESSON_SIM_G(lssTo) = lssKeep
+endfunction
+
+` how many fish are in the group of a cell, all of its kind, touching side to side. a rock, or nothing, is no group.
+function lessonSimGroup(lsgCell)
+    if lsgCell < 0 or lsgCell >= LESSON_W * LESSON_H then exitfunction 0
+    lsgKind = LESSON_SIM_G(lsgCell)
+    if lsgKind <= 0 or lsgKind >= QUEST_SOLID_FROM then exitfunction 0
+    LESSON_SIM_STAMP = LESSON_SIM_STAMP + 1
+    LESSON_SIM_SEEN(lsgCell) = LESSON_SIM_STAMP
+    LESSON_SIM_STACK(0) = lsgCell
+    lsgTop = 1
+    lsgCount = 0
+    while lsgTop > 0
+        lsgTop = lsgTop - 1
+        lsgAt = LESSON_SIM_STACK(lsgTop)
+        lsgCount = lsgCount + 1
+        lsgX = lsgAt mod LESSON_W
+        lsgY = lsgAt / LESSON_W
+        for lsgD = 0 to 3
+            lsgNX = lsgX + coralDirX(lsgD)
+            lsgNY = lsgY + coralDirY(lsgD)
+            if lsgNX >= 0 and lsgNX < LESSON_W and lsgNY >= 0 and lsgNY < LESSON_H
+                lsgN = lsgNX + lsgNY * LESSON_W
+                if LESSON_SIM_SEEN(lsgN) <> LESSON_SIM_STAMP and LESSON_SIM_G(lsgN) = lsgKind
+                    LESSON_SIM_SEEN(lsgN) = LESSON_SIM_STAMP
+                    LESSON_SIM_STACK(lsgTop) = lsgN
+                    lsgTop = lsgTop + 1
+                endif
+            endif
+        next
+    endwhile
+endfunction lsgCount
+
+` the biggest group on the board, of any kind but the one given (-1 for every kind)
+function lessonSimBiggest(lsbBut)
+    lsbMost = 0
+    for lsbI = 0 to LESSON_W * LESSON_H - 1
+        if LESSON_SIM_G(lsbI) <> lsbBut
+            lsbSize = lessonSimGroup(lsbI)
+            if lsbSize > lsbMost then lsbMost = lsbSize
+        endif
+    next
+endfunction lsbMost
+
+` how many fish of a kind there are on the board
+function lessonSimKind(lsgdKind)
+    lsgdN = 0
+    for lsgdI = 0 to LESSON_W * LESSON_H - 1
+        if LESSON_SIM_G(lsgdI) = lsgdKind then lsgdN = lsgdN + 1
+    next
+endfunction lsgdN
+
+` try one of the exam's moves on the simulator
+function lessonSimMove(lsmvRole)
+    if LESSON_EXAM_MOVE_CELL(lsmvRole) < 0 then exitfunction
+    lessonSimSwap(LESSON_EXAM_MOVE_CELL(lsmvRole), LESSON_EXAM_MOVE_DX(lsmvRole), LESSON_EXAM_MOVE_DY(lsmvRole))
+endfunction
+
+` the cell that a move of the exam's lands its fish on
+function lessonExamTo(letRole)
+    letCell = LESSON_EXAM_MOVE_CELL(letRole)
+    if letCell < 0 then exitfunction -1
+    letTo = letCell + LESSON_EXAM_MOVE_DX(letRole) + LESSON_EXAM_MOVE_DY(letRole) * LESSON_W
+endfunction letTo
+
+` a made-up exam board is kept, so that a miss lays the same one again (LESSON_SONG_KEEP). 1 if it was put back.
+function lessonExamKept()
+    if LESSON_SONG_KEEP = 0 then exitfunction 0
+    if LESSON_EXAM_KEPT_TOPIC <> LESSON_TOPIC then exitfunction 0
+    for lekI = 0 to 99
+        QB_START_G(lekI) = LESSON_EXAM_KEEP_G(lekI)
+        LESSON_START_FACE(lekI) = LESSON_EXAM_KEEP_FACE(lekI)
+        LESSON_START_FLAGS(lekI) = LESSON_EXAM_KEEP_FLAGS(lekI)
+    next
+    LESSON_CURSOR_START = LESSON_EXAM_KEEP_CURSOR
+    LESSON_EXAM_TWO = LESSON_EXAM_KEEP_TWO
+    for lekR = 0 to 7
+        LESSON_EXAM_MOVE_CELL(lekR) = LESSON_EXAM_KEEP_ROLE(lekR)
+        LESSON_EXAM_MOVE_DX(lekR) = LESSON_EXAM_KEEP_RDX(lekR)
+        LESSON_EXAM_MOVE_DY(lekR) = LESSON_EXAM_KEEP_RDY(lekR)
+    next
+    ` a board of two, laid again after a miss, starts from nothing done. see ONE BOARD, BOTH THINGS.
+    if LESSON_EXAM_TWO then lessonExamReset()
+endfunction 1
+
+function lessonExamKeep()
+    for lekpI = 0 to 99
+        LESSON_EXAM_KEEP_G(lekpI) = QB_START_G(lekpI)
+        LESSON_EXAM_KEEP_FACE(lekpI) = LESSON_START_FACE(lekpI)
+        LESSON_EXAM_KEEP_FLAGS(lekpI) = LESSON_START_FLAGS(lekpI)
+    next
+    LESSON_EXAM_KEEP_CURSOR = LESSON_CURSOR_START
+    LESSON_EXAM_KEPT_TOPIC = LESSON_TOPIC
+    LESSON_EXAM_KEEP_TWO = LESSON_EXAM_TWO
+    for lekpR = 0 to 7
+        LESSON_EXAM_KEEP_ROLE(lekpR) = LESSON_EXAM_MOVE_CELL(lekpR)
+        LESSON_EXAM_KEEP_RDX(lekpR) = LESSON_EXAM_MOVE_DX(lekpR)
+        LESSON_EXAM_KEEP_RDY(lekpR) = LESSON_EXAM_MOVE_DY(lekpR)
+    next
+endfunction
+
+` a cursor for the start of an exam board: somewhere on the floor, on a rock, so that no answer is under it already
+function lessonExamCursor()
+    for lecTry = 1 to 40
+        lecX = rnd(LESSON_W)
+        lecFree = lessonFree(lecX, 4)
+        if lecFree
+            LESSON_CURSOR_START = lessonAt(lecX, 4)
+            exitfunction
+        endif
+    next
+    LESSON_CURSOR_START = -1
+endfunction
+
+` CROOKED. three goldfish, corner to corner, and a gap in the line of four, at either end or between them. a goldfish
+` beside the gap, on any side, carried into it, finishes the line. when the gap is between, a goldfish beside the end
+` is the wrong one: it makes three in a line, which pays nothing.
+function lessonCrookedExam()
+    for lceTry = 1 to 300
+        lessonLayClear()
+        lceS = 1
+        if rnd(2) = 1 then lceS = -1
+        lceX0 = rnd(LESSON_W - 3)
+        lceY0 = LESSON_SONG_TOP + rnd(5 - LESSON_SONG_TOP - 3)
+        if lceS < 0 then lceY0 = lceY0 + 3
+        lceGap = 1 + rnd(2) `between, so that the end past it is the wrong move. see THE EXAM IS A NEW PUZZLE.
+        ` the second of a board of two may have it at an end: the first has the wrong move. see ONE BOARD, BOTH THINGS.
+        if LESSON_EXAM_HALF = 2 then lceGap = rnd(4)
+        lceOk = 1
+        for lceI = 0 to 3
+            lceFreeL = lessonFree(lceX0 + lceI, lceY0 + lceI * lceS)
+            if lceFreeL = 0 then lceOk = 0
+        next
+        if lceOk
+            for lceI = 0 to 3
+                if lceI <> lceGap
+                    lessonPut(lceX0 + lceI, lceY0 + lceI * lceS, LESSON_GOLD, 1)
+                endif
+            next
+            lceTX = lceX0 + lceGap
+            lceTY = lceY0 + lceGap * lceS
+            lessonPut(lceTX, lceTY, LESSON_PUFFER, 1)
+            lceD = rnd(4)
+            lceGX = lceTX + coralDirX(lceD)
+            lceGY = lceTY + coralDirY(lceD)
+            lceOk = lessonFree(lceGX, lceGY)
+        endif
+        if lceOk
+            lessonPut(lceGX, lceGY, LESSON_GOLD, -1)
+            lceMX = 0 - coralDirX(lceD)
+            lceMY = 0 - coralDirY(lceD)
+            lessonExamMove(LESSON_EXAM_SOLVE, lceGX, lceGY, lceMX, lceMY)
+            ` the wrong one, past the end that leaves three
+            if lceGap = 1 or lceGap = 2
+                lceEnd = 4
+                if lceGap = 2 then lceEnd = -1
+                lceEX = lceX0 + lceEnd
+                lceEY = lceY0 + lceEnd * lceS
+                lceDD = rnd(4)
+                lceDX = lceEX + coralDirX(lceDD)
+                lceDY = lceEY + coralDirY(lceDD)
+                lceFreeE = lessonFree(lceEX, lceEY)
+                lceFreeD = lessonFree(lceDX, lceDY)
+                if lceFreeE = 0 or lceFreeD = 0 then lceOk = 0 `a gap between has its wrong move
+                if lceFreeE and lceFreeD
+                    lessonPut(lceEX, lceEY, LESSON_CAT, 1)
+                    lessonPut(lceDX, lceDY, LESSON_GOLD, 1)
+                    lceWX = 0 - coralDirX(lceDD)
+                    lceWY = 0 - coralDirY(lceDD)
+                    lessonExamMove(LESSON_EXAM_DECOY, lceDX, lceDY, lceWX, lceWY)
+                endif
+            endif
+            lessonExamScatter(3, LESSON_BASS, LESSON_CAT)
+            lessonSimLoad()
+            lceMost = lessonSimBiggest(-1)
+            if lceMost > 2 then lceOk = 0
+            lessonSimMove(LESSON_EXAM_SOLVE)
+            lceMost = lessonSimBiggest(-1)
+            if lceMost > 2 then lceOk = 0
+            if lceOk
+                lessonExamCursor()
+                exitfunction 1
+            endif
+        endif
+    next
+endfunction 0
+
+` THE FIVE. a puffer, with four goldfish around it in arms of one or two, that only make a five through it: in a line,
+` bent, or three ways. a goldfish on the free side carried in makes a bubble; the puffer carried out, shoving it in,
+` makes a rainbow fish. a goldfish past the end of an arm of two, one fish away, carried in, makes only three.
+function lessonFiveExam()
+    for lfeTry = 1 to 300
+        lessonLayClear()
+        lfeCX = rnd(LESSON_W)
+        lfeCY = LESSON_SONG_TOP + rnd(5 - LESSON_SONG_TOP)
+        lfeOk = lessonFree(lfeCX, lfeCY)
+        if lfeOk
+            lessonPut(lfeCX, lfeCY, LESSON_PUFFER, 1)
+        endif
+        ` which ways the arms go, and how long they are: 2 and 2, straight or bent, or 2, 1 and 1
+        lfeShape = rnd(3)
+        lfeD1 = rnd(4)
+        for lfeK = 0 to 3
+            LESSON_SIM_ARM(lfeK) = 0
+        next
+        if lfeShape = 0
+            LESSON_SIM_ARM(lfeD1) = 2
+            LESSON_SIM_ARM((lfeD1 + 2) mod 4) = 2
+        endif
+        if lfeShape = 1
+            LESSON_SIM_ARM(lfeD1) = 2
+            LESSON_SIM_ARM((lfeD1 + 1) mod 4) = 2
+        endif
+        if lfeShape = 2
+            LESSON_SIM_ARM(lfeD1) = 2
+            LESSON_SIM_ARM((lfeD1 + 1) mod 4) = 1
+            LESSON_SIM_ARM((lfeD1 + 3) mod 4) = 1
+        endif
+        lfeLong = -1
+        for lfeK = 0 to 3
+            lfeArm = LESSON_SIM_ARM(lfeK)
+            if lfeArm < 1 then skip
+            for lfeN = 1 to lfeArm
+                lfeAX = lfeCX + coralDirX(lfeK) * lfeN
+                lfeAY = lfeCY + coralDirY(lfeK) * lfeN
+                lfeFree = lessonFree(lfeAX, lfeAY)
+                if lfeFree = 0 then lfeOk = 0
+                if lfeFree
+                    lfeWay = 1
+                    if rnd(2) = 1 then lfeWay = -1
+                    lessonPut(lfeAX, lfeAY, LESSON_GOLD, lfeWay)
+                endif
+            next
+            if LESSON_SIM_ARM(lfeK) = 2 then lfeLong = lfeK
+        next
+        ` the goldfish that goes in, on a side with no arm
+        lfeG = -1
+        for lfeK = 0 to 3
+            if LESSON_SIM_ARM(lfeK) = 0
+                if lfeG < 0 or rnd(2) = 1 then lfeG = lfeK
+            endif
+        next
+        if lfeG < 0 then lfeOk = 0
+        if lfeOk
+            lfeGX = lfeCX + coralDirX(lfeG)
+            lfeGY = lfeCY + coralDirY(lfeG)
+            lfeFree = lessonFree(lfeGX, lfeGY)
+            if lfeFree = 0 then lfeOk = 0
+        endif
+        if lfeOk
+            lessonPut(lfeGX, lfeGY, LESSON_GOLD, 1)
+            lfeIX = 0 - coralDirX(lfeG)
+            lfeIY = 0 - coralDirY(lfeG)
+            lessonExamMove(LESSON_EXAM_SOLVE, lfeGX, lfeGY, lfeIX, lfeIY)
+            lfeOX = coralDirX(lfeG)
+            lfeOY = coralDirY(lfeG)
+            lessonExamMove(LESSON_EXAM_ALSO, lfeCX, lfeCY, lfeOX, lfeOY)
+            ` the one that makes only three
+            if lfeLong >= 0
+                lfeEX = lfeCX + coralDirX(lfeLong) * 3
+                lfeEY = lfeCY + coralDirY(lfeLong) * 3
+                lfeDX = lfeCX + coralDirX(lfeLong) * 4
+                lfeDY = lfeCY + coralDirY(lfeLong) * 4
+                lfeFreeE = lessonFree(lfeEX, lfeEY)
+                lfeFreeD = lessonFree(lfeDX, lfeDY)
+                if lfeFreeE = 0 or lfeFreeD = 0 then lfeOk = 0 `every board has its wrong move
+                if lfeFreeE and lfeFreeD
+                    lessonPut(lfeEX, lfeEY, LESSON_CAT, 1)
+                    lessonPut(lfeDX, lfeDY, LESSON_GOLD, -1)
+                    lfeBX = 0 - coralDirX(lfeLong)
+                    lfeBY = 0 - coralDirY(lfeLong)
+                    lessonExamMove(LESSON_EXAM_DECOY, lfeDX, lfeDY, lfeBX, lfeBY)
+                endif
+            endif
+            lessonExamScatter(3, LESSON_BASS, LESSON_CAT)
+            lessonSimLoad()
+            lfeMost = lessonSimBiggest(-1)
+            if lfeMost > 2 then lfeOk = 0
+            lessonSimMove(LESSON_EXAM_SOLVE)
+            lfeTo = lessonExamTo(LESSON_EXAM_SOLVE)
+            lfeSize = lessonSimGroup(lfeTo)
+            if lfeSize < 5 then lfeOk = 0
+            lfeMost = lessonSimBiggest(LESSON_GOLD)
+            if lfeMost > 2 then lfeOk = 0
+            if lfeOk
+                lessonExamCursor()
+                exitfunction 1
+            endif
+        endif
+    next
+endfunction 0
+
+` THE SCHOOLS. two goldfish face one way, beside a puffer. a goldfish on the far side of the puffer, facing the other
+` way, carried across into its place, turns to face their way, and they are a school. another goldfish, one swap from
+` the two somewhere else, comes in facing the other way: carried across the wrong way, or swapped up or down with the
+` wrong way in it. they only pop.
+function lessonSchoolsExam()
+    for lseTry = 1 to 400
+        lessonLayClear()
+        lseW = 1
+        if rnd(2) = 1 then lseW = -1
+        lseTX = rnd(LESSON_W)
+        lseTY = LESSON_SONG_TOP + rnd(5 - LESSON_SONG_TOP)
+        lseOk = lessonFree(lseTX, lseTY)
+        if lseOk
+            lessonPut(lseTX, lseTY, LESSON_PUFFER, lseW)
+        endif
+        ` the two, above the puffer or below it: the goldfish that comes across onto the puffer turns their way. the wrong
+        ` one comes onto the other end of their line up or down, and keeps facing the other way (a review, 2026-11-23:
+        ` it could be had by trying both, and up and down was never what was tested).
+        lseSide = 1 + rnd(2)
+        lseAX = lseTX + lseW
+        lseAY = lseTY
+        lseBX = lseTX + lseW * 2
+        lseBY = lseTY
+        if lseSide = 1
+            lseAX = lseTX
+            lseAY = lseTY - 1
+            lseBX = lseTX
+            lseBY = lseTY - 2
+        endif
+        if lseSide = 2
+            lseAX = lseTX
+            lseAY = lseTY + 1
+            lseBX = lseTX
+            lseBY = lseTY + 2
+        endif
+        lseFreeA = lessonFree(lseAX, lseAY)
+        if lseFreeA = 0 then lseOk = 0
+        if lseOk
+            lessonPut(lseAX, lseAY, LESSON_GOLD, lseW)
+        endif
+        lseFreeB = lessonFree(lseBX, lseBY)
+        if lseFreeB = 0 then lseOk = 0
+        if lseOk
+            lessonPut(lseBX, lseBY, LESSON_GOLD, lseW)
+        endif
+        lseGX = lseTX - lseW
+        lseFreeG = lessonFree(lseGX, lseTY)
+        if lseFreeG = 0 then lseOk = 0
+        if lseOk
+            lessonPut(lseGX, lseTY, LESSON_GOLD, 0 - lseW)
+            lessonExamMove(LESSON_EXAM_SOLVE, lseGX, lseTY, lseW, 0)
+            lseBack = 0 - lseW
+            lessonExamMove(LESSON_EXAM_ALSO, lseTX, lseTY, lseBack, 0)
+            ` the wrong one: a place beside one of the two, and a goldfish one swap from it, that lands facing the
+            ` other way. carried across, it faces the way it went, so it comes from the side the two face.
+            lseUp = lseBY - lseAY
+            lsePX = lseBX
+            lsePY = lseBY + lseUp
+            lseFreeP = lessonFree(lsePX, lsePY)
+            lseE = CORAL_UP
+            if lseUp > 0 then lseE = CORAL_DOWN
+            lseDX = lsePX + coralDirX(lseE)
+            lseDY = lsePY + coralDirY(lseE)
+            lseFreeD = lessonFree(lseDX, lseDY)
+            lseInX = 0 - coralDirX(lseE)
+            if lseFreeP = 0 or lseFreeD = 0 then lseOk = 0 `every board has its wrong move
+            if lseOk
+                lessonPut(lseDX, lseDY, LESSON_GOLD, 0 - lseW)
+                lseInY = 0 - coralDirY(lseE)
+                lessonExamMove(LESSON_EXAM_DECOY, lseDX, lseDY, lseInX, lseInY)
+            endif
+            lessonExamScatter(3, LESSON_BASS, LESSON_CAT)
+            lessonSimLoad()
+            lseMost = lessonSimBiggest(-1)
+            if lseMost > 2 then lseOk = 0
+            lessonSimMove(LESSON_EXAM_SOLVE)
+            lseTo = lessonExamTo(LESSON_EXAM_SOLVE)
+            lseSize = lessonSimGroup(lseTo)
+            if lseSize <> 3 then lseOk = 0
+            lseMost = lessonSimBiggest(LESSON_GOLD)
+            if lseMost > 2 then lseOk = 0
+            lessonSimLoad()
+            lessonSimMove(LESSON_EXAM_DECOY)
+            lseTo = lessonExamTo(LESSON_EXAM_DECOY)
+            lseSize = lessonSimGroup(lseTo)
+            if lseSize <> 3 then lseOk = 0
+            if lseOk
+                lessonExamCursor()
+                exitfunction 1
+            endif
+        endif
+    next
+endfunction 0
+
+` THE NIGHT. two moves of the night. two goldfish together, and two more, each one swap from joining them. both have
+` to join before day breaks, or one is left. three seahorses, one swap from a group, take a move and leave a goldfish.
+function lessonNightExam()
+    for lneTry = 1 to 400
+        lessonLayClear()
+        lneOk = 1
+        lneAX = rnd(LESSON_W)
+        lneAY = LESSON_SONG_TOP + rnd(5 - LESSON_SONG_TOP)
+        lneDP = rnd(4)
+        lneBX = lneAX + coralDirX(lneDP)
+        lneBY = lneAY + coralDirY(lneDP)
+        lneFreeA = lessonFree(lneAX, lneAY)
+        lneFreeB = lessonFree(lneBX, lneBY)
+        if lneFreeA = 0 or lneFreeB = 0 then lneOk = 0
+        if lneOk
+            lessonPut(lneAX, lneAY, LESSON_GOLD, 1)
+            lessonPut(lneBX, lneBY, LESSON_GOLD, 1)
+        endif
+        ` two places beside the two, each with a puffer, and a goldfish one swap from each
+        for lneK = 0 to 1
+            if lneOk
+                lneFrom = rnd(2)
+                lneFX = lneAX
+                lneFY = lneAY
+                if lneFrom = 1
+                    lneFX = lneBX
+                    lneFY = lneBY
+                endif
+                lneD = rnd(4)
+                lneTX = lneFX + coralDirX(lneD)
+                lneTY = lneFY + coralDirY(lneD)
+                lneFreeT = lessonFree(lneTX, lneTY)
+                lneE = rnd(4)
+                lneGX = lneTX + coralDirX(lneE)
+                lneGY = lneTY + coralDirY(lneE)
+                lneFreeG = lessonFree(lneGX, lneGY)
+                if lneFreeT = 0 or lneFreeG = 0 then lneOk = 0
+                if lneOk
+                    lessonPut(lneTX, lneTY, LESSON_PUFFER, 1)
+                    lessonPut(lneGX, lneGY, LESSON_GOLD, 1)
+                    lneMX = 0 - coralDirX(lneE)
+                    lneMY = 0 - coralDirY(lneE)
+                    lessonExamMove(LESSON_EXAM_SOLVE + lneK, lneGX, lneGY, lneMX, lneMY)
+                endif
+            endif
+        next
+        ` the seahorses
+        if lneOk
+            lneSX = rnd(LESSON_W)
+            lneSY = LESSON_SONG_TOP + rnd(5 - LESSON_SONG_TOP)
+            lneSD = rnd(4)
+            lneS2X = lneSX + coralDirX(lneSD)
+            lneS2Y = lneSY + coralDirY(lneSD)
+            lneSE = rnd(4)
+            lneSTX = lneS2X + coralDirX(lneSE)
+            lneSTY = lneS2Y + coralDirY(lneSE)
+            lneSF = rnd(4)
+            lneS3X = lneSTX + coralDirX(lneSF)
+            lneS3Y = lneSTY + coralDirY(lneSF)
+            lneF1 = lessonFree(lneSX, lneSY)
+            if lneF1
+                lessonPut(lneSX, lneSY, LESSON_BASS, 1)
+            endif
+            lneF2 = lessonFree(lneS2X, lneS2Y)
+            if lneF2
+                lessonPut(lneS2X, lneS2Y, LESSON_BASS, 1)
+            endif
+            lneF3 = lessonFree(lneSTX, lneSTY)
+            if lneF3
+                lessonPut(lneSTX, lneSTY, LESSON_CAT, 1)
+            endif
+            lneF4 = lessonFree(lneS3X, lneS3Y)
+            if lneF4
+                lessonPut(lneS3X, lneS3Y, LESSON_BASS, 1)
+            endif
+            if lneF1 = 0 or lneF2 = 0 or lneF3 = 0 or lneF4 = 0 then lneOk = 0
+            lneBackX = 0 - coralDirX(lneSF)
+            lneBackY = 0 - coralDirY(lneSF)
+            lessonExamMove(LESSON_EXAM_DECOY, lneS3X, lneS3Y, lneBackX, lneBackY)
+        endif
+        if lneOk
+            lessonSimLoad()
+            lneMost = lessonSimBiggest(-1)
+            if lneMost > 2 then lneOk = 0
+            ` each one alone leaves a goldfish out
+            lessonSimMove(LESSON_EXAM_SOLVE)
+            lneTo = lessonExamTo(LESSON_EXAM_SOLVE)
+            lneSize = lessonSimGroup(lneTo)
+            if lneSize <> 3 then lneOk = 0
+            lneMost = lessonSimBiggest(LESSON_GOLD)
+            if lneMost > 2 then lneOk = 0
+            lessonSimMove(LESSON_EXAM_SOLVE2)
+            lneTo = lessonExamTo(LESSON_EXAM_SOLVE2)
+            lneSize = lessonSimGroup(lneTo)
+            if lneSize <> 4 then lneOk = 0
+            lneMost = lessonSimBiggest(LESSON_GOLD)
+            if lneMost > 2 then lneOk = 0
+            lessonSimLoad()
+            lessonSimMove(LESSON_EXAM_SOLVE2)
+            lneTo = lessonExamTo(LESSON_EXAM_SOLVE2)
+            lneSize = lessonSimGroup(lneTo)
+            if lneSize <> 3 then lneOk = 0
+            lessonSimLoad()
+            lessonSimMove(LESSON_EXAM_DECOY)
+            lneTo = lessonExamTo(LESSON_EXAM_DECOY)
+            lneSize = lessonSimGroup(lneTo)
+            if lneSize <> 3 then lneOk = 0
+            lneMost = lessonSimBiggest(LESSON_BASS)
+            if lneMost > 2 then lneOk = 0
+        endif
+        if lneOk
+            lessonExamScatter(2, LESSON_CAT, LESSON_CAT)
+            lessonSimLoad()
+            lneMost = lessonSimBiggest(-1)
+            if lneMost <= 2
+                lessonExamCursor()
+                exitfunction 1
+            endif
+        endif
+    next
+endfunction 0
+
+` EXTINCTION. a puffer, with goldfish around it in arms of two and one, and a goldfish on the free side. swapped in,
+` it pops all of them, but for one more goldfish, off on its own, past the arm of one, a fish away. that one has to
+` be brought over first. swapping the goldfish in first leaves it: that is the wrong one.
+function lessonExtinctExam()
+    ` the goldfish first, then the seahorses: two kinds, not the same one twice (Chris, 2026-11-24)
+    lxeK = LESSON_GOLD
+    lxeO = LESSON_BASS
+    if LESSON_EXAM_GOT mod 2 = 1
+        lxeK = LESSON_BASS
+        lxeO = LESSON_GOLD
+    endif
+    ` on a board of two, the goldfish are the first half and the seahorses the second. see ONE BOARD, BOTH THINGS.
+    if LESSON_EXAM_HALF > 0
+        lxeO = LESSON_CAT
+        lxeK = LESSON_GOLD
+        if LESSON_EXAM_HALF = 2 then lxeK = LESSON_BASS
+    endif
+    for lxeTry = 1 to 400
+        lessonLayClear()
+        lxeCX = rnd(LESSON_W)
+        lxeCY = LESSON_SONG_TOP + rnd(5 - LESSON_SONG_TOP)
+        lxeOk = lessonFree(lxeCX, lxeCY)
+        if lxeOk
+            lessonPut(lxeCX, lxeCY, LESSON_PUFFER, 1)
+        endif
+        lxeDA = rnd(4)
+        lxeDB = (lxeDA + 1 + rnd(3)) mod 4
+        lxeDG = (lxeDA + 1 + rnd(3)) mod 4
+        if lxeDG = lxeDB then lxeOk = 0
+        for lxeN = 1 to 2
+            lxeX = lxeCX + coralDirX(lxeDA) * lxeN
+            lxeY = lxeCY + coralDirY(lxeDA) * lxeN
+            lxeFree = lessonFree(lxeX, lxeY)
+            if lxeFree = 0 then lxeOk = 0
+            if lxeOk
+                lessonPut(lxeX, lxeY, lxeK, 1)
+            endif
+        next
+        lxeBX = lxeCX + coralDirX(lxeDB)
+        lxeBY = lxeCY + coralDirY(lxeDB)
+        lxeFree = lessonFree(lxeBX, lxeBY)
+        if lxeFree = 0 then lxeOk = 0
+        if lxeOk
+            lessonPut(lxeBX, lxeBY, lxeK, 1)
+        endif
+        lxeGX = lxeCX + coralDirX(lxeDG)
+        lxeGY = lxeCY + coralDirY(lxeDG)
+        lxeFree = lessonFree(lxeGX, lxeGY)
+        if lxeFree = 0 then lxeOk = 0
+        if lxeOk
+            lessonPut(lxeGX, lxeGY, lxeK, 1)
+        endif
+        ` the one on its own: past the arm of one, a fish away, and from any side but the arm's
+        lxeQX = lxeBX + coralDirX(lxeDB)
+        lxeQY = lxeBY + coralDirY(lxeDB)
+        lxeE = rnd(4)
+        if lxeE = coralTurnAround(lxeDB) then lxeOk = 0
+        lxeLX = lxeQX + coralDirX(lxeE)
+        lxeLY = lxeQY + coralDirY(lxeE)
+        lxeFreeQ = lessonFree(lxeQX, lxeQY)
+        lxeFreeL = lessonFree(lxeLX, lxeLY)
+        if lxeFreeQ = 0 or lxeFreeL = 0 then lxeOk = 0
+        if lxeOk
+            lessonPut(lxeQX, lxeQY, lxeO, 1)
+            lessonPut(lxeLX, lxeLY, lxeK, 1)
+            lxeMX = 0 - coralDirX(lxeE)
+            lxeMY = 0 - coralDirY(lxeE)
+            lessonExamMove(LESSON_EXAM_SOLVE, lxeLX, lxeLY, lxeMX, lxeMY)
+            lxeIX = 0 - coralDirX(lxeDG)
+            lxeIY = 0 - coralDirY(lxeDG)
+            lessonExamMove(LESSON_EXAM_SOLVE2, lxeGX, lxeGY, lxeIX, lxeIY)
+            lessonExamMove(LESSON_EXAM_DECOY, lxeGX, lxeGY, lxeIX, lxeIY)
+            lessonExamScatter(3, LESSON_CAT, LESSON_PUFFER)
+            lessonSimLoad()
+            lxeGolds = lessonSimKind(lxeK)
+            lxeMost = lessonSimBiggest(-1)
+            if lxeMost > 2 then lxeOk = 0
+            ` the wrong one first: some, but not all
+            lessonSimMove(LESSON_EXAM_DECOY)
+            lxeTo = lessonExamTo(LESSON_EXAM_DECOY)
+            lxeSize = lessonSimGroup(lxeTo)
+            if lxeSize < 3 or lxeSize >= lxeGolds then lxeOk = 0
+            ` the right way: the far one first, then all of them
+            lessonSimLoad()
+            lessonSimMove(LESSON_EXAM_SOLVE)
+            lxeMost = lessonSimBiggest(-1)
+            if lxeMost > 2 then lxeOk = 0
+            lessonSimMove(LESSON_EXAM_SOLVE2)
+            lxeTo = lessonExamTo(LESSON_EXAM_SOLVE2)
+            lxeSize = lessonSimGroup(lxeTo)
+            if lxeSize <> lxeGolds then lxeOk = 0
+            lxeMost = lessonSimBiggest(lxeK)
+            if lxeMost > 2 then lxeOk = 0
+            if lxeOk
+                lessonExamCursor()
+                exitfunction 1
+            endif
+        endif
+    next
+endfunction 0
+
+` the exam's board of the lesson that is up, made up, or the one that a miss lays again. 1 if there is one.
+function lessonExamMake()
+    lemKept = lessonExamKept()
+    if lemKept then exitfunction 1
+    lemMade = lessonExamTwoMake()
+    if lemMade
+        lessonExamKeep()
+        exitfunction 1
+    endif
+    ` it always finds one. if it did not, the board of the lesson's last step is the exam, as it once was.
+    lessonLayClear()
+endfunction 0
+
+` a board of two of the exam's puzzles, or of one when two would not fit. see ONE BOARD, BOTH THINGS.
+function lessonExamTwoMake()
+    LESSON_EXAM_TWO = 0
+    for letmTry = 1 to 16
+        LESSON_EXAM_HALF = 1
+        letmA = lessonExamOne()
+        if letmA
+            lessonExamHalfDone()
+            LESSON_EXAM_HALF = 2
+            letmB = lessonExamOne()
+            if letmB
+                letmOk = lessonExamBothOk()
+                if letmOk
+                    LESSON_EXAM_HALF = 0
+                    LESSON_EXAM_TWO = 1
+                    lessonExamCursor()
+                    exitfunction 1
+                endif
+            endif
+        endif
+    next
+    LESSON_EXAM_HALF = 0
+    letmOne = lessonExamOne()
+endfunction letmOne
+
+` the first half is made: the board is kept, with its columns, and its moves go to LESSON_EXAM_FIRST on
+function lessonExamHalfDone()
+    for lehdI = 0 to 99
+        LESSON_EXAM_SNAP_G(lehdI) = QB_START_G(lehdI)
+        LESSON_EXAM_SNAP_FACE(lehdI) = LESSON_START_FACE(lehdI)
+        LESSON_EXAM_SNAP_FLAGS(lehdI) = LESSON_START_FLAGS(lehdI)
+    next
+    for lehdX = 0 to LESSON_W - 1
+        LESSON_EXAM_COL_USED(lehdX) = 0
+        for lehdY = LESSON_SONG_TOP to 4
+            lehdCell = lessonAt(lehdX, lehdY)
+            if QB_START_G(lehdCell) <> 0 then LESSON_EXAM_COL_USED(lehdX) = 1
+        next
+    next
+    for lehdR = 0 to 3
+        LESSON_EXAM_MOVE_CELL(LESSON_EXAM_FIRST + lehdR) = LESSON_EXAM_MOVE_CELL(lehdR)
+        LESSON_EXAM_MOVE_DX(LESSON_EXAM_FIRST + lehdR) = LESSON_EXAM_MOVE_DX(lehdR)
+        LESSON_EXAM_MOVE_DY(LESSON_EXAM_FIRST + lehdR) = LESSON_EXAM_MOVE_DY(lehdR)
+        lehdTo = lessonExamTo(lehdR)
+        if lehdTo >= 0
+            lehdTX = lehdTo mod LESSON_W
+            LESSON_EXAM_COL_USED(lehdTX) = 1
+        endif
+    next
+    lessonSimLoad()
+    lessonSimMove(LESSON_EXAM_SOLVE)
+    lehdTo = lessonExamTo(LESSON_EXAM_SOLVE)
+    LESSON_EXAM_A_SIZE = lessonSimGroup(lehdTo)
+endfunction
+
+` the first half's answer still makes what it made, with the second beside it, and before the second's or after it
+function lessonExamBothOk()
+    lebSolveA = LESSON_EXAM_FIRST + LESSON_EXAM_SOLVE
+    lebTo = lessonExamTo(lebSolveA)
+    lessonSimLoad()
+    lessonSimMove(lebSolveA)
+    lebSize = lessonSimGroup(lebTo)
+    if lebSize <> LESSON_EXAM_A_SIZE then exitfunction 0
+    lessonSimLoad()
+    lessonSimMove(LESSON_EXAM_SOLVE)
+    lessonSimMove(lebSolveA)
+    lebSize = lessonSimGroup(lebTo)
+    if lebSize <> LESSON_EXAM_A_SIZE then exitfunction 0
+endfunction 1
+
+` one of the exam's puzzles, on what is free
+function lessonExamOne()
+    lemMade = 0
+    if LESSON_TOPIC = LESSON_SCHOOLS
+        lemMade = lessonSchoolsExam()
+    endif
+    if LESSON_TOPIC = LESSON_FIVE
+        lemMade = lessonFiveExam()
+    endif
+    if LESSON_TOPIC = LESSON_NIGHT
+        lemMade = lessonNightExam()
+    endif
+    if LESSON_TOPIC = LESSON_EXTINCT
+        lemMade = lessonExtinctExam()
+    endif
+    if LESSON_TOPIC = LESSON_CROOKED
+        lemMade = lessonCrookedExam()
+    endif
+endfunction lemMade
+
+
+` ---------------------------------------------------------------------------------------------
+` WHAT A LESSON KEEPS FOR THE GAME. see THE GAME WAITS.
+` ---------------------------------------------------------------------------------------------
+
+function lessonKeepFlock()
+    for lkfI = 0 to FLOCK_MAX - 1
+        LESSON_KEEP_FLOCK_ON(lkfI) = FLOCK_ON(lkfI)
+        LESSON_KEEP_FLOCK_KIND(lkfI) = FLOCK_KIND(lkfI)
+        LESSON_KEEP_FLOCK_X#(lkfI) = FLOCK_X#(lkfI)
+        LESSON_KEEP_FLOCK_Y#(lkfI) = FLOCK_Y#(lkfI)
+        LESSON_KEEP_FLOCK_VX#(lkfI) = FLOCK_VX#(lkfI)
+        LESSON_KEEP_FLOCK_VY#(lkfI) = FLOCK_VY#(lkfI)
+        LESSON_KEEP_FLOCK_BORN(lkfI) = FLOCK_BORN(lkfI)
+        LESSON_KEEP_FLOCK_FACE(lkfI) = FLOCK_FACE(lkfI)
+        LESSON_KEEP_FLOCK_STAKES(lkfI) = FLOCK_STAKES(lkfI)
+        LESSON_KEEP_FLOCK_RAINBOW(lkfI) = FLOCK_RAINBOW(lkfI)
+        ` one that was on its way somewhere is where it was going, or gone
+        if FLOCK_FLY(lkfI) then LESSON_KEEP_FLOCK_ON(lkfI) = 0
+        if FLOCK_FLUSH(lkfI) <> 0 then LESSON_KEEP_FLOCK_ON(lkfI) = 0
+        if FLOCK_LEAVE(lkfI) <> 0 then LESSON_KEEP_FLOCK_ON(lkfI) = 0
+    next
+endfunction
+
+function lessonGiveFlock()
+    flockReset()
+    for lgfI = 0 to FLOCK_MAX - 1
+        FLOCK_ON(lgfI) = LESSON_KEEP_FLOCK_ON(lgfI)
+        FLOCK_KIND(lgfI) = LESSON_KEEP_FLOCK_KIND(lgfI)
+        FLOCK_X#(lgfI) = LESSON_KEEP_FLOCK_X#(lgfI)
+        FLOCK_Y#(lgfI) = LESSON_KEEP_FLOCK_Y#(lgfI)
+        FLOCK_VX#(lgfI) = LESSON_KEEP_FLOCK_VX#(lgfI)
+        FLOCK_VY#(lgfI) = LESSON_KEEP_FLOCK_VY#(lgfI)
+        FLOCK_BORN(lgfI) = LESSON_KEEP_FLOCK_BORN(lgfI)
+        FLOCK_FACE(lgfI) = LESSON_KEEP_FLOCK_FACE(lgfI)
+        FLOCK_STAKES(lgfI) = LESSON_KEEP_FLOCK_STAKES(lgfI)
+        FLOCK_RAINBOW(lgfI) = LESSON_KEEP_FLOCK_RAINBOW(lgfI)
+    next
+endfunction
+
+` how many fish of a kind are out in the background, and not on their way anywhere
+function lessonFlockOf(lfoKind)
+    lfoN = 0
+    for lfoI = 0 to FLOCK_MAX - 1
+        if FLOCK_ON(lfoI) and FLOCK_KIND(lfoI) = lfoKind
+            if FLOCK_LEAVE(lfoI) = 0 and FLOCK_FLUSH(lfoI) = 0 then lfoN = lfoN + 1
+        endif
+    next
+endfunction lfoN
+
+
+` ---------------------------------------------------------------------------------------------
+` THE SCHOOLS LESSON. see THE SCHOOLS LESSON in fish_headers_lesson. every board is 9 across and 5 down, with the
+` fish on the floor, and was checked by every swap that can be made on it: a school, or only a pop.
+` ---------------------------------------------------------------------------------------------
+
+function lessonSchoolsBoard(lsbN)
+    LESSON_FACE_KIND = LESSON_GOLD
+    ` the exam is made up. what follows for board 9 is only there if it could not be. see THE EXAM IS A NEW PUZZLE.
+    if lsbN = 9
+        lsbMade = lessonExamMake()
+        if lsbMade then exitfunction
+    endif
+    if lsbN = 1
+        ` carried right, the goldfish faces right, like the two beside it. the puffer the other way does the same.
+        lessonPut(2, 4, LESSON_GOLD, -1)
+        lessonPut(3, 4, LESSON_PUFFER, 1)
+        lessonPut(4, 4, LESSON_GOLD, 1)
+        lessonPut(5, 4, LESSON_GOLD, 1)
+        lessonPut(6, 4, LESSON_BASS, 1)
+        LESSON_CURSOR_START = lessonAt(2, 4)
+    endif
+    if lsbN = 2
+        ` two goldfish face right, with the puffer past them. the goldfish over the puffer, swapped down, keeps facing
+        ` right: a school. the goldfish past the puffer, carried across onto it, turns to face left: they only pop. the
+        ` contrast is on the board (a review, 2026-11-23: it was only said).
+        lessonPut(5, 3, LESSON_GOLD, 1)
+        lessonPut(2, 4, LESSON_BASS, 1)
+        lessonPut(3, 4, LESSON_GOLD, 1)
+        lessonPut(4, 4, LESSON_GOLD, 1)
+        lessonPut(5, 4, LESSON_PUFFER, 1)
+        lessonPut(6, 4, LESSON_GOLD, 1)
+        LESSON_CURSOR_START = lessonAt(5, 4)
+    endif
+    if lsbN = 3
+        ` the school of the board before waits out back. any goldfish carried into the group calls it. the puffer does not.
+        lessonPut(5, 3, LESSON_GOLD, 1)
+        lessonPut(3, 4, LESSON_BASS, 1)
+        lessonPut(4, 4, LESSON_GOLD, -1)
+        lessonPut(5, 4, LESSON_PUFFER, 1)
+        lessonPut(6, 4, LESSON_GOLD, -1)
+        LESSON_CURSOR_START = lessonAt(4, 4)
+    endif
+    if lsbN = 9
+        ` the test, and the exam. the top goldfish carried left, or the puffer carried right, makes a school. a goldfish
+        ` swapped down, or the floor's puffer up, only pops.
+        lessonPut(3, 3, LESSON_PUFFER, 1)
+        lessonPut(4, 3, LESSON_GOLD, 1)
+        lessonPut(2, 4, LESSON_GOLD, -1)
+        lessonPut(3, 4, LESSON_GOLD, -1)
+        lessonPut(4, 4, LESSON_PUFFER, -1)
+        lessonPut(5, 4, LESSON_BASS, -1)
+        lessonPut(6, 4, LESSON_GOLD, 1)
+    endif
+endfunction
+
+function lessonSchoolsSay()
+    if LESSON_MODE <> LESSON_TEACH
+        lessonSchoolsHint()
+        exitfunction
+    endif
+    if LESSON_MISSES = 0
+        if LESSON_STEP = 1
+            guideSay("angler.lesson.schools.s1")
+            guideThen("angler.lesson.schools.s1b")
+        endif
+        if LESSON_STEP = 2
+            guideSay("angler.lesson.schools.s2")
+        endif
+        if LESSON_STEP = 3
+            guideSay("angler.lesson.schools.s3")
+            guideThen("angler.lesson.schools.s3b")
+        endif
+    endif
+    lessonSchoolsHint()
+endfunction
+
+` after a few misses of the same board, she says what to do
+function lessonSchoolsHint()
+    if LESSON_MISSES < LESSON_HINT_AFTER then exitfunction
+    lshKey$ = "angler.lesson.schools.h1"
+    if LESSON_STEP = 2 then lshKey$ = "angler.lesson.schools.h2"
+    if LESSON_STEP = 3 then lshKey$ = "angler.lesson.schools.h3"
+    if LESSON_MODE <> LESSON_TEACH then lshKey$ = "angler.lesson.schools.h9"
+    if LESSON_MISSES = LESSON_HINT_AFTER
+        guideSay(lshKey$)
+    else
+        guideThen(lshKey$)
+    endif
+endfunction
+
+function lessonSchoolsJudge()
+    lsjOut = 0
+    if LESSON_MODE = LESSON_TEACH and LESSON_STEP = 3 then lsjOut = 1
+    if lsjOut
+        if LESSON_FLUSHED_NOW > 0
+            lessonGood("angler.lesson.schools.g3")
+            exitfunction
+        endif
+        if LESSON_SCHOOLS_NOW > 0
+            lessonMiss("angler.lesson.schools.m3grew")
+            exitfunction
+        endif
+        if LESSON_POPS_NOW > 0
+            lessonMiss("angler.lesson.schools.m3")
+        endif
+        exitfunction
+    endif
+    if LESSON_SCHOOLS_NOW > 0
+        if LESSON_MODE = LESSON_TEACH
+            if LESSON_STEP = 1
+                lessonGood("angler.lesson.schools.g1")
+            else
+                lessonGood("angler.lesson.schools.g2")
+            endif
+        else
+            lessonGood("angler.lesson.schools.g9")
+        endif
+        exitfunction
+    endif
+    if LESSON_POPS_NOW > 0
+        if LESSON_MODE = LESSON_TEACH and LESSON_STEP = 2
+            lessonMiss("angler.lesson.schools.m2")
+        else
+            lessonMiss("angler.lesson.schools.miss")
+        endif
+    endif
+endfunction
+
+` on the board out back: a school that was sent away has to be made again
+function lessonSchoolsWatch()
+    if LESSON_MODE <> LESSON_TEACH then exitfunction
+    if LESSON_STEP <> 3 then exitfunction
+    if SCHOOL_DEPART_COUNT <= LESSON_DEPART_MARK then exitfunction
+    LESSON_DEPART_MARK = SCHOOL_DEPART_COUNT
+    lswLeft = lessonFlockOf(LESSON_FACE_KIND)
+    if lswLeft > 0 then exitfunction
+    guideSay("angler.lesson.schools.left")
+    LESSON_GO_TO = 2
+    LESSON_WAIT_GUIDE = LESSON_GO_STEP
+    LESSON_WAIT_MS = game ms() + 900
+endfunction
+
+
+` ---------------------------------------------------------------------------------------------
+` WHAT IS ON A LESSON'S BOARD, counted as it is laid and after every swap
+` ---------------------------------------------------------------------------------------------
+
+function lessonCountLay()
+    LESSON_LAY_BUBBLES = lessonBubbles()
+    LESSON_LAY_RAINBOWS = lessonRainbows()
+    LESSON_LAY_WILD = RAINBOW_WILD_COUNT
+endfunction
+
+function lessonBubbles()
+    lbuN = 0
+    for lbuI = 0 to CELL_COUNT - 1
+        if CELLS(lbuI).value > 0 and BUBBLED_AT(lbuI) then lbuN = lbuN + 1
+    next
+endfunction lbuN
+
+function lessonRainbows()
+    lraN = 0
+    for lraI = 0 to CELL_COUNT - 1
+        if CELLS(lraI).value > 0 and RAINBOW_FISH(lraI) then lraN = lraN + 1
+    next
+endfunction lraN
+
+
+` ---------------------------------------------------------------------------------------------
+` THE FIVE. see THE FIVE in fish_headers_lesson. the five is pushed in (the cursor's fish is in it, and is saved in a
+` bubble) or shoved in (the fish that the cursor shoved finished it, and the cursor's own fish turns into a rainbow fish).
+` ---------------------------------------------------------------------------------------------
+
+function lessonFiveBoard(lfbN)
+    if lfbN = 9
+        lfbMade = lessonExamMake()
+        if lfbMade then exitfunction
+    endif
+    if lfbN = 1 or lfbN = 2 or lfbN = 9
+        ` the goldfish on the right carried left is in the five: a bubble. the puffer carried right shoves the goldfish
+        ` in, and stays on the floor beside it: a rainbow fish. the goldfish on top swapped down makes only four.
+        lessonPut(2, 4, LESSON_GOLD, 1)
+        lessonPut(3, 4, LESSON_GOLD, 1)
+        lessonPut(4, 4, LESSON_PUFFER, 1)
+        lessonPut(5, 4, LESSON_GOLD, -1)
+        lessonPut(6, 4, LESSON_BASS, 1)
+        lessonPut(4, 3, LESSON_GOLD, 1)
+        lessonPut(4, 2, LESSON_GOLD, -1)
+        LESSON_CURSOR_START = lessonAt(5, 4)
+        if lfbN = 2 then LESSON_CURSOR_START = lessonAt(4, 4)
+        if lfbN = 9 and (LESSON_EXAM_BUBBLES + LESSON_EXAM_RAINBOWS) mod 2 = 1 then LESSON_CURSOR_START = lessonAt(4, 4)
+    endif
+    if lfbN = 3
+        ` two bubbles with a puffer between: either one carried over touches the other, and both pop
+        lessonPut(3, 4, LESSON_GOLD, 1)
+        lessonPut(4, 4, LESSON_PUFFER, 1)
+        lessonPut(5, 4, LESSON_CAT, 1)
+        LESSON_START_FLAGS(lessonAt(3, 4)) = 2
+        LESSON_START_FLAGS(lessonAt(5, 4)) = 2
+        LESSON_CURSOR_START = lessonAt(3, 4)
+    endif
+    if lfbN = 4
+        ` two rainbow fish touch. the bass, a third, carried left touches them, and the three pop, whatever their kinds.
+        lessonPut(2, 4, LESSON_PUFFER + QB_RAINBOW_MARK, 1)
+        lessonPut(3, 4, LESSON_CAT + QB_RAINBOW_MARK, 1)
+        lessonPut(4, 4, LESSON_GOLD, 1)
+        lessonPut(5, 4, LESSON_BASS + QB_RAINBOW_MARK, 1)
+        LESSON_CURSOR_START = lessonAt(5, 4)
+    endif
+endfunction
+
+function lessonFiveSay()
+    if LESSON_MODE <> LESSON_TEACH
+        lessonFiveHint()
+        exitfunction
+    endif
+    if LESSON_MISSES = 0
+        if LESSON_STEP = 1
+            guideSay("angler.lesson.five.s1")
+            guideThen("angler.lesson.five.s1c")
+        endif
+        if LESSON_STEP = 2
+            guideSay("angler.lesson.five.s2")
+        endif
+        if LESSON_STEP = 3
+            guideSay("angler.lesson.five.s3")
+        endif
+        if LESSON_STEP = 4
+            guideSay("angler.lesson.five.s4")
+        endif
+    endif
+    lessonFiveHint()
+endfunction
+
+function lessonFiveHint()
+    if LESSON_MISSES < LESSON_HINT_AFTER then exitfunction
+    lfhKey$ = "angler.lesson.five.h1"
+    if LESSON_STEP = 2 then lfhKey$ = "angler.lesson.five.h2"
+    if LESSON_STEP = 3 then lfhKey$ = "angler.lesson.five.h3"
+    if LESSON_STEP = 4 then lfhKey$ = "angler.lesson.five.h4"
+    if LESSON_MODE <> LESSON_TEACH then lfhKey$ = "angler.lesson.five.h9"
+    if LESSON_MISSES = LESSON_HINT_AFTER
+        guideSay(lfhKey$)
+    else
+        guideThen(lfhKey$)
+    endif
+endfunction
+
+function lessonFiveJudge()
+    lfjBubbles = lessonBubbles()
+    lfjRainbows = lessonRainbows()
+    lfjBubbled = 0
+    if lfjBubbles > LESSON_LAY_BUBBLES then lfjBubbled = 1
+    lfjRained = 0
+    if lfjRainbows > LESSON_LAY_RAINBOWS then lfjRained = 1
+    lfjStep = LESSON_STEP
+    if LESSON_MODE <> LESSON_TEACH then lfjStep = 9
+
+    if lfjStep = 1
+        if lfjBubbled
+            lessonGood("angler.lesson.five.g1")
+            exitfunction
+        endif
+        if lfjRained
+            lessonMiss("angler.lesson.five.m1")
+            exitfunction
+        endif
+    endif
+    if lfjStep = 9
+        if lfjBubbled or lfjRained
+            lessonExamFive(lfjBubbled, lfjRained) `see the function: one of each, in order
+            exitfunction
+        endif
+    endif
+    if lfjStep = 2
+        if lfjRained
+            lessonGood("angler.lesson.five.g2")
+            ` every rainbow fish on the board bursts at the next five, push or pull (Chris, 2026-11-24: "important info")
+            guideThen("angler.lesson.five.g2b")
+            exitfunction
+        endif
+        if lfjBubbled
+            lessonMiss("angler.lesson.five.m2")
+            exitfunction
+        endif
+    endif
+    if lfjStep = 3
+        if lfjBubbles = 0
+            lessonGood("angler.lesson.five.g3")
+            exitfunction
+        endif
+    endif
+    if lfjStep = 4
+        if RAINBOW_WILD_COUNT > LESSON_LAY_WILD
+            lessonGood("angler.lesson.five.g4")
+            exitfunction
+        endif
+    endif
+    if LESSON_POPS_NOW > 0
+        lessonMiss("angler.lesson.five.miss")
+    endif
+endfunction
+
+
+` ---------------------------------------------------------------------------------------------
+` THE NIGHT. see THE NIGHT in fish_headers_lesson.
+` ---------------------------------------------------------------------------------------------
+
+function lessonNightBoard(lnbN)
+    if lnbN = 9
+        lnbMade = lessonExamMake()
+        LESSON_NIGHT_MOVES = 2
+        if LESSON_EXAM_TWO then LESSON_NIGHT_MOVES = 4 `the moves of both halves. see ONE BOARD, BOTH THINGS.
+        if lnbMade then exitfunction
+    endif
+    if lnbN = 1 or lnbN = 2
+        ` the night is called: five columns of two fish, a rock and a fish, in the day. a swap of the rock down onto the
+        ` fish under it is a pull (the fish that it shoves up makes three), and a swap of that fish up is a push (the fish
+        ` that it carries does). a column pops on its own, so the others stay as they were. the first board wants three
+        ` pulls, and the second three pushes. see SHE SHOWS HOW THE NIGHT IS CALLED.
+        for lnbC = 0 to 4
+            lnbKind = LESSON_GOLD
+            if lnbC mod 3 = 1 then lnbKind = LESSON_BASS
+            if lnbC mod 3 = 2 then lnbKind = LESSON_PUFFER
+            lnbX = lnbC * 2
+            lessonPut(lnbX, 1, lnbKind, 1)
+            lessonPut(lnbX, 2, lnbKind, 1)
+            lessonPut(lnbX, 3, LESSON_ROCK, 1)
+            lessonPut(lnbX, 4, lnbKind, 1)
+        next
+        LESSON_CURSOR_START = lessonAt(4, 3)
+        if lnbN = 2 then LESSON_CURSOR_START = lessonAt(4, 4)
+        exitfunction
+    endif
+    if lnbN = 3
+        ` two moves of the night. the goldfish on top swapped down makes three, and they wait. the bass the same, and
+        ` with that the night is over, and both pop.
+        lessonPut(1, 4, LESSON_GOLD, 1)
+        lessonPut(2, 4, LESSON_GOLD, 1)
+        lessonPut(3, 4, LESSON_PUFFER, 1)
+        lessonPut(3, 3, LESSON_GOLD, 1)
+        lessonPut(5, 4, LESSON_BASS, 1)
+        lessonPut(6, 4, LESSON_BASS, 1)
+        lessonPut(7, 4, LESSON_PUFFER, 1)
+        lessonPut(7, 3, LESSON_BASS, 1)
+        LESSON_NIGHT_MOVES = 2
+        LESSON_CURSOR_START = lessonAt(3, 3)
+    endif
+    if lnbN = 4 or lnbN = 9
+        ` two moves of the night. the left goldfish down makes three, and the right one down joins them, so every goldfish
+        ` pops when day breaks. the bass on the right makes a group of its own, and leaves a goldfish behind.
+        lessonPut(1, 4, LESSON_GOLD, 1)
+        lessonPut(2, 4, LESSON_GOLD, 1)
+        lessonPut(3, 4, LESSON_PUFFER, 1)
+        lessonPut(3, 3, LESSON_GOLD, 1)
+        lessonPut(4, 4, LESSON_PUFFER, 1)
+        lessonPut(4, 3, LESSON_GOLD, 1)
+        lessonPut(6, 4, LESSON_BASS, 1)
+        lessonPut(7, 4, LESSON_BASS, 1)
+        lessonPut(8, 4, LESSON_PUFFER, 1)
+        lessonPut(8, 3, LESSON_BASS, 1)
+        LESSON_NIGHT_MOVES = 2
+        LESSON_CURSOR_START = lessonAt(3, 3)
+    endif
+endfunction
+
+` qbLay has laid the board: its night, or its day
+function lessonNightLay()
+    ` while the night is called she waits beside the night clock, outlined, the way that she visits it in the first
+    ` dive, and goes back beside the board once night has fallen. see SHE SHOWS HOW THE NIGHT IS CALLED.
+    lnlAtClock = 0
+    if LESSON_TOPIC = LESSON_NIGHT and LESSON_MODE = LESSON_TEACH and LESSON_STEP <= 2 then lnlAtClock = 1
+    if lnlAtClock and GUIDE_VISITING = 0 and INFO_INDEX_TIDE >= 0
+        guideVisitBeside(INFO_INDEX_TIDE)
+    endif
+    if lnlAtClock = 0 and GUIDE_VISITING
+        guideVisitEnd()
+    endif
+    LESSON_DAWN_DUE = 0
+    LESSON_TIDE_ON = 0
+    LESSON_TIDE_SWAP = 0
+    LESSON_TIDE_SAID = 0
+    if LESSON_TOPIC = LESSON_NIGHT and LESSON_MODE = LESSON_TEACH and LESSON_STEP <= 2
+        lessonTideLay()
+        exitfunction
+    endif
+    if LESSON_NIGHT_MOVES <= 0
+        TIDE_NIGHT = 0 `a lesson that is not about the night has a day, whatever the game's has. see ONE THING AT A TIME.
+        exitfunction
+    endif
+    TIDE_NIGHT = 1
+    TIDE_NIGHT_LEFT = LESSON_NIGHT_MOVES
+    TIDE_DAWN_UNTIL = 0
+    SQUID_CELL = -1
+    SQUID_ENDING = 0
+    INK_COUNT = 0
+    tideClearBank()
+    LESSON_DAWN_DUE = 1
+    LESSON_NIGHT_SAID = 0
+endfunction
+
+function lessonNightSay()
+    if LESSON_MODE <> LESSON_TEACH
+        lessonNightHint()
+        exitfunction
+    endif
+    if LESSON_MISSES = 0
+        if LESSON_STEP = 1
+            guideSay("angler.lesson.night.call1")
+            guideThen("angler.lesson.night.call1b")
+        endif
+        if LESSON_STEP = 2
+            guideSay("angler.lesson.night.call2")
+        endif
+        if LESSON_STEP = 3
+            guideSay("angler.lesson.night.s1")
+        endif
+        if LESSON_STEP = 4
+            guideSay("angler.lesson.night.s2")
+        endif
+    endif
+    lessonNightHint()
+endfunction
+
+function lessonNightHint()
+    if LESSON_MISSES < LESSON_HINT_AFTER then exitfunction
+    lnhKey$ = "angler.lesson.night.h1"
+    if LESSON_STEP = 1 then lnhKey$ = "angler.lesson.night.pullh"
+    if LESSON_STEP = 2 then lnhKey$ = "angler.lesson.night.pushh"
+    if LESSON_STEP = 3 then lnhKey$ = "angler.lesson.night.h1"
+    if LESSON_STEP = 4 then lnhKey$ = "angler.lesson.night.h2"
+    if LESSON_MODE <> LESSON_TEACH then lnhKey$ = "angler.lesson.night.h9"
+    if LESSON_MISSES = LESSON_HINT_AFTER
+        guideSay(lnhKey$)
+    else
+        guideThen(lnhKey$)
+    endif
+endfunction
+
+` a swap at night: the first group that waits is pointed out. what day breaks on is judged by lessonNightWatch.
+function lessonNightJudge()
+    if LESSON_TIDE_ON
+        lessonTideJudge()
+        exitfunction
+    endif
+    if TIDE_NIGHT = 0 then exitfunction
+    if LESSON_NIGHT_SAID then exitfunction
+    if LESSON_MODE <> LESSON_TEACH then exitfunction
+    lnjHeld = 0
+    for lnjI = 0 to CELL_COUNT - 1
+        if TIDE_BANKED(lnjI) then lnjHeld = 1
+    next
+    if lnjHeld
+        LESSON_NIGHT_SAID = 1
+        guideSay("angler.lesson.night.held")
+    endif
+endfunction
+
+` day has broken on the board, and every group that waited has popped. was every goldfish in one?
+function lessonNightWatch()
+    if LESSON_DAWN_DUE = 0 then exitfunction
+    if TIDE_NIGHT then exitfunction
+    lnwBusy = REQUEST_COMBO_CHECK + LIVE_MOVE_ACTIVE + COMBO_PHASE + QUEUED_MOVE_NUM
+    if lnwBusy > 0 then exitfunction
+    if game ms() < TIDE_DAWN_UNTIL + LESSON_JUDGE_WAIT then exitfunction
+    LESSON_DAWN_DUE = 0
+    lnwGold = 0
+    for lnwI = 0 to CELL_COUNT - 1
+        if CELLS(lnwI).value = LESSON_GOLD then lnwGold = lnwGold + 1
+    next
+    if LESSON_MODE = LESSON_TEACH and LESSON_STEP = 3
+        ` it has to be done: a group made in the dark
+        if LESSON_NIGHT_SAID = 0
+            lessonMiss("angler.lesson.night.m1")
+            exitfunction
+        endif
+        lessonGood("angler.lesson.night.g1")
+        exitfunction
+    endif
+    if lnwGold = 0
+        if LESSON_MODE = LESSON_TEACH
+            lessonGood("angler.lesson.night.g2")
+        else
+            lessonGood("angler.lesson.night.g9")
+        endif
+        exitfunction
+    endif
+    lessonMiss("angler.lesson.night.m2")
+endfunction
+
+` a board where the night is called: its water is set the first time that it is laid, and stays where it got to when
+` it is laid again. see SHE SHOWS HOW THE NIGHT IS CALLED in fish_headers_lesson.
+function lessonTideLay()
+    LESSON_TIDE_ON = 1
+    TIDE_NIGHT = 0
+    tideClearBank()
+    if LESSON_TIDE_SET <> LESSON_STEP
+        LESSON_TIDE_SET = LESSON_STEP
+        TIDE_CYCLES = TIDE_CYCLES_TO_TURN - 1
+        ` most of the way there already, so that one pull, and then one push, finish the clock (Chris, 2026-11-23, from a
+        ` review: six of the same swap was too slow)
+        if LESSON_STEP = 1
+            TIDE_LEVEL = 1
+            TIDE_EBBED = 0
+            TIDE_FLOW = -1
+        else
+            TIDE_LEVEL = TIDE_RANGE - 1
+            TIDE_EBBED = 1
+            TIDE_FLOW = 1
+        endif
+    endif
+    tideNightMusic(0)
+endfunction
+
+` a swap on a board where the night is called. the first board is done when the water is all the way out, and the
+` second when night falls. a swap the wrong way is a miss, and the board is laid again with the water where it is.
+function lessonTideJudge()
+    if LESSON_STEP = 1 and TIDE_EBBED
+        lessonGood("angler.lesson.night.pulled")
+        exitfunction
+    endif
+    if LESSON_STEP = 2 and TIDE_NIGHT
+        lessonGood("angler.lesson.night.called")
+        guideThen("angler.lesson.night.called2")
+        exitfunction
+    endif
+    ltjWant = TIDE_SWAP_PULL
+    if LESSON_STEP = 2 then ltjWant = TIDE_SWAP_PUSH
+    if TIDE_LAST_SWAP = TIDE_SWAP_NOTHING then exitfunction
+    if TIDE_LAST_SWAP <> ltjWant
+        LESSON_TIDE_SET = 0 `the water goes back to where the board started, for the board laid again
+        if LESSON_STEP = 1
+            lessonMiss("angler.lesson.night.pullmiss")
+        else
+            lessonMiss("angler.lesson.night.pushmiss")
+        endif
+        exitfunction
+    endif
+    ` the right way: the first time, she says to watch the clock
+    if LESSON_TIDE_SAID = 0
+        LESSON_TIDE_SAID = 1
+        if LESSON_STEP = 1
+            guideSay("angler.lesson.night.pull1")
+        else
+            guideSay("angler.lesson.night.push1")
+        endif
+    endif
+endfunction
+
+` what a day that breaks on a lesson's board would change of the game's night. see THE NIGHT in fish_headers_lesson.
+function lessonKeepNight()
+    LESSON_KEEP_INK_DAY = INK_DAY
+    LESSON_KEEP_INK_POT = INK_POT
+    LESSON_KEEP_INK_WASHED = INK_LAST_WASHED
+    LESSON_KEEP_INK_CORAL = INK_CORAL_SEEN
+    LESSON_KEEP_SQUID_DUE = SQUID_DUE
+    LESSON_KEEP_SQUID_ENDING = SQUID_ENDING
+    LESSON_KEEP_SCHOOL_DAWN = SCHOOL_DAWN
+    LESSON_KEEP_HELD = TIDE_HELD_GROUPS
+    LESSON_KEEP_DAWN_RING = TIDE_DAWN_RING
+    LESSON_KEEP_BANK_ANY = TIDE_BANK_ANY
+    for lknI = 0 to 399
+        LESSON_KEEP_INK_CLEAN(lknI) = INK_CLEAN(lknI)
+        LESSON_KEEP_STAR_CLAIM(lknI) = STAR_CLAIM(lknI)
+    next
+    for lknI = 0 to 2
+        LESSON_KEEP_STAR_POP(lknI) = STAR_POP_DUE(lknI)
+    next
+    SQUID_DUE = 0
+    SQUID_ENDING = 0
+endfunction
+
+function lessonGiveNight()
+    INK_DAY = LESSON_KEEP_INK_DAY
+    INK_POT = LESSON_KEEP_INK_POT
+    INK_LAST_WASHED = LESSON_KEEP_INK_WASHED
+    INK_CORAL_SEEN = LESSON_KEEP_INK_CORAL
+    SQUID_DUE = LESSON_KEEP_SQUID_DUE
+    SQUID_ENDING = LESSON_KEEP_SQUID_ENDING
+    SCHOOL_DAWN = LESSON_KEEP_SCHOOL_DAWN
+    TIDE_HELD_GROUPS = LESSON_KEEP_HELD
+    TIDE_DAWN_RING = LESSON_KEEP_DAWN_RING
+    TIDE_BANK_ANY = LESSON_KEEP_BANK_ANY
+    for lgnI = 0 to 399
+        INK_CLEAN(lgnI) = LESSON_KEEP_INK_CLEAN(lgnI)
+        STAR_CLAIM(lgnI) = LESSON_KEEP_STAR_CLAIM(lgnI)
+    next
+    for lgnI = 0 to 2
+        STAR_POP_DUE(lgnI) = LESSON_KEEP_STAR_POP(lgnI)
+    next
+    INK_ROWS_STALE = 1
+    LESSON_DAWN_DUE = 0
+    tideNightMusic(TIDE_NIGHT)
+endfunction
+
+
+` ---------------------------------------------------------------------------------------------
+` CORAL AND HORROR CORAL. see CORAL in fish_headers_lesson. every board has the song up, left, up, walked from the
+` bass on the floor: up to the puffer, left to the bass, up to the goldfish, and a swap left pops the goldfish there.
+` ---------------------------------------------------------------------------------------------
+
+function lessonCoralBoard(lcbN)
+    lcbSong = 1
+    if LESSON_TOPIC = LESSON_CORAL and lcbN = 3 then lcbSong = 0
+    if lcbSong
+        ` a new song, unless the same board is being laid again. see SONGS ARE MADE UP in fish_headers_lesson.
+        lcbNew = 1
+        if LESSON_SONG_KEEP and LESSON_SONG_LAST > 0 then lcbNew = 0
+        if lcbNew
+            lcbMade = lessonSongMake()
+        endif
+        lessonPut(LESSON_SONG_CX(0), LESSON_SONG_CY(0), LESSON_CAT, 1)
+        lessonPut(LESSON_SONG_CX(1), LESSON_SONG_CY(1), LESSON_BASS, 1)
+        lessonPut(LESSON_SONG_CX(4), LESSON_SONG_CY(4), LESSON_GOLD, 1)
+        lessonPut(LESSON_SONG_CX(5), LESSON_SONG_CY(5), LESSON_PUFFER, 1)
+        lessonPut(LESSON_SONG_CX(6), LESSON_SONG_CY(6), LESSON_GOLD, 1)
+        lessonPut(LESSON_SONG_CX(7), LESSON_SONG_CY(7), LESSON_GOLD, 1)
+        LESSON_SONG = LESSON_SONG_LAST
+        ` the opening swap brings the catfish onto where the song starts, and the cursor with it
+        LESSON_CURSOR_START = lessonSongCell(0)
+        LESSON_SONG_START = lessonSongCell(1)
+        ` the puffer that the closing swap shoves onto the song is belly up: the song is sung with the dead
+        if LESSON_TOPIC = LESSON_HORROR and lcbN = 1
+            LESSON_START_FLAGS(lessonSongCell(5)) = 1
+        endif
+        ` horror coral is on the song already, and a clean song heals it
+        if LESSON_TOPIC = LESSON_HORROR and lcbN <> 1
+            for lcbI = 1 to 4
+                LESSON_START_CORAL(lessonSongCell(lcbI)) = 2
+            next
+        endif
+    else
+        ` two goldfish at home on coral. the third, swapped down beside them, makes a group: the two sing, and stay.
+        lessonPut(2, 4, LESSON_GOLD, 1)
+        lessonPut(3, 4, LESSON_GOLD, 1)
+        lessonPut(4, 4, LESSON_PUFFER, 1)
+        lessonPut(4, 3, LESSON_GOLD, 1)
+        lessonPut(5, 4, LESSON_BASS, 1)
+        LESSON_START_CORAL(lessonAt(2, 4)) = 1
+        LESSON_START_CORAL(lessonAt(3, 4)) = 1
+        LESSON_CURSOR_START = lessonAt(4, 3)
+    endif
+endfunction
+
+` SONGS ARE MADE UP. a new song, and the board around it, in LESSON_SONG_DIR and the rest. it says the song, as
+` coralSetSequence takes it. rnd, not a stream of the seed: a lesson depends on the player. see fish_headers_seed.
+function lessonSongMake()
+    for lsmTry = 1 to 500
+        lsmD0 = rnd(4)
+        lsmD1 = rnd(4)
+        lsmD2 = rnd(4)
+        lsmBack0 = coralTurnAround(lsmD0)
+        lsmBack1 = coralTurnAround(lsmD1)
+        lsmOk = 1
+        ` no step goes back the way the last one came, and it is not one straight line
+        if lsmD1 = lsmBack0 then lsmOk = 0
+        if lsmD2 = lsmBack1 then lsmOk = 0
+        if lsmD0 = lsmD1 and lsmD1 = lsmD2 then lsmOk = 0
+        lsmCode = ((4 + lsmD0) * 4 + lsmD1) * 4 + lsmD2
+        if lsmCode = LESSON_SONG_LAST then lsmOk = 0
+        ` the opening swap does not go the way of the first step, or its step would be one of the song's
+        lsmOpen = rnd(4)
+        if lsmOpen = lsmD0 then lsmOk = 0
+        if lsmOk
+            LESSON_SONG_DIR(0) = lsmD0
+            LESSON_SONG_DIR(1) = lsmD1
+            LESSON_SONG_DIR(2) = lsmD2
+            LESSON_SONG_OPEN = lsmOpen
+            LESSON_SONG_CLOSE = rnd(4)
+            LESSON_SONG_X = rnd(LESSON_W)
+            LESSON_SONG_Y = LESSON_SONG_TOP + rnd(5 - LESSON_SONG_TOP)
+            lsmFits = lessonSongFits()
+            if lsmFits
+                LESSON_SONG_LAST = lsmCode
+                exitfunction lsmCode
+            endif
+        endif
+    next
+    ` it always finds one long before this. but if not: up, left, up, the song of the first boards that were drawn.
+    LESSON_SONG_DIR(0) = CORAL_UP
+    LESSON_SONG_DIR(1) = CORAL_LEFT
+    LESSON_SONG_DIR(2) = CORAL_UP
+    LESSON_SONG_OPEN = CORAL_LEFT
+    LESSON_SONG_CLOSE = CORAL_LEFT
+    LESSON_SONG_X = 4
+    LESSON_SONG_Y = 4
+    lsmFits = lessonSongFits()
+    LESSON_SONG_LAST = 76
+endfunction 76
+
+` the cells of the song in LESSON_SONG_DIR and the rest, into LESSON_SONG_CX and CY. 1 if they are all on the board and
+` none of them is another.
+function lessonSongFits()
+    lsfX = LESSON_SONG_X
+    lsfY = LESSON_SONG_Y
+    LESSON_SONG_CX(1) = lsfX
+    LESSON_SONG_CY(1) = lsfY
+    for lsfN = 0 to 2
+        lsfDir = LESSON_SONG_DIR(lsfN)
+        lsfX = lsfX + coralDirX(lsfDir)
+        lsfY = lsfY + coralDirY(lsfDir)
+        LESSON_SONG_CX(lsfN + 2) = lsfX
+        LESSON_SONG_CY(lsfN + 2) = lsfY
+    next
+    ` the catfish, which the opening swap brings onto the start
+    LESSON_SONG_CX(0) = LESSON_SONG_X - coralDirX(LESSON_SONG_OPEN)
+    LESSON_SONG_CY(0) = LESSON_SONG_Y - coralDirY(LESSON_SONG_OPEN)
+    ` and past the last cell, the way that the closing swap goes: the puffer, then two goldfish
+    lsfWayX = coralDirX(LESSON_SONG_CLOSE)
+    lsfWayY = coralDirY(LESSON_SONG_CLOSE)
+    for lsfN = 1 to 3
+        LESSON_SONG_CX(4 + lsfN) = lsfX + lsfWayX * lsfN
+        LESSON_SONG_CY(4 + lsfN) = lsfY + lsfWayY * lsfN
+    next
+    lsfFits = 1
+    for lsfI = 0 to 7
+        if LESSON_SONG_CX(lsfI) < 0 or LESSON_SONG_CX(lsfI) >= LESSON_W then lsfFits = 0
+        if LESSON_SONG_CY(lsfI) < LESSON_SONG_TOP or LESSON_SONG_CY(lsfI) > 4 then lsfFits = 0
+        if lsfI > 0
+            for lsfJ = 0 to lsfI - 1
+                if LESSON_SONG_CX(lsfI) = LESSON_SONG_CX(lsfJ) and LESSON_SONG_CY(lsfI) = LESSON_SONG_CY(lsfJ) then lsfFits = 0
+            next
+        endif
+    next
+endfunction lsfFits
+
+` a cell of the song's board, by its number in LESSON_SONG_CX: 0 the catfish, 1 to 4 the song, 5 the puffer
+function lessonSongCell(lscN)
+    lscCell = lessonAt(LESSON_SONG_CX(lscN), LESSON_SONG_CY(lscN))
+endfunction lscCell
+
+` a step of a song, as a word in a list: up, down, left, right
+function lessonDirWord(ldwDir)
+    ldw$ = loc$("angler.lesson.dir.up")
+    if ldwDir = CORAL_DOWN then ldw$ = loc$("angler.lesson.dir.down")
+    if ldwDir = CORAL_LEFT then ldw$ = loc$("angler.lesson.dir.left")
+    if ldwDir = CORAL_RIGHT then ldw$ = loc$("angler.lesson.dir.right")
+endfunction ldw$
+
+` and the way that a fish is swapped, as it is said after "swap the catfish"
+function lessonWayWord(lwwDir)
+    lww$ = loc$("angler.lesson.way.up")
+    if lwwDir = CORAL_DOWN then lww$ = loc$("angler.lesson.way.down")
+    if lwwDir = CORAL_LEFT then lww$ = loc$("angler.lesson.way.left")
+    if lwwDir = CORAL_RIGHT then lww$ = loc$("angler.lesson.way.right")
+endfunction lww$
+
+` a line that says the three steps of the song
+function lessonSongWords(lswdKey$)
+    lswdA$ = lessonDirWord(LESSON_SONG_DIR(0))
+    lswdB$ = lessonDirWord(LESSON_SONG_DIR(1))
+    lswdC$ = lessonDirWord(LESSON_SONG_DIR(2))
+    lswdSay$ = loc$(lswdKey$, "a", lswdA$, "b", lswdB$, "c", lswdC$)
+endfunction lswdSay$
+
+` qbLay has laid the board: its coral, and the song
+function lessonCoralLay()
+    if LESSON_TOPIC <> LESSON_CORAL and LESSON_TOPIC <> LESSON_HORROR then exitfunction
+    for lclI = 0 to CELL_COUNT - 1
+        CORAL_CELLS(lclI) = 0
+        CORAL_SICK(lclI) = 0
+        if LESSON_START_CORAL(lclI) > 0 then CORAL_CELLS(lclI) = 1
+        if LESSON_START_CORAL(lclI) = 2 then CORAL_SICK(lclI) = 1
+    next
+    ` nobody has sung yet on a board that is laid, so the fish that start at home on coral sing in the first group
+    coralAllSung()
+    for lclI = 0 to 399
+        CORAL_SUNG(lclI) = 0
+    next
+    for lclI = 0 to CORAL_LIVE_MAX - 1
+        CORAL_SEQ_LENGTH(lclI) = 0
+    next
+    if LESSON_SONG > 0
+        coralSetSequence(0, LESSON_SONG)
+    endif
+    coralClearHint()
+    CORAL_TRAIL_COUNT = 0
+    CORAL_TRAIL_TOTAL = CORAL_TRAIL_SPOILED `the player makes the opening swap. see THE SONG IS TAUGHT A STEP AT A TIME.
+    CORAL_TRAIL_SWAP_FIRST = 0
+    CORAL_PENDING_SLOT = -1
+    LESSON_SONG_SEEN = -1
+    LESSON_SONG_NAGGED = 0
+    LESSON_SONG_SHOW_MS = game ms() + LESSON_SONG_SHOW_FIRST
+    HORROR_BELLY_CHANCE = 0
+    HORROR_SKELETON_CHANCE = 0
+    coralRecount()
+    coralRunesRefresh()
+endfunction
+
+function lessonCoralSay()
+    lcsTeach = 0
+    if LESSON_MODE = LESSON_TEACH then lcsTeach = 1
+    ` she has the cursor. see SHE SHOWS IT in fish_headers_lesson.
+    if LESSON_DEMO_ON
+        lessonDemoSay()
+        exitfunction
+    endif
+    ` she showed it, and the same board is the player's
+    if LESSON_DEMO_JUST
+        LESSON_DEMO_JUST = 0
+        guideSay("angler.lesson.coral.demo.you")
+        guideThenWords(lessonSongWords("angler.lesson.coral.watch2"))
+        exitfunction
+    endif
+    lcsKey$ = ""
+    if lcsTeach and LESSON_MISSES = 0
+        if LESSON_TOPIC = LESSON_CORAL
+            lcsKey$ = "angler.lesson.coral.s1"
+            if LESSON_STEP = 2 then lcsKey$ = "angler.lesson.coral.s3"
+            if LESSON_STEP = 3 then lcsKey$ = "angler.lesson.coral.s2"
+        else
+            lcsKey$ = "angler.lesson.horror.s1"
+            if LESSON_STEP = 2 then lcsKey$ = "angler.lesson.horror.s2"
+        endif
+    endif
+    if lcsKey$ <> ""
+        guideSay(lcsKey$)
+        ` a board with a song: the hint shows it, and the opening swap is what to do first
+        ` the first song: what the water shows, and the opening swap (her counting says the steps, as they are walked).
+        ` the second song of the lesson about coral is read alone. see THE SONG IS READ ALONE.
+        lcsQuiet = 0
+        if LESSON_TOPIC = LESSON_CORAL and LESSON_STEP = 2 then lcsQuiet = 1
+        if LESSON_SONG > 0 and lcsQuiet = 0
+            if LESSON_TOPIC = LESSON_CORAL
+                guideThen("angler.lesson.coral.watch")
+            endif
+            lcsWay$ = lessonWayWord(LESSON_SONG_OPEN)
+            guideThenWords(loc$("angler.lesson.coral.s1b", "way", lcsWay$))
+        endif
+        if LESSON_SONG <= 0
+            guideThen("angler.lesson.coral.s2b")
+        endif
+    endif
+    if LESSON_MISSES >= LESSON_HINT_AFTER
+        lcsHint$ = ""
+        if LESSON_SONG > 0 and lcsTeach = 0
+            lcsHint$ = loc$("angler.lesson.coral.h9")
+        endif
+        if LESSON_SONG > 0 and lcsTeach
+            lcsOpen$ = lessonWayWord(LESSON_SONG_OPEN)
+            lcsClose$ = lessonWayWord(LESSON_SONG_CLOSE)
+            lcsA$ = lessonDirWord(LESSON_SONG_DIR(0))
+            lcsB$ = lessonDirWord(LESSON_SONG_DIR(1))
+            lcsC$ = lessonDirWord(LESSON_SONG_DIR(2))
+            lcsHint$ = loc$("angler.lesson.coral.h1", "way", lcsOpen$, "a", lcsA$, "b", lcsB$, "c", lcsC$, "close", lcsClose$)
+        endif
+        if LESSON_SONG <= 0
+            lcsHint$ = loc$("angler.lesson.coral.h2")
+        endif
+        if LESSON_MISSES = LESSON_HINT_AFTER
+            guideSayWords(lcsHint$)
+        else
+            guideThenWords(lcsHint$)
+        endif
+    endif
+endfunction
+
+function lessonCoralJudge()
+    lcjSick = 0
+    lcjCoral = 0
+    for lcjI = 0 to CELL_COUNT - 1
+        if CORAL_CELLS(lcjI) > 0
+            lcjCoral = lcjCoral + 1
+            if CORAL_SICK(lcjI) > 0 then lcjSick = lcjSick + 1
+        endif
+    next
+    lcjStep = LESSON_STEP
+    if LESSON_MODE <> LESSON_TEACH then lcjStep = 9
+
+    if LESSON_TOPIC = LESSON_CORAL
+        if lcjStep = 3
+            if LESSON_SANG_NOW > 0
+                lessonGood("angler.lesson.coral.g2")
+                exitfunction
+            endif
+        else
+            if LESSON_CORAL_NOW
+                if lcjStep = 1
+                    lessonGood("angler.lesson.coral.g1")
+                endif
+                if lcjStep = 2
+                    lessonGood("angler.lesson.coral.g1b")
+                endif
+                if lcjStep = 9
+                    lessonGood("angler.lesson.coral.g9")
+                endif
+                exitfunction
+            endif
+        endif
+        if LESSON_POPS_NOW > 0
+            if LESSON_SONG > 0
+                lessonMissWords(lessonSongWords("angler.lesson.coral.miss"))
+            else
+                lessonMiss("angler.lesson.coral.h2")
+            endif
+        endif
+        exitfunction
+    endif
+
+    ` horror coral: the first board grows it, whatever the player does on the song. the second heals it.
+    if lcjStep = 1
+        if LESSON_HORROR_NOW
+            lessonGood("angler.lesson.horror.g1")
+            exitfunction
+        endif
+    else
+        if LESSON_CORAL_NOW and lcjSick = 0
+            if lcjStep = 2
+                lessonGood("angler.lesson.horror.g2")
+            else
+                lessonGood("angler.lesson.horror.g9")
+            endif
+            exitfunction
+        endif
+    endif
+    if LESSON_POPS_NOW > 0
+        lessonMissWords(lessonSongWords("angler.lesson.coral.miss"))
+    endif
+endfunction
+
+` THE SONG IS TAUGHT A STEP AT A TIME. on a board with a song, while nothing is going on: the song is shown going
+` along its cells, now and then, until it has been walked; a walk before the opening swap is pointed out; the opening
+` swap opens it; every step of the song is counted out loud; and a step that is not the song's lays the board again.
+` the closing swap is judged by lessonCoralJudge. she counts out loud only while she teaches.
+function lessonSongWatch()
+    if LESSON_SONG <= 0 then exitfunction
+    if LESSON_PENDING or LESSON_JUDGE_DUE then exitfunction
+    lswBusy = REQUEST_COMBO_CHECK + LIVE_MOVE_ACTIVE + COMBO_PHASE + QUEUED_MOVE_NUM
+    if lswBusy > 0 then exitfunction
+    lswTeach = 0
+    if LESSON_MODE = LESSON_TEACH then lswTeach = 1
+    ` THE SONG IS READ ALONE: the second song of the lesson about coral is not counted out, the same as the exam's
+    if LESSON_TOPIC = LESSON_CORAL and LESSON_STEP = 2 then lswTeach = 0
+
+    ` how many steps of the song have been walked since the opening swap, or -1 when nothing is open
+    lswWalked = -1
+    if CORAL_TRAIL_TOTAL < CORAL_TRAIL_SPOILED
+        lswWalked = CORAL_TRAIL_TOTAL - CORAL_TRAIL_SWAP_FIRST
+    endif
+
+    ` the hint of the song, going along its cells, until it is walked. on the exam too: reading it is the point.
+    if lswWalked <= 0 and LESSON_DEMO_ON = 0
+        if game ms() >= LESSON_SONG_SHOW_MS
+            lessonSongShow()
+            LESSON_SONG_SHOW_MS = game ms() + LESSON_SONG_SHOW_EVERY
+        endif
+    endif
+
+    if lswWalked = -1
+        ` a walk with nothing open is no song. her own walk to the catfish is not pointed out.
+        if CORAL_TRAIL_COUNT > 0 and LESSON_SONG_NAGGED = 0 and LESSON_DEMO_ON = 0
+            LESSON_SONG_NAGGED = 1
+            guideSay("angler.lesson.coral.first")
+            lswWay$ = lessonWayWord(LESSON_SONG_OPEN)
+            guideThenWords(loc$("angler.lesson.coral.s1b", "way", lswWay$))
+        endif
+        LESSON_SONG_SEEN = -1
+        exitfunction
+    endif
+    if lswWalked = LESSON_SONG_SEEN then exitfunction
+    LESSON_SONG_SEEN = lswWalked
+
+    if lswWalked = 0
+        if lswTeach
+            guideSay("angler.lesson.coral.open")
+        endif
+        exitfunction
+    endif
+
+    ` the steps so far are the song's first ones, from either end
+    lswFits = 0
+    if lswWalked <= CORAL_SEQ_LENGTH(0) and lswWalked <= CORAL_TRAIL_COUNT
+        lswFits = 1
+        lswFitsBack = 1
+        lswFirst = CORAL_TRAIL_COUNT - lswWalked
+        for lswN = 0 to lswWalked - 1
+            lswDir = CORAL_TRAIL_DIR(lswFirst + lswN)
+            lswWant = coralSeqStep(0, lswN, 0)
+            lswWantBack = coralSeqStep(0, lswN, 1)
+            if lswDir <> lswWant then lswFits = 0
+            if lswDir <> lswWantBack then lswFitsBack = 0
+        next
+        if lswFitsBack then lswFits = 1
+    endif
+    if lswFits = 0
+        lessonMiss("angler.lesson.coral.broke")
+        exitfunction
+    endif
+    if lswTeach = 0 then exitfunction
+    ` the step that was just taken, said the way that it went
+    lswStep$ = lessonDirWord(CORAL_TRAIL_DIR(CORAL_TRAIL_COUNT - 1))
+    if lswWalked = 1
+        guideSayWords(loc$("angler.lesson.coral.step1", "dir", lswStep$))
+    endif
+    if lswWalked = 2
+        guideSayWords(loc$("angler.lesson.coral.step2", "dir", lswStep$))
+    endif
+    if lswWalked >= 3
+        guideSayWords(loc$("angler.lesson.coral.step3", "dir", lswStep$))
+    endif
+endfunction
+
+` the song is shown going along its cells, from where it starts: the hint of coral, laid there, and not somewhere
+` at random, bright and with its trail, the way that "show time" draws it, so that it is seen. see THE HINTS and
+` LISTEN in fish_headers.
+function lessonSongShow()
+    if LESSON_SONG_START < 0 then exitfunction
+    lssLength = CORAL_SEQ_LENGTH(0)
+    if lssLength <= 0 then exitfunction
+    coralClearHint()
+    lssX = LESSON_SONG_START mod CELL_COLUMN_COUNT
+    lssY = LESSON_SONG_START / CELL_COLUMN_COUNT
+    CORAL_HINT_X(0) = lssX
+    CORAL_HINT_Y(0) = lssY
+    for lssN = 0 to lssLength - 1
+        lssDir = coralSeqStep(0, lssN, 0)
+        lssX = lssX + coralDirX(lssDir)
+        lssY = lssY + coralDirY(lssDir)
+        CORAL_HINT_X(lssN + 1) = lssX
+        CORAL_HINT_Y(lssN + 1) = lssY
+    next
+    CORAL_HINT_COUNT = lssLength + 1
+    CORAL_HINT_SLOT = 0
+    CORAL_HINT_START_MS = game ms()
+    CORAL_HINT_TRAIL_ON = 1
+    CORAL_HINT_AS_LISTEN = 1
+    lssTint = rgb(255, 205, 195)
+    lssBubbles = CORAL_HINT_BUBBLES + CORAL_LISTEN_BUBBLES
+    spawnBubbles(getCellX(CORAL_HINT_X(0)), getCellY(CORAL_HINT_Y(0)), CELL_SIZE / 4, lssBubbles, 0, lssTint)
+    spawnBubbles(getCellX(lssX), getCellY(lssY), CELL_SIZE / 4, lssBubbles, lssLength * CORAL_HINT_STEP_MS, lssTint)
+endfunction
+
+` SHE SHOWS IT. the way-out key, while she offers: yes. a board that was played on is laid again first, and she takes
+` the cursor once it is.
+function lessonShowMe()
+    lsmCan = lessonShowCan()
+    if lsmCan = 0 then exitfunction
+    if LESSON_WAIT_GUIDE > 0 then exitfunction
+    if LESSON_PENDING or LESSON_JUDGE_DUE then exitfunction
+    ldaBusy = REQUEST_COMBO_CHECK + LIVE_MOVE_ACTIVE + COMBO_PHASE + QUEUED_MOVE_NUM
+    if ldaBusy > 0 then exitfunction
+    LESSON_ASK_ON = 0
+    LESSON_SONG_KEEP = 1
+    LESSON_TIDE_SET = 0 `the water starts over, for her to call the night from the start
+    if LESSON_LAY_SWAPS > 0 or LESSON_TIDE_ON
+        LESSON_DEMO_WANT = 1
+        lessonRelay()
+        exitfunction
+    endif
+    lessonDemoStart()
+    lessonDemoSay()
+endfunction
+
+` 1 while she can show the board that is up: a board that she teaches, while she is not showing it already
+function lessonShowCan()
+    if LESSON_ON = 0 or QB_PHASE <> 2 then exitfunction 0
+    if LESSON_MODE <> LESSON_TEACH then exitfunction 0
+    if LESSON_DEMO_ON or LESSON_DEMO_WANT then exitfunction 0
+    if LESSON_LEAVE_DUE or LESSON_PASSED then exitfunction 0
+    if LESSON_TOPIC = LESSON_CORAL or LESSON_TOPIC = LESSON_HORROR
+        if LESSON_SONG <= 0 then exitfunction 0
+    endif
+endfunction 1
+
+` what she says as she takes the cursor
+function lessonDemoSay()
+    ` a board she shows first: its own line, while she plays it. see A CHAPTER.
+    if LESSON_DEMO_AUTO
+        guideSay(lessonIntroKey())
+        exitfunction
+    endif
+    if LESSON_TOPIC = LESSON_CORAL or LESSON_TOPIC = LESSON_HORROR
+        guideSay("angler.lesson.coral.demo.go")
+    else
+        guideSay("angler.lesson.demo.go")
+    endif
+endfunction
+
+` her moves for a board that is not a song: the cursor walks to the cell, and swaps from it. x and y are on the layout,
+` and the cursor goes with the fish that it swaps. see SHE SHOWS IT.
+function lessonDemoSwap(ldswX, ldswY, ldswDX, ldswDY)
+    if LESSON_MIRROR
+        ldswX = LESSON_W - 1 - ldswX
+        ldswDX = 0 - ldswDX
+    endif
+    if LESSON_DEMO_FIRST < 0 then LESSON_DEMO_FIRST = lessonAt(ldswX, ldswY)
+    lessonDemoWalk(ldswX, ldswY)
+    lessonDemoAdd(ldswDX, ldswDY, 1)
+    LESSON_DEMO_AT_X = LESSON_DEMO_AT_X + ldswDX
+    LESSON_DEMO_AT_Y = LESSON_DEMO_AT_Y + ldswDY
+endfunction
+
+function lessonDemoWalk(ldwX, ldwY)
+    ldwToY = ldwY + LESSON_H - 5
+    while LESSON_DEMO_AT_X <> ldwX
+        ldwStep = 1
+        if ldwX < LESSON_DEMO_AT_X then ldwStep = -1
+        lessonDemoAdd(ldwStep, 0, 0)
+        LESSON_DEMO_AT_X = LESSON_DEMO_AT_X + ldwStep
+    endwhile
+    while LESSON_DEMO_AT_Y <> ldwToY
+        ldwStep = 1
+        if ldwToY < LESSON_DEMO_AT_Y then ldwStep = -1
+        lessonDemoAdd(0, ldwStep, 0)
+        LESSON_DEMO_AT_Y = LESSON_DEMO_AT_Y + ldwStep
+    endwhile
+endfunction
+
+` every board that she teaches, but a song: what she does on it. these are the moves that fish_tests_lesson plays.
+function lessonDemoPlan()
+    LESSON_DEMO_AT_X = SELECTION_POS.x
+    LESSON_DEMO_AT_Y = SELECTION_POS.y
+    ldpS = LESSON_STEP
+    if LESSON_TOPIC = LESSON_SCHOOLS
+        if ldpS = 1 then lessonDemoSwap(2, 4, 1, 0)
+        if ldpS = 2 then lessonDemoSwap(5, 4, 0, -1)
+        if ldpS = 3 then lessonDemoSwap(4, 4, 1, 0)
+    endif
+    if LESSON_TOPIC = LESSON_FIVE
+        if ldpS = 1 then lessonDemoSwap(5, 4, -1, 0)
+        if ldpS = 2 then lessonDemoSwap(4, 4, 1, 0)
+        if ldpS = 3 then lessonDemoSwap(3, 4, 1, 0)
+        if ldpS = 4 then lessonDemoSwap(5, 4, -1, 0)
+    endif
+    if LESSON_TOPIC = LESSON_NIGHT
+        ` a pull: a rock down onto the fish under it. a push: the fish under a rock, up.
+        if ldpS = 1 then lessonDemoSwap(0, 3, 0, 1)
+        if ldpS = 2 then lessonDemoSwap(0, 4, 0, -1)
+        if ldpS = 3
+            lessonDemoSwap(3, 3, 0, 1)
+            lessonDemoSwap(7, 3, 0, 1)
+        endif
+        if ldpS = 4
+            lessonDemoSwap(3, 3, 0, 1)
+            lessonDemoSwap(4, 3, 0, 1)
+        endif
+    endif
+    if LESSON_TOPIC = LESSON_EXTINCT
+        if ldpS = 1 then lessonDemoSwap(4, 4, 0, -1)
+        if ldpS = 2
+            ` the far goldfish over first, then all four together
+            lessonDemoSwap(6, 4, -1, 0)
+            lessonDemoSwap(3, 4, 0, -1)
+        endif
+        if ldpS = 3
+            ` out onto the rung, and the swap right that flips
+            if LESSON_DEMO_FIRST < 0 then LESSON_DEMO_FIRST = lessonAt(0, 4)
+            lessonDemoWalk(0, 4)
+            lessonDemoAdd(-1, 0, 0)
+            lessonDemoAdd(1, 0, 1)
+        endif
+    endif
+    if LESSON_TOPIC = LESSON_CROOKED
+        if ldpS = 1 then lessonDemoSwap(5, 4, -1, 0)
+        if ldpS = 2 then lessonDemoSwap(4, 4, -1, 0)
+    endif
+endfunction
+
+` her moves: to the catfish, across and then up or down, the opening swap, the three steps, and the closing swap
+function lessonDemoStart()
+    LESSON_DEMO_ON = 1
+    LESSON_DEMO_PUSH_MS = -1
+    LESSON_ASK_ON = 0
+    LESSON_DEMO_N = 0
+    LESSON_DEMO_COUNT = 0
+    QUEUED_MOVE_NUM = 0
+    QUEUED_MOVE_TAIL = 0
+    coralClearHint()
+    if LESSON_TOPIC <> LESSON_CORAL and LESSON_TOPIC <> LESSON_HORROR
+        lessonDemoPlan()
+        LESSON_DEMO_MS = game ms() + LESSON_DEMO_GAP
+        exitfunction
+    endif
+    ldsX = SELECTION_POS.x
+    ldsY = SELECTION_POS.y
+    ldsToX = LESSON_SONG_CX(0)
+    ldsToY = LESSON_SONG_CY(0) + LESSON_H - 5
+    while ldsX <> ldsToX
+        ldsStep = 1
+        if ldsToX < ldsX then ldsStep = -1
+        lessonDemoAdd(ldsStep, 0, 0)
+        ldsX = ldsX + ldsStep
+    endwhile
+    while ldsY <> ldsToY
+        ldsStep = 1
+        if ldsToY < ldsY then ldsStep = -1
+        lessonDemoAdd(0, ldsStep, 0)
+        ldsY = ldsY + ldsStep
+    endwhile
+    ldsOpenX = coralDirX(LESSON_SONG_OPEN)
+    ldsOpenY = coralDirY(LESSON_SONG_OPEN)
+    lessonDemoAdd(ldsOpenX, ldsOpenY, 1)
+    for ldsN = 0 to 2
+        ldsDir = LESSON_SONG_DIR(ldsN)
+        ldsDX = coralDirX(ldsDir)
+        ldsDY = coralDirY(ldsDir)
+        lessonDemoAdd(ldsDX, ldsDY, 0)
+    next
+    ldsCloseX = coralDirX(LESSON_SONG_CLOSE)
+    ldsCloseY = coralDirY(LESSON_SONG_CLOSE)
+    lessonDemoAdd(ldsCloseX, ldsCloseY, 1)
+    LESSON_DEMO_MS = game ms() + LESSON_DEMO_GAP
+endfunction
+
+function lessonDemoAdd(ldadX, ldadY, ldadSwap)
+    if LESSON_DEMO_COUNT >= 24 then exitfunction
+    LESSON_DEMO_DX(LESSON_DEMO_COUNT) = ldadX
+    LESSON_DEMO_DY(LESSON_DEMO_COUNT) = ldadY
+    LESSON_DEMO_SWAP(LESSON_DEMO_COUNT) = ldadSwap
+    LESSON_DEMO_COUNT = LESSON_DEMO_COUNT + 1
+endfunction
+
+` her next move, once the board is still and she has stopped talking, and LESSON_DEMO_GAP after that. lessonFrame
+` comes here.
+function lessonDemoStep()
+    if LESSON_DEMO_ON = 0 then exitfunction
+    if LESSON_DEMO_N >= LESSON_DEMO_COUNT then exitfunction
+    if LESSON_PENDING or LESSON_JUDGE_DUE then exitfunction
+    if LESSON_WAIT_GUIDE > 0 then exitfunction
+    ldstBusy = REQUEST_COMBO_CHECK + LIVE_MOVE_ACTIVE + COMBO_PHASE + QUEUED_MOVE_NUM
+    if ldstBusy > 0 then exitfunction
+    ` she moves once her words are out, and LESSON_DEMO_GAP after, not after the time that she leaves them up to be read
+    if ANGLER_SPEAKING + GUIDE_QUEUED > 0
+        LESSON_DEMO_MS = game ms() + LESSON_DEMO_GAP
+        exitfunction
+    endif
+    if game ms() < LESSON_DEMO_MS then exitfunction
+    demoQueue(LESSON_DEMO_DX(LESSON_DEMO_N), LESSON_DEMO_DY(LESSON_DEMO_N), LESSON_DEMO_SWAP(LESSON_DEMO_N))
+    ` she shoves it along with her nose. see frame_guide.
+    LESSON_DEMO_PUSH_MS = game ms()
+    LESSON_DEMO_PUSH_DX = LESSON_DEMO_DX(LESSON_DEMO_N)
+    LESSON_DEMO_PUSH_DY = LESSON_DEMO_DY(LESSON_DEMO_N)
+    if LESSON_DEMO_PUSH_DX < 0 then LESSON_DEMO_FACE_LEFT = 1
+    if LESSON_DEMO_PUSH_DX > 0 then LESSON_DEMO_FACE_LEFT = 0
+    LESSON_DEMO_N = LESSON_DEMO_N + 1
+    LESSON_DEMO_MS = game ms() + LESSON_DEMO_GAP
+endfunction
+
+function lessonKeepCoral()
+    for lkcI = 0 to CORAL_LIVE_MAX - 1
+        LESSON_KEEP_SEQ_LENGTH(lkcI) = CORAL_SEQ_LENGTH(lkcI)
+        LESSON_KEEP_SEQ_CODE(lkcI) = CORAL_SEQ_CODE(lkcI)
+    next
+    for lkcI = 0 to 63
+        LESSON_KEEP_SEQ_STEPS(lkcI) = CORAL_SEQ_STEPS(lkcI)
+    next
+    for lkcI = 0 to CORAL_USED_MAX - 1
+        LESSON_KEEP_CORAL_USED(lkcI) = CORAL_USED(lkcI)
+        LESSON_KEEP_RUNE_SHAKE(lkcI) = CORAL_RUNE_SHAKE_MS(lkcI)
+    next
+    for lkcI = 0 to 399
+        LESSON_KEEP_SUNG(lkcI) = CORAL_SUNG(lkcI)
+    next
+    LESSON_KEEP_CORAL_MADE = CORAL_MADE
+    LESSON_KEEP_CORAL_USED_N = CORAL_USED_COUNT
+    LESSON_KEEP_CORAL_CASTS = CORAL_CASTS
+    LESSON_KEEP_RUNE_NEW_MS = CORAL_RUNE_NEW_MS
+    LESSON_KEEP_MODS = GAME_MODS
+    LESSON_KEEP_HORROR_BELLY = HORROR_BELLY_CHANCE
+    LESSON_KEEP_HORROR_BONES = HORROR_SKELETON_CHANCE
+endfunction
+
+function lessonGiveCoral()
+    for lgcI = 0 to CORAL_LIVE_MAX - 1
+        CORAL_SEQ_LENGTH(lgcI) = LESSON_KEEP_SEQ_LENGTH(lgcI)
+        CORAL_SEQ_CODE(lgcI) = LESSON_KEEP_SEQ_CODE(lgcI)
+    next
+    for lgcI = 0 to 63
+        CORAL_SEQ_STEPS(lgcI) = LESSON_KEEP_SEQ_STEPS(lgcI)
+    next
+    for lgcI = 0 to CORAL_USED_MAX - 1
+        CORAL_USED(lgcI) = LESSON_KEEP_CORAL_USED(lgcI)
+        CORAL_RUNE_SHAKE_MS(lgcI) = LESSON_KEEP_RUNE_SHAKE(lgcI)
+    next
+    for lgcI = 0 to 399
+        CORAL_SUNG(lgcI) = LESSON_KEEP_SUNG(lgcI)
+        CORAL_SING_DUE(lgcI) = 0
+    next
+    CORAL_MADE = LESSON_KEEP_CORAL_MADE
+    CORAL_USED_COUNT = LESSON_KEEP_CORAL_USED_N
+    CORAL_CASTS = LESSON_KEEP_CORAL_CASTS
+    CORAL_RUNE_NEW_MS = LESSON_KEEP_RUNE_NEW_MS
+    GAME_MODS = LESSON_KEEP_MODS
+    HORROR_BELLY_CHANCE = LESSON_KEEP_HORROR_BELLY
+    HORROR_SKELETON_CHANCE = LESSON_KEEP_HORROR_BONES
+    CORAL_TRAIL_COUNT = 0
+    CORAL_TRAIL_TOTAL = 0
+    CORAL_PENDING_SLOT = -1
+    coralClearHint()
+    coralRecount()
+    coralRunesRefresh()
+endfunction
+
+
+` ---------------------------------------------------------------------------------------------
+` EXTINCTION. see EXTINCTION in fish_headers_lesson.
+` ---------------------------------------------------------------------------------------------
+
+function lessonExtinctBoard(lebN)
+    if lebN = 9
+        lebMade = lessonExamMake()
+        if lebMade then exitfunction
+    endif
+    if lebN = 1
+        ` the puffer swapped up lets the goldfish over it down, and all four of them pop: there is no goldfish left
+        lessonPut(1, 4, LESSON_BASS, 1)
+        lessonPut(2, 4, LESSON_GOLD, 1)
+        lessonPut(3, 4, LESSON_GOLD, 1)
+        lessonPut(4, 4, LESSON_PUFFER, 1)
+        lessonPut(5, 4, LESSON_GOLD, 1)
+        lessonPut(6, 4, LESSON_BASS, 1)
+        lessonPut(4, 3, LESSON_GOLD, 1)
+        LESSON_CURSOR_START = lessonAt(4, 4)
+    endif
+    if lebN = 2
+        ` another kind (Chris, 2026-11-24: "make multiple kinds extinct, not redo a board for gold fish twice"): the
+        ` seahorses. one stands apart, beyond a goldfish. the puffer swapped up pops three, and leaves it, and more
+        ` fall in. the seahorse carried left first, beside the others, pops nothing; then the puffer swapped up takes
+        ` all four.
+        lessonPut(1, 4, LESSON_GOLD, 1)
+        lessonPut(2, 4, LESSON_BASS, 1)
+        lessonPut(3, 4, LESSON_PUFFER, 1)
+        lessonPut(4, 4, LESSON_BASS, 1)
+        lessonPut(5, 4, LESSON_GOLD, 1)
+        lessonPut(6, 4, LESSON_BASS, 1)
+        lessonPut(7, 4, LESSON_GOLD, 1)
+        lessonPut(3, 3, LESSON_BASS, 1)
+        LESSON_CURSOR_START = lessonAt(3, 4)
+    endif
+    if lebN = 9
+        ` the exam's board, when none could be made up: the same, with goldfish
+        lessonPut(1, 4, LESSON_BASS, 1)
+        lessonPut(2, 4, LESSON_GOLD, 1)
+        lessonPut(3, 4, LESSON_PUFFER, 1)
+        lessonPut(4, 4, LESSON_GOLD, 1)
+        lessonPut(5, 4, LESSON_BASS, 1)
+        lessonPut(6, 4, LESSON_GOLD, 1)
+        lessonPut(7, 4, LESSON_BASS, 1)
+        lessonPut(3, 3, LESSON_GOLD, 1)
+        LESSON_CURSOR_START = lessonAt(3, 4)
+    endif
+    if lebN = 3
+        ` the floor, from the first column, beside the bottom rung. the flip turns all of it into goldfish. the two
+        ` kinds that went are up the ladder, so the floor is of the others.
+        lessonPut(0, 4, LESSON_CAT, 1)
+        lessonPut(1, 4, LESSON_PUFFER, 1)
+        lessonPut(2, 4, LESSON_CAT, 1)
+        lessonPut(3, 4, LESSON_PUFFER, 1)
+        lessonPut(4, 4, LESSON_CAT, 1)
+        lessonPut(5, 4, LESSON_PUFFER, 1)
+        LESSON_CURSOR_START = lessonAt(0, 4)
+    endif
+endfunction
+
+` qbLay has laid the board. the first board, and the test, start with an empty ladder. the second keeps the goldfish
+` that the first sent up, or puts one there.
+function lessonExtinctLay()
+    if LESSON_TOPIC <> LESSON_EXTINCT then exitfunction
+    LESSON_EXTINCT_NOW = 0
+    LESSON_FLIPPED = 0
+    lelKeep = 0
+    if LESSON_STEP = 3 and LESSON_MODE = LESSON_TEACH then lelKeep = 1
+    for lelR = 0 to EXTINCT_RUNGS - 1
+        EXTINCT_RUNG(lelR) = 0
+    next
+    if lelKeep
+        ` the goldfish of the first board, and the seahorses of the second
+        EXTINCT_RUNG(0) = LESSON_GOLD
+        EXTINCT_BORN_MS(0) = game ms()
+        EXTINCT_DRAWN_Y#(0) = getCellY(extinctRungRow(0))
+        if EXTINCT_RUNGS > 1
+            EXTINCT_RUNG(1) = LESSON_BASS
+            EXTINCT_BORN_MS(1) = game ms()
+            EXTINCT_DRAWN_Y#(1) = getCellY(extinctRungRow(1))
+        endif
+    endif
+    for lelK = 0 to 15
+        EXTINCT_SEED_KIND(lelK) = 0
+    next
+    EXTINCT_CURSOR_OUT = 0
+    EXTINCT_QUIET = 0
+    extinctRecount()
+endfunction
+
+function lessonExtinctSay()
+    lesKey$ = ""
+    if LESSON_MODE = LESSON_TEACH and LESSON_MISSES = 0
+        lesKey$ = "angler.lesson.extinct.s1"
+        if LESSON_STEP = 2 then lesKey$ = "angler.lesson.extinct.s1c" `"Again." the twist is the miss's to say.
+        if LESSON_STEP = 3 then lesKey$ = "angler.lesson.extinct.s2"
+    endif
+    if lesKey$ <> ""
+        guideSay(lesKey$)
+    endif
+    if LESSON_MISSES >= LESSON_HINT_AFTER
+        lesHint$ = "angler.lesson.extinct.h1"
+        if LESSON_STEP = 2 and LESSON_MODE = LESSON_TEACH then lesHint$ = "angler.lesson.extinct.h1b"
+        if LESSON_STEP = 3 and LESSON_MODE = LESSON_TEACH then lesHint$ = "angler.lesson.extinct.h2"
+        if LESSON_MODE <> LESSON_TEACH then lesHint$ = "angler.lesson.extinct.h9"
+        if LESSON_MISSES = LESSON_HINT_AFTER
+            guideSay(lesHint$)
+        else
+            guideThen(lesHint$)
+        endif
+    endif
+endfunction
+
+function lessonExtinctJudge()
+    if LESSON_MODE = LESSON_TEACH and LESSON_STEP = 3 then exitfunction `the flip is not a swap. lessonExtinctWatch sees it.
+    if LESSON_EXTINCT_NOW > 0
+        if LESSON_MODE = LESSON_TEACH and LESSON_STEP = 2
+            lessonGood("angler.lesson.extinct.g1b")
+            exitfunction
+        endif
+        if LESSON_MODE = LESSON_TEACH
+            lessonGood("angler.lesson.extinct.g1")
+        else
+            lessonGood("angler.lesson.extinct.g9")
+        endif
+        exitfunction
+    endif
+    if LESSON_POPS_NOW > 0
+        if LESSON_MODE = LESSON_TEACH and LESSON_STEP = 2
+            lessonMiss("angler.lesson.extinct.s1b")
+        else
+            lessonMiss("angler.lesson.extinct.miss")
+        endif
+        exitfunction
+    endif
+    if LESSON_POPS_NOW = 0
+        exitfunction `a swap that pops nothing is made, on a lesson's board too, and judged by nothing
+    endif
+endfunction
+
+` the second board: the rung has been used, its fish have popped, and the board is still
+function lessonExtinctWatch()
+    if LESSON_MODE <> LESSON_TEACH then exitfunction
+    if LESSON_STEP <> 3 then exitfunction
+    ` the goldfish have gone from the bottom rung. it is not empty after: the seahorses above it slide down. see WHEN A
+    ` RUNG IS USED in fish_headers_extinct.
+    if EXTINCT_RUNG(0) <> LESSON_GOLD then LESSON_FLIPPED = 1
+    if LESSON_FLIPPED = 0 then exitfunction
+    lewBusy = REQUEST_COMBO_CHECK + LIVE_MOVE_ACTIVE + COMBO_PHASE + QUEUED_MOVE_NUM
+    if lewBusy > 0 then exitfunction
+    if EXTINCT_SPIN_MS >= 0 or EXTINCT_POP_AT >= 0 or EXTINCT_SEED_MS >= 0 then exitfunction
+    if EXTINCT_ACT_MS >= 0 then exitfunction
+    LESSON_FLIPPED = 0
+    lessonGood("angler.lesson.extinct.g2")
+endfunction
+
+function lessonKeepExtinct()
+    for lkeI = 0 to EXTINCT_RUNGS - 1
+        LESSON_KEEP_RUNG(lkeI) = EXTINCT_RUNG(lkeI)
+        LESSON_KEEP_RUNG_BORN(lkeI) = EXTINCT_BORN_MS(lkeI)
+        LESSON_KEEP_RUNG_Y#(lkeI) = EXTINCT_DRAWN_Y#(lkeI)
+    next
+    for lkeI = 0 to 15
+        LESSON_KEEP_EX_OUT(lkeI) = EXTINCT_OUT(lkeI)
+        LESSON_KEEP_EX_SEED(lkeI) = EXTINCT_SEED_KIND(lkeI)
+    next
+    LESSON_KEEP_EX_OUT_N = EXTINCT_OUT_COUNT
+    LESSON_KEEP_EX_SEED_MS = EXTINCT_SEED_MS
+    LESSON_KEEP_EX_SEED_N = EXTINCT_SEED_COUNT
+    LESSON_KEEP_EX_SEED_TO = EXTINCT_SEED_KIND_TO
+    LESSON_KEEP_EX_QUIET = EXTINCT_QUIET
+endfunction
+
+function lessonGiveExtinct()
+    for lgeI = 0 to EXTINCT_RUNGS - 1
+        EXTINCT_RUNG(lgeI) = LESSON_KEEP_RUNG(lgeI)
+        EXTINCT_BORN_MS(lgeI) = LESSON_KEEP_RUNG_BORN(lgeI)
+        EXTINCT_DRAWN_Y#(lgeI) = LESSON_KEEP_RUNG_Y#(lgeI)
+    next
+    for lgeI = 0 to 15
+        EXTINCT_OUT(lgeI) = LESSON_KEEP_EX_OUT(lgeI)
+        EXTINCT_SEED_KIND(lgeI) = LESSON_KEEP_EX_SEED(lgeI)
+    next
+    EXTINCT_OUT_COUNT = LESSON_KEEP_EX_OUT_N
+    EXTINCT_SEED_MS = LESSON_KEEP_EX_SEED_MS
+    EXTINCT_SEED_COUNT = LESSON_KEEP_EX_SEED_N
+    EXTINCT_SEED_KIND_TO = LESSON_KEEP_EX_SEED_TO
+    EXTINCT_QUIET = LESSON_KEEP_EX_QUIET
+    EXTINCT_CURSOR_OUT = 0
+    EXTINCT_ACT_MS = -1
+    EXTINCT_SPIN_MS = -1
+    EXTINCT_POP_AT = -1
+    extinctRecount()
+endfunction
+
+
+` ---------------------------------------------------------------------------------------------
+` THE CROOKED BAR. see THE CROOKED BAR in fish_headers_lesson.
+` ---------------------------------------------------------------------------------------------
+
+function lessonCrookedBoard(lcrN)
+    if lcrN = 9
+        lcrMade = lessonExamMake()
+        if lcrMade then exitfunction
+    endif
+    ` the first board: two goldfish corner to corner, and one on the floor that finishes three of them, which does
+    ` nothing. corners are not touching (a review, 2026-11-23: it was only said).
+    if lcrN = 1
+        lessonPut(2, 2, LESSON_GOLD, 1)
+        lessonPut(3, 3, LESSON_GOLD, 1)
+        lessonPut(4, 4, LESSON_CAT, 1)
+        lessonPut(5, 4, LESSON_GOLD, 1)
+        LESSON_CURSOR_START = lessonAt(5, 4)
+        exitfunction
+    endif
+    ` three goldfish corner to corner, from the top left, one short. the goldfish on the floor carried left finishes
+    ` the line, and the bass that it shoves lands beside one other, so nothing else pops: the line is all that the swap
+    ` does (it used to pop three bass as well, and the line went unseen).
+    lessonPut(0, 1, LESSON_GOLD, 1)
+    lessonPut(1, 1, LESSON_PUFFER, 1)
+    lessonPut(0, 2, LESSON_PUFFER, 1)
+    lessonPut(1, 2, LESSON_GOLD, 1)
+    lessonPut(2, 2, LESSON_CAT, 1)
+    lessonPut(0, 3, LESSON_CAT, 1)
+    lessonPut(1, 3, LESSON_PUFFER, 1)
+    lessonPut(2, 3, LESSON_GOLD, 1)
+    lessonPut(3, 3, LESSON_PUFFER, 1)
+    lessonPut(0, 4, LESSON_PUFFER, 1)
+    lessonPut(1, 4, LESSON_CAT, 1)
+    lessonPut(2, 4, LESSON_PUFFER, 1)
+    lessonPut(3, 4, LESSON_BASS, 1)
+    lessonPut(4, 4, LESSON_GOLD, 1)
+    lessonPut(5, 4, LESSON_BASS, 1)
+    lessonPut(6, 4, LESSON_CAT, 1)
+    lessonPut(7, 4, LESSON_CAT, 1)
+    lessonPut(8, 4, LESSON_PUFFER, 1)
+    LESSON_CURSOR_START = lessonAt(4, 4)
+    if lcrN = 9 then LESSON_CURSOR_START = lessonAt(7, 4)
+endfunction
+
+` 1 when three of a kind are in a line, corner to corner, somewhere on the board
+function lessonDiagThree(ldtKind)
+    for ldtI = 0 to CELL_COUNT - 1
+        if CELLS(ldtI).value = ldtKind
+            ldtX = ldtI mod CELL_COLUMN_COUNT
+            ldtY = ldtI / CELL_COLUMN_COUNT
+            if ldtX + 2 < CELL_COLUMN_COUNT and ldtY + 2 < CELL_ROW_COUNT
+                if CELLS(ldtI + CELL_COLUMN_COUNT + 1).value = ldtKind and CELLS(ldtI + CELL_COLUMN_COUNT * 2 + 2).value = ldtKind then exitfunction 1
+            endif
+            if ldtX - 2 >= 0 and ldtY + 2 < CELL_ROW_COUNT
+                if CELLS(ldtI + CELL_COLUMN_COUNT - 1).value = ldtKind and CELLS(ldtI + CELL_COLUMN_COUNT * 2 - 2).value = ldtKind then exitfunction 1
+            endif
+        endif
+    next
+endfunction 0
+
+function lessonCrookedLay()
+    if LESSON_TOPIC <> LESSON_CROOKED then exitfunction
+    for lcrlI = 0 to 399
+        DIAGONAL_PAID(lcrlI) = 0
+    next
+endfunction
+
+function lessonCrookedSay()
+    if LESSON_MISSES = 0 and LESSON_MODE = LESSON_TEACH
+        if LESSON_STEP = 1
+            guideSay("angler.lesson.crooked.s0")
+        else
+            guideSay("angler.lesson.crooked.s1b")
+        endif
+    endif
+    if LESSON_MISSES >= LESSON_HINT_AFTER
+        lcsHintKey$ = "angler.lesson.crooked.h1"
+        if LESSON_STEP = 1 then lcsHintKey$ = "angler.lesson.crooked.h0"
+        if LESSON_MODE <> LESSON_TEACH then lcsHintKey$ = "angler.lesson.crooked.h9"
+        if LESSON_MISSES = LESSON_HINT_AFTER
+            guideSay(lcsHintKey$)
+        else
+            guideThen(lcsHintKey$)
+        endif
+    endif
+endfunction
+
+function lessonCrookedJudge()
+    ` the first board: three corner to corner, and nothing happens
+    if LESSON_MODE = LESSON_TEACH and LESSON_STEP = 1
+        lcjThree = lessonDiagThree(LESSON_GOLD)
+        if lcjThree and LESSON_POPS_NOW = 0
+            lessonGood("angler.lesson.crooked.g0")
+        else
+            lessonMiss("angler.lesson.crooked.miss0")
+        endif
+        exitfunction
+    endif
+    if LESSON_DIAG_NOW
+        if LESSON_MODE = LESSON_TEACH
+            lessonGood("angler.lesson.crooked.g1")
+            guideThen("angler.lesson.crooked.g1b")
+        else
+            lessonGood("angler.lesson.crooked.g9")
+        endif
+        exitfunction
+    endif
+    if LESSON_POPS_NOW > 0
+        lessonMiss("angler.lesson.crooked.miss")
+    endif
+endfunction

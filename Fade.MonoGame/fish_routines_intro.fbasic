@@ -292,6 +292,8 @@ run_first_dive_intro:
     if TUTORIAL_STAGE <> 1 then return
 
     gosub guide_enter
+    rfdCut = tutorialCut() `the game was quit from the pause menu. see THE PAUSE in fish_headers_guide.
+    if rfdCut then return
 
     ` the fish come in as the angler says so
     guideSay(lockey$("intro.ang.fish2"))
@@ -393,10 +395,19 @@ tutorial_advance:
         return
     endif
 
+    ` the confirm button is the swap button on a little board, so the skip hint is only up between two of them. see
+    ` THE SKIP HINT in fish_headers_guide.
+    GUIDE_SKIP_CAN = 0
+
     ` the main loop only comes here while info mode is closed
     if TUTORIAL_STAGE = TUTORIAL_STAGE_INFO
         gosub tutorial_goodbye
         return
+    endif
+
+    ` the cursor stays on a fish of the little board
+    if TUTORIAL_STAGE > 0 and TUTORIAL_BOARD
+        gosub tutorial_cursor_keep
     endif
 
     if TUTORIAL_STAGE > 1
@@ -426,6 +437,7 @@ tutorial_advance:
     if LIVE_MOVE_ACTIVE then return
 
     ` the board waits for the angler. the confirm button hurries it along.
+    GUIDE_SKIP_CAN = 1
     if new action down(ACT_CONFIRM)
         guideHurry()
     endif
@@ -439,13 +451,19 @@ tutorial_advance:
         ` and the multiplier is its number, and then its bar
         if taVisit = 1 then TUTORIAL_VISIT_STAY = 1
         gosub tutorial_visit
+        taCut = tutorialCut() `the game was quit from the pause menu. see THE PAUSE in fish_headers_guide.
+        if taCut then return
 
         if taVisit = 1
             TUTORIAL_VISIT = 2
             gosub tutorial_visit
+            taCut = tutorialCut()
+            if taCut then return
             TUTORIAL_VISIT_STAY = 0
             TUTORIAL_VISIT = 6
             gosub tutorial_visit
+            taCut = tutorialCut()
+            if taCut then return
         endif
         TUTORIAL_VISIT_STAY = 0
     endif
@@ -689,6 +707,8 @@ tutorial_grow:
     ` the fish grow in while the game waits. the frame goes on being drawn underneath.
     TUTORIAL_WAIT_UNTIL = game ms() + tgLongest + TUTORIAL_GROW_MS
     gosub tutorial_wait
+    tgCut = tutorialCut() `the game was quit from the pause menu. see THE PAUSE in fish_headers_guide.
+    if tgCut then return
 
     TUTORIAL_SWAPS = 0
     TUTORIAL_WAIT_SAID = 0
@@ -827,6 +847,7 @@ tutorial_visit:
     endif
 
     tvReady = 0
+    GUIDE_SKIP_CAN = 1
     while tvReady = 0
         gosub frame_input_icons
         tvHurry = new action down(ACT_CONFIRM)
@@ -836,9 +857,15 @@ tutorial_visit:
             guideHurry()
         endif
         tvReady = guideReady()
+        gosub tutorial_pause_check `see THE PAUSE in fish_headers_guide
+        tvCut = tutorialCut()
+        if tvCut then tvReady = 1
         gosub update_frame
         sync
     endwhile
+    GUIDE_SKIP_CAN = 0
+    tvCut = tutorialCut()
+    if tvCut then return
 
     ` the moves were practice, and they go, where the player can see it
     if tvWhich = 3
@@ -851,6 +878,8 @@ tutorial_visit:
         spawnBubbles(tvBubbleX, tvBubbleY, 26, 18, 0, rgb(255, 222, 96))
         TUTORIAL_WAIT_UNTIL = game ms() + 900
         gosub tutorial_wait
+        tvCut = tutorialCut()
+        if tvCut then return
     endif
 
     if TUTORIAL_VISIT_STAY then return
@@ -893,6 +922,7 @@ tutorial_first_shop:
                 guideThen(lockey$("intro.ang.oneq")) `what she is there for. see THE FIRST ONE in fish_headers_shop.
             endif
         else
+            GUIDE_SKIP_CAN = 1 `see THE SKIP HINT in fish_headers_guide
             gosub frame_input_icons
             tfsHurry = new action down(ACT_CONFIRM)
             tfsClick = mouseClickAnywhere()
@@ -906,6 +936,7 @@ tutorial_first_shop:
         gosub update_frame
         sync
     endwhile
+    GUIDE_SKIP_CAN = 0
 
     guideLeave()
     while GUIDE_ON
@@ -916,9 +947,90 @@ tutorial_first_shop:
 return
 
 
+` the pause key, in a loop of the tutorial that holds the game while the main loop waits. it brings up the same pause
+` menu that the main loop does, and runs it here until it is closed. TUTORIAL_PAUSED_FOR says how long it was up, so
+` that the loop can push its clock on, and is 0 when it did not come up. see THE PAUSE in fish_headers_guide.
+tutorial_pause_check:
+    TUTORIAL_PAUSED_FOR = 0
+    tpcWant = new action down(ACT_PAUSE)
+    if steam overlay open() then tpcWant = 1
+    if tpcWant = 0 then return
+    if MENU_MODE <> MENU_MODE_CLOSED then return
+
+    tpcStart = game ms()
+    tpcHints = HINT_VISIBLE
+    TUTORIAL_PAUSE_DEPTH = TUTORIAL_PAUSE_DEPTH + 1
+    gosub menu_open_pause
+    while MENU_MODE = MENU_MODE_PAUSE
+        COLLECTED_INPUT_MASK = 0
+        gosub frame_input_icons
+        gosub frame_mouse
+        gosub frame_mouse_menu
+        gosub frame_menu
+        gosub update_frame
+        sync
+    endwhile
+    TUTORIAL_PAUSE_DEPTH = TUTORIAL_PAUSE_DEPTH - 1
+    TUTORIAL_PAUSED_FOR = game ms() - tpcStart
+
+    ` closing the menu brings back every hint, and the tutorial may have had them away
+    tpcCut = tutorialCut()
+    if tpcCut = 0 and MENU_MODE = MENU_MODE_CLOSED
+        hintShow(tpcHints)
+    endif
+return
+
+
+` the cursor of a little board is always on one of its fish. if it is ever anywhere else, out beside the board or on
+` a gap, it could not get back, since the cursor does not go into a gap: it goes to the fish nearest to it. tutorial_advance
+` comes here on every frame of a little board. (Chris, 2026-11-24: "my cursor spawned off the grid in the first
+` section, so I cannot move towards the fish, and the tutorial is hard locked.")
+tutorial_cursor_keep:
+    if LIVE_MOVE_ACTIVE then return
+    if LESSON_ON then return
+    QUEST_CURSOR_OUT = 0
+    EXTINCT_CURSOR_OUT = 0
+
+    tckOk = 1
+    if SELECTION_POS.x < 0 or SELECTION_POS.x >= CELL_COLUMN_COUNT then tckOk = 0
+    if SELECTION_POS.y < 0 or SELECTION_POS.y >= CELL_ROW_COUNT then tckOk = 0
+    if tckOk
+        tckCell = SELECTION_POS.x + SELECTION_POS.y * CELL_COLUMN_COUNT
+        if CELLS(tckCell).value = 0 then tckOk = 0
+    endif
+    if tckOk then return
+
+    tckBest = -1
+    tckBestD = 0
+    tckLast = CELL_COUNT - 1
+    for tckI = 0 to tckLast
+        if CELLS(tckI).value > 0
+            tckDX = CELLS(tckI).coord.x - SELECTION_POS.x
+            if tckDX < 0 then tckDX = 0 - tckDX
+            tckDY = CELLS(tckI).coord.y - SELECTION_POS.y
+            if tckDY < 0 then tckDY = 0 - tckDY
+            tckD = tckDX + tckDY
+            if tckBest < 0 or tckD < tckBestD
+                tckBest = tckI
+                tckBestD = tckD
+            endif
+        endif
+    next
+    if tckBest < 0 then return
+    SELECTION_POS.x = CELLS(tckBest).coord.x
+    SELECTION_POS.y = CELLS(tckBest).coord.y
+    scale sprite SELECTION_SPRITE, CELL_SIZE, CELL_SIZE
+    gosub update_selection_position
+return
+
+
 ` draw frames until TUTORIAL_WAIT_UNTIL, while something of the tutorial plays out
 tutorial_wait:
     while game ms() < TUTORIAL_WAIT_UNTIL
+        gosub tutorial_pause_check `see THE PAUSE in fish_headers_guide
+        TUTORIAL_WAIT_UNTIL = TUTORIAL_WAIT_UNTIL + TUTORIAL_PAUSED_FOR
+        twCut = tutorialCut()
+        if twCut then TUTORIAL_WAIT_UNTIL = 0
         gosub update_frame
         sync
     endwhile
@@ -997,10 +1109,14 @@ tutorial_finish:
     guideBeside()
     TUTORIAL_VISIT = 4
     gosub tutorial_visit
+    tfCut = tutorialCut() `the game was quit from the pause menu. see THE PAUSE in fish_headers_guide.
+    if tfCut then return
     ` and the night clock, which she leaves to info mode. see THE NIGHT CLOCK in fish_headers_tide.
     if NIGHT_CLOCK_ON
         TUTORIAL_VISIT = 5
         gosub tutorial_visit
+        tfCut = tutorialCut()
+        if tfCut then return
     endif
 
     ` the angler says the line about info mode, and the hint for it is on its own, where it always is.
@@ -1019,9 +1135,15 @@ tutorial_finish:
         ` picture of a button if the player picks up a controller.
         gosub frame_input_icons
         if new action down(ACT_INFO) then tfEntered = 1
+        gosub tutorial_pause_check `see THE PAUSE in fish_headers_guide
+        if TUTORIAL_KEY_MS > 0 then TUTORIAL_KEY_MS = TUTORIAL_KEY_MS + TUTORIAL_PAUSED_FOR
+        tfCut = tutorialCut()
+        if tfCut then tfEntered = 1
         gosub update_frame
         sync
     endwhile
+    tfCut = tutorialCut()
+    if tfCut then return
 
     TUTORIAL_KEY_MS = 0
     HINT_ONLY_INFO = 0
@@ -1073,6 +1195,9 @@ return
 ` put back everything that a tutorial took away. reset_game comes here, so that a game that is
 ` started while a tutorial is still going has all of its pieces.
 tutorial_end:
+    ` a tutorial loop that is waiting under the pause menu that this game was thrown away from gives up. see THE PAUSE
+    ` in fish_headers_guide.
+    if TUTORIAL_PAUSE_DEPTH > TUTORIAL_DEAD_BELOW then TUTORIAL_DEAD_BELOW = TUTORIAL_PAUSE_DEPTH
     TUTORIAL_SCORE_HOLD = 0
     GUIDE_CODEX_WORDS$ = ""
     TUTORIAL_INFO_MS = 0
@@ -1238,6 +1363,9 @@ frame_hints:
     if PUZZLE_ON or QB_HINTS
         if new action down(ACT_ABILITY(0)) then create basic tween HINT_SHAKE_TWEENS(3), 1, 0, HINT_SHAKE_MS, 0
     endif
+    if LESSON_ON
+        if new action down(ACT_ABILITY(2)) then create basic tween HINT_SHAKE_TWEENS(3), 1, 0, HINT_SHAKE_MS, 0
+    endif
     if QB_HINTS
         if new action down(ACT_ABILITY(1)) then create basic tween HINT_SHAKE_TWEENS(4), 1, 0, HINT_SHAKE_MS, 0
     endif
@@ -1311,6 +1439,23 @@ frame_hints:
         hintWidth6# = get text size x(HINT_PART_TEXTS(6)) / hintPunch6#
         hintRow# = hintRow# + hintWidth6# + HINT_PART_GAP
     endif
+    ` a board's row has more hints than the game's, and in some languages it is wider than the screen. the hints for
+    ` moving and swapping go first, then, since the player knows those keys by then. see ROOM FOR THE HINTS.
+    HINT_ROW_DROP = 0
+    if PUZZLE_ON or QB_HINTS
+        if hintRow# > WORLD_WIDTH - HINT_ROW_MARGIN
+            HINT_ROW_DROP = 1
+            hintRow# = hintRow# - hintWidth0# - HINT_PART_GAP
+            hintWidth0# = 0
+        endif
+        if hintRow# > WORLD_WIDTH - HINT_ROW_MARGIN
+            HINT_ROW_DROP = 2
+            hintRow# = hintRow# - hintWidth1# - HINT_PART_GAP
+            hintWidth1# = 0
+        endif
+    endif
+    if HINT_ROW_DROP >= 1 then HINT_PART_ALPHA#(0) = 0
+    if HINT_ROW_DROP >= 2 then HINT_PART_ALPHA#(1) = 0
     hintHalf# = hintRow# / 2
     hintX# = WORLD_WIDTH / 2 - hintHalf#
 
@@ -1319,10 +1464,10 @@ frame_hints:
 
     set text position HINT_PART_TEXTS(0), hintX# + hintWave# * tweenVal(HINT_SHAKE_TWEENS(0)), WORLD_HEIGHT - 2
     HINT_MID_X#(0) = hintX# + hintWidth0# / 2
-    hintX# = hintX# + hintWidth0# + HINT_PART_GAP
+    if HINT_ROW_DROP < 1 then hintX# = hintX# + hintWidth0# + HINT_PART_GAP
     set text position HINT_PART_TEXTS(1), hintX# + hintWave# * tweenVal(HINT_SHAKE_TWEENS(1)), WORLD_HEIGHT - 2
     HINT_MID_X#(1) = hintX# + hintWidth1# / 2
-    hintX# = hintX# + hintWidth1# + HINT_PART_GAP
+    if HINT_ROW_DROP < 2 then hintX# = hintX# + hintWidth1# + HINT_PART_GAP
     set text position HINT_PART_TEXTS(3), hintX# + hintWave# * tweenVal(HINT_SHAKE_TWEENS(3)), WORLD_HEIGHT - 2
     if HINT_PART_ALPHA#(3) > 0 then hintX# = hintX# + hintWidth3# + HINT_PART_GAP
     set text position HINT_PART_TEXTS(4), hintX# + hintWave# * tweenVal(HINT_SHAKE_TWEENS(4)), WORLD_HEIGHT - 2
@@ -1442,18 +1587,42 @@ function hintPartWant(part)
         if part = 2 then want = 0
     endif
 
-    ` the undo is only a key in a puzzle
+    ` a hint that there is no room for. see ROOM FOR THE HINTS in fish_headers.
+    if part = 0 and HINT_ROW_DROP >= 1 then want = 0
+    if part = 1 and HINT_ROW_DROP >= 2 then want = 0
+    ` a puzzle's own undo hint is gone: the game's undo and redo show there. see ON A BOARD OF ITS OWN in fish_headers_undo.
+    ` and part 3 is a lesson's "show me", while she can. see SHE SHOWS IT in fish_headers_lesson.
     if part = 3
-        if PUZZLE_ON = 0 and QB_HINTS = 0 then want = 0
+        hintShowCan = lessonShowCan()
+        if hintShowCan = 0 then want = 0
     endif
-    ` and the way out is only a key on a quest's board
+    ` and the way out is only a key on a quest's board, or a lesson's (where it may say "show me" or "teach me again"
+    ` instead: see THE WAY OUT in fish_headers_lesson). not while she plays a song herself.
     if part = 4
         if QB_HINTS = 0 then want = 0
+        if LESSON_DEMO_ON then want = 0
+        ` a lesson is left from the pause menu only; the key is "teach me again", on the exam
+        if LESSON_ON
+            hintExamOn = lessonExamOn()
+            if hintExamOn = 0 then want = 0
+        endif
     endif
     ` and the game's undo and redo are only there in a game that keeps its moves, and are dim while there is
     ` nothing for them to do. see THE HINT in fish_headers_undo.
+    if part >= 5 and (PUZZLE_ON or QB_HINTS)
+        ` a board that keeps its own copies has the game's undo and redo. see ON A BOARD OF ITS OWN in fish_headers_undo.
+        if want > 0
+            hintBoardCan = 0
+            if part = 5
+                hintBoardCan = undoCanUndo()
+            else
+                hintBoardCan = undoCanRedo()
+            endif
+            if hintBoardCan = 0 then want = UNDO_HINT_DIM
+        endif
+        exitfunction want
+    endif
     if part >= 5
-        if PUZZLE_ON or QB_HINTS then want = 0
         if UNDO_ON = 0 then want = 0
         if DEMO_MODE then want = 0
         ` the tutorial has no undo, but for the undo board, which keeps its own. see THE STREAK AND UNDO BOARDS in
@@ -1514,6 +1683,14 @@ function stepHintFade()
         endif
     next
 endfunction
+
+
+` 1 when the tutorial loop that asks has been given up on: the game it was in was thrown away from the pause menu
+` that it was waiting under. see THE PAUSE in fish_headers_guide.
+function tutorialCut()
+    tcIs = 0
+    if TUTORIAL_PAUSE_DEPTH < TUTORIAL_DEAD_BELOW then tcIs = 1
+endfunction tcIs
 
 
 ` THE LITTLE BOARDS. see the top of this file.

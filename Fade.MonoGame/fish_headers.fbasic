@@ -8,8 +8,8 @@ global SCORE_POS as vec = {
 }
 
 
-global dim CARDS(47) as ability
-global CARD_LENGTH = 47
+global dim CARDS(53) as ability
+global CARD_LENGTH = 53
 
 global CURRENT_MOVE_COUNT = 0
 global MOVE_COUNT_TEXT_ID
@@ -198,6 +198,13 @@ global FORCE_SENT_SCHOOL = 8 `every fish of one kind, sent off as a school by a 
 global FORCE_RAY = 10 `the fish above a stingray that popped. the column is added to this.
 global FORCE_BOTTLE = 40 `a bottle that paid out. the column is added to this too.
 global FORCE_RAY_DOWN = 70 `the fish below a belly up stingray that popped. the column is added to this too.
+
+` FORCED POPS PAY FLAT (Chris, 2026-11-22, rules 39). the fish of a group that matched are each worth 10 more than
+` the one before (10, 20, 30...), so a group's points grow with its size squared. a forced group has no size that it
+` has to be, and no risk, so it does not climb: every fish of it is worth FORCED_POINTS_PER_FISH, before the
+` multiplier and the rest. this is what made the bomb (9 fish, 450) and a stingray's column too strong. a fish of a
+` stack in a forced group is worth the same too.
+global FORCED_POINTS_PER_FISH = 20
 
 ` THE ROBOT. a special move that makes swaps for the player. the cursor goes in a straight line, the
 ` way that the move was pointed, from the cell that it is on to the edge of the board.
@@ -389,6 +396,8 @@ global CURSOR_SHAKE_AMOUNT = 4 `how far the shake that is going goes. the mouse'
 ` with "bottom feeder", a fish that lands on the bottom row, from a row above it, has a chance to pick up
 ` one more. fishHitBottom, in fish_funcs, is where that happens.
 ` with "contagious smile", a fish that is right next to a fish that pops has a chance to. handle_combos does that.
+` a smile only ever gives a fish its first one (Chris, 2026-11-20): a stack of 3 that the smiles piled up paid the
+` multiplier and the streak four times over, and the balance bot took 28 percent fewer moves a game with the card.
 ` when a stacked fish pops, the fish in its stack pop first, one at a time, and each one scores. the one in
 ` front goes last.
 ` whatever a fish does when it pops, it does once for itself and once more for every fish in its stack.
@@ -400,6 +409,7 @@ global BOTTOM_FEEDER_CHANCE = 30 `how many landings in a hundred pick up a fish
 global BOTTOM_FEEDER_CHANCE_2 = 60 `and how many do with the second copy of the card
 global CONTAGIOUS_SMILE_CHANCE = 10 `how many fish in a hundred pick one up from a pop next to them, for every time the card has been taken
 global CONTAGIOUS_SMILE_MAX = 4 `how many times the card can be taken
+global CONTAGIOUS_SMILE_DEPTH = 1 `a smile only stacks a fish that has fewer than this many behind it
 
 ` NEW FISH. a new fish that drops in is never of a kind that would pop the moment that it lands. so
 ` when a combo sets off another one, it is because of how the fish that were already on the board fell,
@@ -553,8 +563,9 @@ global SCORE_FLY_BASE_SIZE# = .8 `how big it is before it punches up, next to af
 global SCORE_BAR_HOLD = 0 `0 is not full. 1 is full, and waiting for the board to settle. 2 is full, with the upgrade screen asked for.
 
 ` OVERFLOW. the points that are scored past the end of the bar, while it is full and fizzing, fill a second
-` bar that is drawn over the full one, in a color of its own. when that one fills up, the multiplier goes up
-` by one, and it starts again from empty in another color, and takes more to fill. the first one takes
+` bar, on top of the full one, in a color of its own (THE STACK, fish_headers_party). when that one fills up, it is
+` won, and another starts on top of it, empty, in another color, and takes more to fill. a won one knocks moves off of
+` the count (THE PAYBACK, fish_headers_party). it used to add one to the multiplier; since 2026-11-21 it does not. the first one takes
 ` OVERFLOW_STEP_PERCENT of what the next round takes, the second takes twice that, and so on: a quarter of the
 ` next round, then a half, then three quarters, then all of it. they stack, so the second one has been won when
 ` a quarter and a half of the next round have been scored past the end. after OVERFLOW_TIER_MAX of them there
@@ -569,8 +580,8 @@ global OVERFLOW_POINTS = 0 `how many points are in the one that is being filled
 global OVERFLOW_NEED = 0 `and how many it takes
 
 ` HOW LONG A ROUND IS. round n needs SCORE_ROUND_BASE * n ^ SCORE_ROUND_POWER# points, and from the round after
-` SCORE_ROUND_RAMP_FROM on, SCORE_ROUND_RAMP_PERCENT more of that for every round past it: 10000, 16250, 21580,
-` 26390, 32390, then 65150 for round 10, 146550 for round 20, and 248720 for round 30. getRoundSpan, in fish_funcs,
+` SCORE_ROUND_RAMP_FROM on, SCORE_ROUND_RAMP_PERCENT more of that for every round past it: 10000, 18660, 26880,
+` 34820, 46820, then 127090 for round 10, 385390 for round 20, and 768620 for round 30. getRoundSpan, in fish_funcs,
 ` works it out. the base is how long the first round is, and it scales every round. the power is how much steeper
 ` the later rounds get: at 1 every round adds the same amount, and at 2 they pull away fast. it wants to grow about
 ` as fast as what a move scores does, so that the upgrades keep coming at a steady pace.
@@ -587,10 +598,18 @@ global OVERFLOW_NEED = 0 `and how many it takes
 ` long, on seeds 4321, 2026 and 99 (on 777 it gets stuck late, which is the bot's play, not the curve). a
 ` person plays better than the bot, so a person's rounds will be a little shorter. the bot's numbers are
 ` printed with FISH_BALANCE_BASE, _POWER and _RAMP set to try others.
+` BIGGER ROUNDS (Chris, 2026-11-20). the streak bonus multiplies the multiplier, so once it was in (rules 36) the
+` middle and the end of a game flew by: at x40 any streak at all cleared a round in 1 to 5 moves. Chris wanted the
+` streak to stay a multiplier, so the rounds grow faster instead. the first round is the same, and the power and the
+` ramp went up, from .7 and 5 to .9 and 10. the balance bot, playing for its streak (FISH_BALANCE_STREAK=1: it swaps
+` from where the cursor is while there is a streak), took 0 to 13 moves a round from round 9 on with the old curve
+` on seed 4321, and 15 to 30 with this one; on seed 2026, about 20 before and 25 to 45 now (up to 69 near the
+` end). power 1 or 1.2 took 50 to 115 late in the game. adding the streak to the multiplier, in place of multiplying
+` it (HOT_ADDS, a trial), fixed it too, but it makes a big streak worth little late in a game.
 global SCORE_ROUND_BASE = 10000
-global SCORE_ROUND_POWER# = .7
+global SCORE_ROUND_POWER# = .9
 global SCORE_ROUND_RAMP_FROM = 4 `the last round that takes only the power
-global SCORE_ROUND_RAMP_PERCENT = 5 `how much more a round takes, for every round past that
+global SCORE_ROUND_RAMP_PERCENT = 10 `how much more a round takes, for every round past that
 global SCORE_BAR_FIZZ_MS = 0 `when the full bar lets off its next bubbles
 global SCORE_BAR_FIZZ_GAP = 55 `how many milliseconds there are between them
 
@@ -1264,7 +1283,9 @@ global MENU_PAGE = 0
 #constant MENU_ITEM_ACCESS_BACK 35
 ` the pause menu's way off of a quest's board, right under "Resume", while one is up. see THE WAY OUT in fish_headers_qboard.
 #constant MENU_ITEM_LEAVE_QUEST 36
-global MENU_ITEM_COUNT = 37
+` the pause menu's way to the lessons that are unlocked, under "Inventory". see THE LESSONS PAGE in fish_headers_lesson.
+#constant MENU_ITEM_LESSONS 37
+global MENU_ITEM_COUNT = 38
 global dim MENU_ITEMS(MENU_ITEM_COUNT) as menuItem
 
 global MENU_PAGE_FIRST = 0 `the first item on the page
@@ -1338,6 +1359,9 @@ global dim MENU_BUTTON_BORDERS(2) as infoBorder
 ` sounds that are far off: a sound effect, at the volume of the sound effects, but with a room and an echo of its own
 ` (THE WATER'S SOUND). the break of the streak bonus is in it (Chris, 2026-11-19: "more distant and echo sounding").
 #constant SFX_GROUP_FAR 2
+` the swells of a coral song that is being walked: a sound effect, at the volume of the sound effects, in a room
+` of its own, with an echo (THE SWELLS, in fish_headers_coralsteps).
+#constant SFX_GROUP_SONG 3
 
 ` the options are kept between runs of the game, as preferences. these are the indexes they are kept under.
 ` they must not change, or an old prefs.json would be read as the wrong options.
@@ -1735,6 +1759,11 @@ global TUTORIAL_NUDGE_SPEED# = .005 `how fast. it goes up and down once in 6.28 
 global dim HINT_PART_TEXTS(7) `0 is moving, 1 is swapping, 2 is info mode (start over in a puzzle), 3 is undo, only in a puzzle, 4 is leave, only on a quest's board, and 5 and 6 are the game's undo and redo (see THE HINT in fish_headers_undo)
 global dim HINT_SHAKE_TWEENS(7)
 global HINT_PART_GAP = 22 `how far apart they are, in pixels
+` ROOM FOR THE HINTS (Chris, 2026-11-21: "be careful about text overflowing"). a board's row (move, swap, start over,
+` leave or teach me again, undo, redo) is wider than the screen in some languages. the layout of frame_hints leaves out
+` the hint for moving, and then the one for swapping, until it fits: HINT_ROW_DROP is how many it left out.
+global HINT_ROW_DROP = 0
+global HINT_ROW_MARGIN = 8 `how much room the row leaves at the edges of the screen, both together
 global HINT_SHAKE_MS = 220 `how long a shake lasts, in milliseconds
 global HINT_SHAKE_SIZE# = 2 `how far it goes to either side, in pixels
 global HINT_VISIBLE = 1 `0 while the hints are put away, which is while a menu is up
@@ -1955,10 +1984,12 @@ global CODEC_COUNT = 16 `how many entries there are: one for every card, and the
 ` three, which their own preferences do not mind, but the ones of what is new do: see CODEC_NEW_MOVED_PREF.
 ` and after those, the ink of the day (2026-10-28): squeaky clean, the pot of the cells that are washed of
 ` it. it moved everything after it along by one more: see CODEC_NEW_MOVED_CLEAN_PREF.
-global CODEC_EXTRA_COUNT = 36
+` and after that, bubbled fish (2026-11-24, Chris: "make sure rainbow and bubble fish have entries in the codex"),
+` one more along again: see CODEC_NEW_MOVED_BUBBLE_PREF. its preference is the seventh of the run of rainbow fish.
+global CODEC_EXTRA_COUNT = 37
 global CODEC_ENTRY_GOODBYE = -1
 global TEX_ENDING_GOODBYE `the picture that it has: a house. Tools/ending_home_gen.py draws it.
-global CODEC_EXTRA_PLAIN = 25 `how many of those come before the words that bring somebody swimming through
+global CODEC_EXTRA_PLAIN = 26 `how many of those come before the words that bring somebody swimming through
 global CODEC_EXTRA_FISH = 19 `which of them is the first of rainbow fish and schooling fish
 global CODEC_ENTRY_RAINBOW = -1
 global CODEC_ENTRY_SCHOOL = -1
@@ -1966,6 +1997,7 @@ global CODEC_ENTRY_SQUID = -1
 global CODEC_ENTRY_STARS = -1 `the shapes of the night, painted in ink
 global CODEC_ENTRY_FAVOR = -1 `and the ending that they bring
 global CODEC_ENTRY_CLEAN = -1 `the ink of the day, and the pot of the clean cells. see CLEAN in fish_headers_squid.
+global CODEC_ENTRY_BUBBLE = -1 `a fish in a bubble. see fish_headers_bubbled.
 global TEX_CODEC_SCHOOL `the picture of schooling fish: an anchovy, a fish that schools
 global CODEC_ENTRY_CAMEO = -1 `the entry of the first of those words, once setup_codec has run
 global CODEC_ENTRY_CROOKED = -1
@@ -2791,6 +2823,13 @@ global CORAL_OPEN = 0 `1 while a song that "easy song" opened is being walked
 ` the pattern, or not, as the player likes. starting a pattern from where a swap left the cursor was
 ` too hard to line up. the closing swap is still not a step.
 global CORAL_TRAIL_SWAP_FIRST = 0 `1 while the first step since the last swap is the step of that swap
+
+` A SPECIAL ENDS A SONG. a card's move made from the last cell of a pattern ends it the way the closing swap does
+` (Chris, 2026-11-23: "if I use a bomb as my final swap, why shouldn't that work?"): if it pops anything, the song is
+` sung. that is the bomb, line out, clone, shift, shuffle and the rest (fish_routines_input), and the corner-to-corner
+` swaps of "diagonal" and "hopper" (stepLiveMove). none of them is a step, so the steps before it are the pattern.
+` a quest board's shift is not a card, and still forgets the walk. "rotate" is a walk of its own, and does too.
+global CORAL_SPECIAL_ENDS = 0 `1 from when a card's move is made until the game looks at what it did
 
 ` a hint brings out a few more specks where it is, and they drift the way that it is going. this is how
 ` far they have drifted, in pixels. it only ever adds up, so that they do not jump when it turns.

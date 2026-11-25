@@ -90,7 +90,8 @@ card_bubble_make:
         order sprite CB_USE_PIPS(cbMakeI), ORDER_ABILITY_TEXT
         set sprite render target CB_USE_PIPS(cbMakeI), TARGET_UPGRADE
         hide sprite CB_USE_PIPS(cbMakeI)
-
+    next
+    for cbMakeI = 0 to CB_SLOT_PIP_MAX - 1
         reserve sprite id(CB_SLOT_PIPS(cbMakeI))
         sprite CB_SLOT_PIPS(cbMakeI), 0, 0, TEX_PIXEL
         size sprite CB_SLOT_PIPS(cbMakeI), CARD_PIP_SIZE, CARD_PIP_SIZE
@@ -152,10 +153,18 @@ card_bubble_make:
     size text max UPGRADE_DROP_TEXT_ID, 140, 16
 
     ` THE FLIP'S OWN PICTURE. see fish_headers_cardbubble.
-    create texture target reserve texture id(CB_FLIP_TEX), 48, 48
+    ` a render target draws at RENDER_SCALE, and its camera looks at its middle, so the picture is 48 at that
+    ` scale and its camera looks at the middle of the art. (it was 48 with no camera, which caught only a corner of
+    ` the art, blown up.)
+    cbFlipPx = 48 * RENDER_SCALE
+    create texture target reserve texture id(CB_FLIP_TEX), cbFlipPx, cbFlipPx
     reserve render target id(CB_FLIP_TARGET)
     render target CB_FLIP_TARGET, CB_FLIP_TEX
     set render target background color CB_FLIP_TARGET, rgb(0, 0, 0, 0)
+    cbFlipCam = 0
+    reserve camera id(cbFlipCam)
+    position camera cbFlipCam, 24, 24
+    set render target camera CB_FLIP_TARGET, cbFlipCam
     reserve sprite id(CB_FLIP_SRC)
     sprite CB_FLIP_SRC, 0, 0, TEX_PIXEL
     set sprite offset CB_FLIP_SRC, 0, 0
@@ -165,7 +174,9 @@ card_bubble_make:
     reserve sprite id(CB_FLIP_SPRITE)
     sprite CB_FLIP_SPRITE, 0, 0, CB_FLIP_TEX
     set sprite offset CB_FLIP_SPRITE, .5, .5
-    set sprite effect CB_FLIP_SPRITE, FISH_FX_ID
+    reserve effect id(CB_DISSOLVE_FX_ID)
+    effect CB_DISSOLVE_FX_ID, "Fish/Shaders/CardDissolveEffect"
+    set sprite effect CB_FLIP_SPRITE, CB_DISSOLVE_FX_ID
     order sprite CB_FLIP_SPRITE, ORDER_ABILITY_TEXT
     set sprite render target CB_FLIP_SPRITE, TARGET_UPGRADE
     hide sprite CB_FLIP_SPRITE
@@ -288,6 +299,8 @@ card_bubble_open:
     next
     CB_POPPED = 0
     CB_SHAKE_AT = 0
+    CB_BLAST = 0
+    CB_FLASH_AT = 0
     hide sprite CB_FLIP_SRC
     hide sprite CB_FLIP_SPRITE
     for cbO = 0 to CB_PART_MAX - 1
@@ -347,11 +360,12 @@ card_bubble_pick:
     set sprite texture CB_FLIP_SRC, CARDS(ABILITY_CHOICES(CB_PICK).abilityIndex).artTexId
     size sprite CB_FLIP_SRC, 48, 48
     show sprite CB_FLIP_SRC
-    cbK = 0
+    CB_DISSOLVE_SEED# = rnd(1000) * .01
+    ` the others wait for the pop, and are blown away by it. see THE BIG POP.
+    CB_BLAST = 1
     for cbP = 0 to choiceCount
         if cbP <> CB_PICK
-            CB_LEAVE_AT(cbP) = cbNow + 120 + cbK * CB_LEAVE_STEP_MS
-            cbK = cbK + 1
+            CB_LEAVE_AT(cbP) = cbNow + CB_SWELL_MS
         endif
     next
     CB_LINES_LEAVE_AT = cbNow + 160
@@ -508,6 +522,14 @@ frame_card_bubbles:
                 endif
                 cbUp# = CB_REST_Y#(cbI) + 110
                 cbY# = cbY# - cbP# * cbP# * cbUp#
+                if CB_BLAST
+                    ` blown away from the pop: fast at first, and slowing, squashed by the blast
+                    cbAway# = 1
+                    if CB_REST_X#(cbI) < CB_POP_X# then cbAway# = -1
+                    cbBlown# = 1 - (1 - cbP#) * (1 - cbP#) * (1 - cbP#)
+                    cbX# = cbX# + cbAway# * CB_BLAST_PX * cbBlown#
+                    cbShake# = cbShake# + 3 * (1 - cbP#)
+                endif
                 cbX# = cbX# + sin(cbP# * 5 + cbSeed#) * 6 * cbP#
                 ` they fade fast, so that they are gone before they get up to the title
                 cbAlpha# = 1 - cbP# * 2.2
@@ -527,6 +549,8 @@ frame_card_bubbles:
         cbArtYaw# = 0
         cbArtPitch# = 0
         cbArtTilt = 0
+        cbArtFlipX# = 1
+        cbArtFlipY# = 1
         cbArtX# = cbX#
         cbArtY# = cbY#
         cbArtScale# = cbPresence#
@@ -583,8 +607,8 @@ frame_card_bubbles:
                     endif
                 endif
             else
-                ` then it is gone, all at once, and the pop is where it was. the art spins and flips away,
-                ` up, smaller and fainter, and breaks up into little bubbles as it goes.
+                ` then it is gone, all at once, and the pop is where it was. the art breaks up into bubbles,
+                ` which float up and pop. see THE ART GOES TO BUBBLES.
                 cbNameAlpha# = 0
                 cbBurst# = 1
                 cbBurstAge# = cbAge# - cbSwellMs#
@@ -593,17 +617,11 @@ frame_card_bubbles:
                 if cbQ# > 1
                     cbQ# = 1
                 endif
-                cbArtY# = cbArtY# - 44 * cbQ# * (2 - cbQ#)
-                cbArtX# = cbArtX# + sin(cbQ# * 5) * 5 * cbQ#
-                ` it turns round one and a half times, the way that a fish turns (FishEffect), tips back as it
-                ` rises, and rolls a little
-                cbTurn# = cbQ# * (2 - cbQ#)
-                cbArtYaw# = cbTurn# * 9.4248
-                cbArtPitch# = cbQ# * .7
-                cbArtSpin# = cbQ# * .9
+                cbArtY# = cbArtY# - CB_DISSOLVE_LIFT_PX * cbQ# * (2 - cbQ#)
                 cbArtTilt = 1
-                cbArtScale# = 1.25 - .6 * cbQ#
-                cbArtAlpha# = 1 - cbQ# * cbQ#
+                cbArtPitch# = cbQ#
+                cbArtScale# = 1.25
+                cbArtAlpha# = 1
                 if cbQ# < 1
                     if cbNow - CB_PUFF_MS >= 60
                         CB_PUFF_MS = cbNow
@@ -617,9 +635,10 @@ frame_card_bubbles:
                     CB_SHAKE_AT = cbNow
 
                     cbPopBurst(CB_POP_X#, CB_POP_Y#, cbPopSize#, cbPopTint)
-                    cbSoundPlay(CB_SFX_POP, .85)
-                    cbSoundPlay(CB_SFX_FLIP, .5)
-                    cbPopPuff(CB_POP_X#, CB_POP_Y#, 14)
+                    cbSoundPlay(CB_SFX_POP, 1)
+                    cbSoundPlay(CB_SFX_FLIP, .6)
+                    cbPopPuff(CB_POP_X#, CB_POP_Y#, CB_POP_BUBBLES)
+                    cbBigPop(CB_POP_X#, CB_POP_Y#)
                 endif
             endif
 
@@ -696,16 +715,17 @@ frame_card_bubbles:
 
             ` the art floats inside it, and the name hangs under it. they are on the card's transform.
             set transform position cbTf, cbArtX#, cbArtY#
-            set transform scale cbTf, cbArtScale#, cbArtScale#
+            set transform scale cbTf, cbArtScale# * cbArtFlipX#, cbArtScale# * cbArtFlipY#
 
             ` a card's art that flips away is drawn by the flip's own picture, the way that a fish is, so that
             ` it can tilt and turn, and the art itself is hidden. it does not glow at night.
             if cbArtTilt
+                ` twice the art each way, with the art in its bottom middle. see THE ART GOES TO BUBBLES.
                 cbArtPx# = 48 * cbArtScale#
-                position sprite CB_FLIP_SPRITE, cbArtX#, cbArtY#
-                size sprite CB_FLIP_SPRITE, cbArtPx#, cbArtPx#
-                set sprite all texcoord1 CB_FLIP_SPRITE, cbArtPitch#, cbArtYaw#, cbArtSpin# - 10, cbArtPx#
-                set sprite all texcoord2 CB_FLIP_SPRITE, 0, 0, 0, -1
+                cbFlipY# = cbArtY# - cbArtPx# / 2
+                position sprite CB_FLIP_SPRITE, cbArtX#, cbFlipY#
+                size sprite CB_FLIP_SPRITE, cbArtPx# * 2, cbArtPx# * 2
+                set sprite all texcoord1 CB_FLIP_SPRITE, cbArtPitch#, CB_DISSOLVE_SEED#, 0, 0
                 cbA = 255 * cbArtAlpha#
                 if CARD_ART_COLOR
                     color sprite CB_FLIP_SPRITE, rgb(255, 255, 255, cbA) `art with colours of its own. see THE ART IN COLOUR in fish_headers.
@@ -766,6 +786,36 @@ frame_card_bubbles:
                 cbA = 255 * cbAvaA#
                 set text alpha SHOP_ASK_TEXT_ID, cbA
             endif
+        endif
+    endif
+
+    ` THE BIG POP: the screen rumbles as the bubble swells, harder and harder
+    if CB_PICK >= 0
+        if CB_POPPED = 0
+            cbRumbleP# = cbNow - CB_PICK_AT
+            cbRumbleMs# = CB_SWELL_MS
+            cbRumbleP# = cbRumbleP# / cbRumbleMs#
+            if cbRumbleP# > 1
+                cbRumbleP# = 1
+            endif
+            cbRumble# = CB_RUMBLE# * cbRumbleP# * cbRumbleP#
+            set screen shake bounce .5
+            set screen shake amount cbRumble#
+        endif
+    endif
+    ` and the flash of it
+    if CB_FLASH_AT > 0
+        cbFlashAge = cbNow - CB_FLASH_AT
+        if cbFlashAge < CB_FLASH_MS
+            cbFlashP# = cbFlashAge
+            cbFlashMs# = CB_FLASH_MS
+            cbFlashP# = cbFlashP# / cbFlashMs#
+            cbA = CB_FLASH_ALPHA * (1 - cbFlashP#) * (1 - cbFlashP#)
+            set sprite alpha CB_FLASH_SPRITE, cbA
+            show sprite CB_FLASH_SPRITE
+        else
+            hide sprite CB_FLASH_SPRITE
+            CB_FLASH_AT = 0
         endif
     endif
 
@@ -1112,6 +1162,8 @@ card_bubble_panel_frame:
         hide text CB_DESC_TEXT_ID
         for cbPipN = 0 to CARD_PIP_MAX - 1
             hide sprite CB_USE_PIPS(cbPipN)
+        next
+        for cbPipN = 0 to CB_SLOT_PIP_MAX - 1
             hide sprite CB_SLOT_PIPS(cbPipN)
         next
     else
@@ -1147,6 +1199,8 @@ card_bubble_panel_frame:
                 set sprite alpha CB_USE_PIPS(cbPipN), cbA
                 show sprite CB_USE_PIPS(cbPipN)
             endif
+        next
+        for cbPipN = 0 to CB_SLOT_PIP_MAX - 1
             if cbPipN < CB_SLOT_COUNT
                 position sprite CB_SLOT_PIPS(cbPipN), sprite x(CB_SLOT_PIPS(cbPipN)), CB_PIP_SLOT_Y + cbPanelDY#
                 set sprite alpha CB_SLOT_PIPS(cbPipN), cbA
@@ -1220,14 +1274,25 @@ card_bubble_panel_bind:
     CB_USE_COUNT = cbUses
     if CB_USE_COUNT > CARD_PIP_MAX then CB_USE_COUNT = CARD_PIP_MAX
 
-    ` and for a move, the slots, after its kind: bright when empty, orange when none are
+    ` and for a move or a passive, the slots, after its kind: bright when empty, orange when none are
     cbSlots = 0
-    if cbTintKind = ABILITY_TYPE_MOVE then cbSlots = MOVE_SLOTS_OPEN
     cbEmpty = 0
-    if MOVE_SLOTS_OPEN > 0
-        for cbSlotN = 0 to MOVE_SLOTS_OPEN - 1
-            if MOVE_ABILITY_BINDINGS(cbSlotN).assigned = 0 then cbEmpty = cbEmpty + 1
-        next
+    cbFull = 1
+    if cbTintKind = ABILITY_TYPE_MOVE
+        cbSlots = MOVE_SLOTS_OPEN
+        if MOVE_SLOTS_OPEN > 0
+            for cbSlotN = 0 to MOVE_SLOTS_OPEN - 1
+                if MOVE_ABILITY_BINDINGS(cbSlotN).assigned = 0 then cbEmpty = cbEmpty + 1
+            next
+        endif
+    endif
+    if cbTintKind = ABILITY_TYPE_PASSIVE
+        ` (Chris, 2026-11-24: "passives need the same bubble slot hint that moves do"). a passive that is owned
+        ` already only counts up, in its own row, so it needs no slot: its slots are not orange when they are full.
+        cbSlots = getPassiveSlots()
+        cbEmpty = cbSlots - PASSIVE_COUNT
+        if cbEmpty < 0 then cbEmpty = 0
+        if CARDS(cbSelKind).obtained then cbFull = 0
     endif
     cbKindW = get text size x(CB_KIND_TEXT_ID)
     cbSlotCx = WORLD_WIDTH / 2 + cbKindW / 2
@@ -1237,10 +1302,14 @@ card_bubble_panel_bind:
     if cbEmpty > 0
         cbLayPips(1, cbSlots, cbEmpty, cbSlotCx, cbSlotY, CARD_PIP_LIT, CARD_PIP_DIM)
     else
-        cbLayPips(1, cbSlots, 0, cbSlotCx, cbSlotY, CARD_PIP_LIT, CARD_PIP_FULL)
+        if cbFull
+            cbLayPips(1, cbSlots, 0, cbSlotCx, cbSlotY, CARD_PIP_LIT, CARD_PIP_FULL)
+        else
+            cbLayPips(1, cbSlots, 0, cbSlotCx, cbSlotY, CARD_PIP_LIT, CARD_PIP_DIM)
+        endif
     endif
     CB_SLOT_COUNT = cbSlots
-    if CB_SLOT_COUNT > CARD_PIP_MAX then CB_SLOT_COUNT = CARD_PIP_MAX
+    if CB_SLOT_COUNT > CB_SLOT_PIP_MAX then CB_SLOT_COUNT = CB_SLOT_PIP_MAX
 return
 
 
@@ -1611,8 +1680,12 @@ frame_round_cue:
         cbSoundNote(1, 0, .5)
     endif
 
-    ` done: the upgrade screen can come
-    if cueAge >= ROUND_CUE_MS then ROUND_CUE_DONE = 1
+    ` done: the upgrade screen can come, once the tune of the party has finished too. see THE TUNE FINISHES in
+    ` fish_headers_party.
+    if cueAge >= ROUND_CUE_MS
+        cueTuneDone = partyTuneFinished()
+        if cueTuneDone then ROUND_CUE_DONE = 1
+    endif
 return
 
 
@@ -2111,11 +2184,14 @@ endfunction
 ` lays out a row of the panel's pips, the same way that layCardPips does on a card. cbLaySlots is 1 for the
 ` row of slots, and 0 for the row of times left. cbLayCx is the middle of the row.
 function cbLayPips(cbLaySlots, cbLayCount, cbLayLit, cbLayCx, cbLayY, cbLayLitColor, cbLayDimColor)
-    if cbLayCount > CARD_PIP_MAX then cbLayCount = CARD_PIP_MAX
-    for cbLayN = 0 to CARD_PIP_MAX - 1
-        cbLayId = CB_USE_PIPS(cbLayN)
+    cbLayMax = CARD_PIP_MAX
+    if cbLaySlots then cbLayMax = CB_SLOT_PIP_MAX
+    if cbLayCount > cbLayMax then cbLayCount = cbLayMax
+    for cbLayN = 0 to cbLayMax - 1
         if cbLaySlots
             cbLayId = CB_SLOT_PIPS(cbLayN)
+        else
+            cbLayId = CB_USE_PIPS(cbLayN)
         endif
         if cbLayN < cbLayCount
             cbLayX = cbLayN * 2 + 1
@@ -2136,4 +2212,41 @@ function cbLayPips(cbLaySlots, cbLayCount, cbLayLit, cbLayCx, cbLayY, cbLayLitCo
             hide sprite cbLayId
         endif
     next
+endfunction
+
+
+` THE BIG POP, in fish_headers_cardbubble: at the moment that the bubble pops, at x, y. the shake starts where the pop
+` sets CB_SHAKE_AT; this is the flash, the ring through the water, the boom and the jet of bubbles from below.
+function cbBigPop(bpX#, bpY#)
+    bpNow = game ms()
+    if CB_FLASH_SPRITE = 0
+        reserve sprite id(CB_FLASH_SPRITE)
+        sprite CB_FLASH_SPRITE, 0, 0, TEX_PIXEL
+        set sprite offset CB_FLASH_SPRITE, 0, 0
+        size sprite CB_FLASH_SPRITE, WORLD_WIDTH, WORLD_HEIGHT
+        color sprite CB_FLASH_SPRITE, rgb(255, 255, 255)
+        order sprite CB_FLASH_SPRITE, ORDER_OVERLAY_BUBBLES - 1
+    endif
+    CB_FLASH_AT = bpNow
+    set sprite alpha CB_FLASH_SPRITE, CB_FLASH_ALPHA
+    show sprite CB_FLASH_SPRITE
+
+    fireworksRingAt(bpX#, bpY#, CB_RING_POWER#, CB_RING_REACH)
+
+    ` the boom of the fireworks, higher, so it is a knock and not far off
+    bpBoom = FW_BOOM_SFX(FW_BOOM_NEXT)
+    FW_BOOM_NEXT = FW_BOOM_NEXT + 1
+    if FW_BOOM_NEXT >= FW_BOOM_COUNT then FW_BOOM_NEXT = 0
+    if bpBoom > 0
+        set sfx volume bpBoom, CB_BOOM_LOUD#
+        set sfx pitch bpBoom, .25
+        set sfx pan bpBoom, 0
+        play sfx bpBoom
+    endif
+
+    ` a jet of bubbles shoots up from the bottom of the screen, under the pop
+    bpX = bpX#
+    bpY = WORLD_HEIGHT - 6
+    spawnBubblesOnLayer(bpX, bpY, 22, CB_JET_BUBBLES, 0, rgb(190, 225, 255), ORDER_OVERLAY_BUBBLES, CB_QUIET, 230, 1.2)
+    bubblesLastLive(CB_JET_BUBBLES, 1400, 1200, 160)
 endfunction
