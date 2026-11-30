@@ -24,14 +24,14 @@ export const site = {
 
   // THE DESCRIPTION. Chris's own voice: first person, plain, a little wry, short sentences.
   // Steam's short description, 300 characters at most
-  short: 'A slow, cozy match-three under the sea. Swap fish, pop schools, pick a new card every round, and help out the locals. Thirty rounds, no timer, and you can\'t lose. The only question is how few moves you need. Oh, and the sea has secrets.',
+  short: 'A slow, cozy match-three under the sea. Swap fish, pop schools, pick a new card every round, and help out the locals. Twenty rounds, no timer, and you can\'t lose. The only question is how few moves you need. Oh, and the sea has secrets.',
 
   // each with its clip (build/steam_media.json, capsules/clips/), or none
   sections: [
     {
       title: 'Swap. Pop. Take your time.',
       clip: 'swap_pop',
-      lines: ['I wanted a match-three you can\'t lose. There\'s no timer and nothing chasing you. Swap two fish, make a group of three, and watch the combo roll. Thirty rounds, and the only question is how few moves it takes you.'],
+      lines: ['I wanted a match-three you can\'t lose. There\'s no timer and nothing chasing you. Swap two fish, make a group of three, and watch the combo roll. Twenty rounds, and the only question is how few moves it takes you.'],
     },
     {
       title: 'A new card every round',
@@ -54,7 +54,7 @@ export const site = {
   ],
 
   features: [
-    '30 rounds, no timer, and you can\'t lose',
+    '20 rounds, no timer, and you can\'t lose',
     'A new card every round that changes the rules',
     'Favors for the creatures of the reef',
     'Hidden mechanics that change how you play',

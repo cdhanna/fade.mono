@@ -161,6 +161,7 @@ frame_undo:
     if undoTo < UNDO_OLDEST then undoTo = UNDO_OLDEST
     if undoTo > UNDO_NEWEST then undoTo = UNDO_NEWEST
     if UNDO_AT < 0 then undoTo = UNDO_AT
+    if undoTo <> UNDO_AT then undoTo = undoStepTo(undoTo) `see THE WON ROUND in fish_headers_undo
 
     if undoTo = UNDO_AT and undoReplay = 0
         ` nothing to take back, or to put back
@@ -698,7 +699,35 @@ function undoTake(takeSlot)
     take pref snapshot "undo", takeSlot
     UNDO_CURSOR_X(takeSlot) = SELECTION_POS.x
     UNDO_CURSOR_Y(takeSlot) = SELECTION_POS.y
+    UNDO_WON(takeSlot) = undoRoundWon()
 endfunction
+
+
+` THE WON ROUND, in fish_headers_undo. 1 while the round has been won and its upgrade has not been picked
+function undoRoundWon()
+    roundWon = 0
+    if SCORE_BAR_HOLD > 0 then roundWon = 1
+    if REQUEST_ABILITY_SELECTION then roundWon = 1
+endfunction roundWon
+
+` where an undo or a redo from the copy the game is at, to stepTo, really goes: an undo from a won round goes past
+` every copy of it, and a redo into one goes to its newest copy
+function undoStepTo(stepTo)
+    if stepTo < UNDO_AT
+        if UNDO_WON(undoSlot(UNDO_AT))
+            while stepTo > UNDO_OLDEST and UNDO_WON(undoSlot(stepTo))
+                stepTo = stepTo - 1
+            endwhile
+        endif
+    endif
+    if stepTo > UNDO_AT
+        if UNDO_WON(undoSlot(stepTo))
+            while stepTo < UNDO_NEWEST and UNDO_WON(undoSlot(stepTo + 1))
+                stepTo = stepTo + 1
+            endwhile
+        endif
+    endif
+endfunction stepTo
 
 
 ` where the game is in the copies, kept in the preferences, so that Resume can find its way back into them. see KEPT
@@ -835,8 +864,10 @@ function undoCapture()
     ` a new round is a wall: once the upgrade is picked, the moves before it are gone. the round is counted when it
     ` is won, but while its upgrade waits it is not a wall yet: that copy is kept, so that the upgrade screen can take
     ` the move that won it back, and a redo can bring the screen up again. see HOW FAR BACK, and THE UPGRADE SCREEN.
+    ` a round that is won, with its bar held full, is not a wall yet either. see THE WON ROUND.
     captureWall = 0
-    if CURRENT_ROUND <> UNDO_ROUND and REQUEST_ABILITY_SELECTION = 0 then captureWall = 1
+    captureWon = undoRoundWon()
+    if CURRENT_ROUND <> UNDO_ROUND and captureWon = 0 then captureWall = 1
     if captureWall
         undoRedoScatter()
         undoForget()
@@ -1698,6 +1729,11 @@ endfunction fromUp
 function undoUpgradeCan()
     upCan = undoKept()
     if UNDO_AT <= UNDO_OLDEST then upCan = 0
+    ` and only to a copy from before the round was won. see THE WON ROUND.
+    if upCan
+        upTo = undoStepTo(UNDO_AT - 1)
+        if UNDO_WON(undoSlot(upTo)) then upCan = 0
+    endif
     if PUZZLE_ON then upCan = 0
     if QB_PHASE > 0 then upCan = 0
 endfunction upCan
