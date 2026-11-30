@@ -1,0 +1,3724 @@
+goto routines_space_exit
+
+remstart
+    THE TRIP TO SPACE. see fish_headers_space for what it is.
+
+    the rest of the game only has to do these things:
+    - gosub setup_space once, after setup_qboard. fish.fbasic does.
+    - call spaceSlotStep() on every frame. qsStep does. it draws the rocket on the stack.
+    - ask spaceCursorBumped first, in qsCursorBumped, so that the cursor can go out onto the rocket.
+    - gosub handle_space_trip from the main loop, before handle_coral_ending. the trip is a scene of its own,
+      like an ending: it draws its own frames, with update_frame, so everything in its routines starts with "st".
+    - call spaceReset() for a new game. resetGame (fish_routines_menu) does.
+    - turn MARS_ENDING_DUE into CORAL_ENDING_MARS, and gosub mars_finale. handle_coral_ending does.
+remend
+
+setup_space:
+    texture reserve texture id(TEX_Q_ROCKET), "Fish/Textures/Quests/Rocket"
+    ` Mars, from real photographs. see MARS in fish_headers_space.
+    ` the little UFOs in the way, each with an alien in it (bruhfrom2012, CC0, OpenGameArt): looking left, and right
+    texture reserve texture id(TEX_SPACE_UFO_L), "Fish/Textures/Space/Ufo0"
+    texture reserve texture id(TEX_SPACE_UFO_R), "Fish/Textures/Space/Ufo1"
+    texture reserve texture id(TEX_SPACE_ARROW), "Fish/Textures/Space/ArrowUp"
+    texture reserve texture id(TEX_MARS_GLOBE), "Fish/Textures/Mars/Globe"
+    texture reserve texture id(TEX_MARS_GLOBE_SMALL), "Fish/Textures/Mars/GlobeSmall"
+    texture reserve texture id(TEX_MARS_LAND), "Fish/Textures/Mars/Land"
+    texture reserve texture id(TEX_MARS_ROVER0), "Fish/Textures/Mars/Rover0"
+    texture reserve texture id(TEX_MARS_ROVER1), "Fish/Textures/Mars/Rover1"
+    reserve effect id(SPACE_SKY_FX)
+    effect SPACE_SKY_FX, "Fish/Shaders/SpaceEffect"
+    reserve effect id(SPACE_MARS_FX)
+    effect SPACE_MARS_FX, "Fish/Shaders/MarsEffect"
+    reserve effect id(SPACE_WALL_FX)
+    effect SPACE_WALL_FX, "Fish/Shaders/SpaceWallEffect"
+    reserve effect id(MENU_UFO_FX)
+    effect MENU_UFO_FX, "Fish/Shaders/UfoCloudEffect"
+    reserve camera id(SPACE_CAM)
+    position camera SPACE_CAM, WORLD_WIDTH / 2, WORLD_HEIGHT / 2
+    SPACE_ALIEN_TINT = rgb(150, 255, 150)
+    spaceRoomsLoad()
+    spaceForget()
+    spaceSongMake()
+
+    reserve text id(SPACE_LABEL_TEXT)
+    text loc SPACE_LABEL_TEXT, 0, 0, SCORE_FONT, "quest.space.go"
+    set text align SPACE_LABEL_TEXT, .5
+    set text offset SPACE_LABEL_TEXT, .5, .5
+    order text SPACE_LABEL_TEXT, ORDER_HUD_TEXT
+    size text y SPACE_LABEL_TEXT, 11
+    enable text drop shadow SPACE_LABEL_TEXT, 1, -1, rgb(0, 0, 0)
+    hide text SPACE_LABEL_TEXT
+
+    reserve text id(SPACE_MOVES_TEXT)
+    text loc SPACE_MOVES_TEXT, 0, 0, SCORE_FONT, "quest.space.reentry"
+    set text offset SPACE_MOVES_TEXT, 1, 0
+    order text SPACE_MOVES_TEXT, ORDER_INTRO + 1
+    size text y SPACE_MOVES_TEXT, 14
+    enable text drop shadow SPACE_MOVES_TEXT, 1, -1, rgb(0, 0, 0)
+    hide text SPACE_MOVES_TEXT
+
+    ` the spot that info mode has for the album of what has escaped (THE ALBUM). it is not there until it shows.
+    ` it takes in the bar of Mars over the row too, so that the two are explained together (Chris, 2026-11-28)
+    INFO_INDEX_SPACE = allocateInfoBlob(CORAL_BAR_X - 4, 0, CORAL_BAR_WIDTH + 8, 19,loc$("quest.space.info"), loc$("quest.space.info.desc", "out", 0, "all", SPACE_KINDS))
+    setInfoBlobEnabled(INFO_INDEX_SPACE, 0)
+
+    reserve text id(SPACE_HINT_TEXT)
+    text loc SPACE_HINT_TEXT, 0, 0, SCORE_FONT, "quest.space.hint"
+    set text align SPACE_HINT_TEXT, .5
+    set text offset SPACE_HINT_TEXT, .5, .5
+    order text SPACE_HINT_TEXT, ORDER_INTRO + 1
+    size text y SPACE_HINT_TEXT, 12
+    enable text drop shadow SPACE_HINT_TEXT, 1, -1, rgb(0, 0, 0)
+    enable rich text SPACE_HINT_TEXT
+    hide text SPACE_HINT_TEXT
+return
+
+
+` THE TRIP. the main loop comes here on every frame. the rocket asked for it, and it starts once the board has
+` settled, the way that an ending does.
+handle_space_trip:
+    if SPACE_LAUNCH_DUE = 0 then return
+    if SPACE_HOLD_TRIP then return
+    if LIVE_MOVE_ACTIVE then return
+    if REQUEST_COMBO_CHECK then return
+    if REQUEST_ABILITY_SELECTION then return
+    if SCORE_BAR_HOLD > 0 then return
+    SPACE_LAUNCH_DUE = 0
+    stOk = spaceBegin()
+    if stOk = 0 then return
+    gosub clear_queued_moves
+    hintShow(0)
+
+    ` UP THEY GO. see THE WAY UP in fish_headers_space. first the bubbles lift out of their cells.
+    stStart = game ms()
+    stDone = 0
+    repeat
+        gosub update_frame
+        stAge = game ms() - stStart
+        stDone = spaceLiftFrame(stAge)
+        sync
+    until stDone
+
+    ` then the camera comes up out of the sea, to the boat, the way that it does to go back to the title, but with
+    ` none of the menu on it. the fish race up ahead of it. frame_menu_render draws them (spaceTransitStep).
+    gosub space_menu_open
+    SPACE_TRANSIT = 1
+    TRANSITION_TO_MENU = 1
+    gosub menu_transition
+
+    ` and up into the sky, the way that the splash screen comes down, only up, until there is nothing but stars
+    SPACE_TRANSIT = 2
+    stStart = game ms()
+    stDone = 0
+    repeat
+        stAge = game ms() - stStart
+        SPACE_TRANSIT_T# = stAge
+        SPACE_TRANSIT_T# = SPACE_TRANSIT_T# / SPACE_SKY_MS
+        if SPACE_TRANSIT_T# >= 1
+            SPACE_TRANSIT_T# = 1
+            stDone = 1
+        endif
+        stEase# = SPACE_TRANSIT_T# * SPACE_TRANSIT_T# * (3 - 2 * SPACE_TRANSIT_T#)
+        SURFACE_PAN# = SPLASH_PAN * stEase#
+        spaceMusicDuck(SPACE_TRANSIT_T#)
+        gosub frame_menu_render
+        sync
+    until stDone
+
+    ` space: the menu goes, and the camera is up where the room is. the fish come up into it from below. the sky of
+    ` space is the menu's, held where it was on this frame.
+    stCutTime# = game ms() * .001
+    SPACE_SKY_HORIZON# = SURFACE_HORIZON + sin(stCutTime# * .9) * 2.5 + SPLASH_PAN
+    SPACE_TRANSIT = 0
+    gosub space_menu_close
+    spaceCameraUp()
+    stStart = game ms()
+    stDone = 0
+    repeat
+        gosub update_frame
+        stAge = game ms() - stStart
+        stDone = spaceLaunchFrame(stAge)
+        sync
+    until stDone
+
+    ` the room, and the rounds that are won in it (THE ROUND IS WON IN SPACE)
+    stPlaying = 1
+    while stPlaying
+        stDone = 0
+        repeat
+            gosub update_frame
+            stDone = spacePlayFrame()
+            sync
+        until stDone
+        stPlaying = 0
+        if SPACE_ROUND_BREAK
+            SPACE_ROUND_BREAK = 0
+            gosub space_round_break
+            if SPACE_TRIP_ABORT
+                SPACE_TRIP_ABORT = 0
+                return
+            endif
+            stPlaying = 1
+        endif
+    endwhile
+
+    ` the seventh kind is out: Mars. handle_coral_ending takes it from here, and the camera stays up.
+    if MARS_ENDING_DUE then return
+
+    ` RETURN TO EARTH. the ones that are left drop out of the room
+    stStart = game ms()
+    stDone = 0
+    repeat
+        gosub update_frame
+        stAge = game ms() - stStart
+        stDone = spaceLeaveFrame(stAge)
+        sync
+    until stDone
+
+    ` down from the stars to the sea, the way that the splash screen comes down. they fall ahead of the camera, and
+    ` splash into the sea.
+    spaceHideAll()
+    gosub space_menu_open
+    SURFACE_UP = 1
+    SURFACE_SINK# = 0
+    SURFACE_PAN# = SPLASH_PAN
+    ` the mask is as the wave up left it, which is shown the other way round (see menu_transition)
+    show sprite MENU_COMPOSITE_SPRITE
+    MENU_INVERT = 1
+    SPACE_TRANSIT = 3
+    stStart = game ms()
+    stDone = 0
+    repeat
+        stAge = game ms() - stStart
+        SPACE_TRANSIT_T# = stAge
+        SPACE_TRANSIT_T# = SPACE_TRANSIT_T# / SPACE_SKY_MS
+        if SPACE_TRANSIT_T# >= 1
+            SPACE_TRANSIT_T# = 1
+            stDone = 1
+        endif
+        stEase# = SPACE_TRANSIT_T# * SPACE_TRANSIT_T# * (3 - 2 * SPACE_TRANSIT_T#)
+        SURFACE_PAN# = SPLASH_PAN * (1 - stEase#)
+        spaceMusicDuck(1 - SPACE_TRANSIT_T#)
+        gosub frame_menu_render
+        sync
+    until stDone
+    applyMusicVolume()
+
+    ` and under the sea again, back to the board, the way that a game starts
+    SPACE_TRANSIT = 4
+    SURFACE_PAN# = 0
+    TRANSITION_TO_MENU = 0
+    gosub menu_transition
+    SPACE_TRANSIT = 0
+    SPACE_MENU_CHROME_BACK = 1
+    gosub space_menu_close
+
+    ` they come down into their cells as meteors, and blow up what is around them
+    SPACE_SHOWN = 1
+    stStart = game ms()
+    stDone = 0
+    repeat
+        gosub update_frame
+        stAge = game ms() - stStart
+        stDone = spaceMeteorFrame(stAge)
+        sync
+    until stDone
+    hintShow(1)
+return
+
+` THE ROUND IS WON IN SPACE (Chris, 2026-11-27: "if we happen to get to end of round in space, then we zoom all the way
+` down, do the upgrade, and then zoom back up to space where we left off"). the room fades with everything in it where
+` it is, the camera comes down from the stars and under the sea, the round ends the way that it does on the board (its
+` cue, its party, the upgrade screen), and then the camera goes back up, past the boat and the sky, to the room.
+space_round_break:
+    stStart = game ms()
+    stDone = 0
+    repeat
+        gosub update_frame
+        stAge = game ms() - stStart
+        stFade# = stAge
+        stFade# = 1 - stFade# / 600.0
+        if stFade# <= 0
+            stFade# = 0
+            stDone = 1
+        endif
+        spaceDrawRoom(stFade#)
+        sync
+    until stDone
+
+    ` down from the stars, and under the sea
+    spaceHideAll()
+    SPACE_SHOWN = 1
+    gosub space_menu_open
+    SURFACE_UP = 1
+    SURFACE_SINK# = 0
+    SURFACE_PAN# = SPLASH_PAN
+    show sprite MENU_COMPOSITE_SPRITE
+    MENU_INVERT = 1
+    SPACE_TRANSIT = 5
+    stStart = game ms()
+    stDone = 0
+    repeat
+        stAge = game ms() - stStart
+        SPACE_TRANSIT_T# = stAge
+        SPACE_TRANSIT_T# = SPACE_TRANSIT_T# / SPACE_SKY_MS
+        if SPACE_TRANSIT_T# >= 1
+            SPACE_TRANSIT_T# = 1
+            stDone = 1
+        endif
+        stEase# = SPACE_TRANSIT_T# * SPACE_TRANSIT_T# * (3 - 2 * SPACE_TRANSIT_T#)
+        SURFACE_PAN# = SPLASH_PAN * (1 - stEase#)
+        spaceMusicDuck(1 - SPACE_TRANSIT_T#)
+        gosub frame_menu_render
+        sync
+    until stDone
+    applyMusicVolume()
+    SPACE_TRANSIT = 4
+    SURFACE_PAN# = 0
+    TRANSITION_TO_MENU = 0
+    gosub menu_transition
+    SPACE_TRANSIT = 0
+    SPACE_MENU_CHROME_BACK = 1
+    gosub space_menu_close
+    hintShow(1)
+
+    ` the end of the round, the way that the main loop has it, until the upgrade has been picked
+    stDone = 0
+    repeat
+        gosub update_frame
+        gosub handle_ability_selection
+        sync
+        if REQUEST_ABILITY_SELECTION = 0 and SCORE_BAR_HOLD = 0 then stDone = 1
+        if REQUEST_GAME_END then stDone = 1
+    until stDone
+
+    ` the game is over: there is nothing to go back up for
+    if REQUEST_GAME_END
+        SPACE_TRIP_ABORT = 1
+        spaceHideAll()
+        return
+    endif
+
+    ` and back up, to the room, where they are waiting
+    hintShow(0)
+    gosub space_menu_open
+    SPACE_TRANSIT = 6
+    TRANSITION_TO_MENU = 1
+    gosub menu_transition
+    stStart = game ms()
+    stDone = 0
+    repeat
+        stAge = game ms() - stStart
+        SPACE_TRANSIT_T# = stAge
+        SPACE_TRANSIT_T# = SPACE_TRANSIT_T# / SPACE_SKY_MS
+        if SPACE_TRANSIT_T# >= 1
+            SPACE_TRANSIT_T# = 1
+            stDone = 1
+        endif
+        stEase# = SPACE_TRANSIT_T# * SPACE_TRANSIT_T# * (3 - 2 * SPACE_TRANSIT_T#)
+        SURFACE_PAN# = SPLASH_PAN * stEase#
+        spaceMusicDuck(SPACE_TRANSIT_T#)
+        gosub frame_menu_render
+        sync
+    until stDone
+    stCutTime# = game ms() * .001
+    SPACE_SKY_HORIZON# = SURFACE_HORIZON + sin(stCutTime# * .9) * 2.5 + SPLASH_PAN
+    SPACE_TRANSIT = 0
+    gosub space_menu_close
+    spaceCameraUp()
+    stStart = game ms()
+    stDone = 0
+    repeat
+        gosub update_frame
+        stAge = game ms() - stStart
+        stFade# = stAge
+        stFade# = stFade# / 600.0
+        if stFade# >= 1
+            stFade# = 1
+            stDone = 1
+        endif
+        spaceDrawRoom(stFade#)
+        sync
+    until stDone
+return
+
+
+` the main menu, under the trip: its surface, its boat and its sky, with none of the menu on it
+space_menu_open:
+    ` menu_open_main, without its page: setMenuPage brings the lines of the menu back in, with the drop-ins of the
+    ` menu's juice, and they could be seen for a moment on the way down (Chris: "I see a menu flash on our way down")
+    MENU_MODE = MENU_MODE_MAIN
+    show sprite MENU_BG_SPRITE
+    hide sprite MENU_DIM_SPRITE
+    showSurface(1)
+    create basic tween MENU_FADE_TWEEN_ID, 1, 1, 1, 0
+    showMenuChrome(0)
+    setMenuChromeAlpha(0)
+return
+
+` and the game again, with the menu as it was, for the next time that it opens
+space_menu_close:
+    LOGO_PAN# = 0
+    logoWaterHide()
+    hide sprite MENU_COMPOSITE_SPRITE
+    ` THE MASK. the menu is drawn through the mask that the last wave left, the right way round. a wave up leaves it the
+    ` other way to a wave down, so when the last wave was up (and the trip went on into space, or to Mars, with no wave
+    ` back down), the next menu has to be drawn the other way round too. it was not, and the initials and the tables
+    ` after Mars were there but could not be seen (Chris: "we need to get our initial entry screen").
+    MENU_INVERT = 0
+    if TRANSITION_TO_MENU = 1 then MENU_INVERT = 1
+    MENU_MODE = MENU_MODE_CLOSED
+    SURFACE_PAN# = 0
+    ` THE MENU FLASH (Chris, 2026-11-27: "there is still a menu flash when we leave space"). the menu's render target
+    ` keeps the last picture that was drawn on it. the chrome used to come back here at the cut up to space too, and
+    ` that frame, with the panel and its lines over the stars, was what the trip back down showed first. so the chrome
+    ` stays away for as long as the trip goes on, and only comes back once it is back under the sea (or after Mars).
+    if SPACE_MENU_CHROME_BACK
+        SPACE_MENU_CHROME_BACK = 0
+        showMenuChrome(1)
+        setMenuChromeAlpha(1)
+    endif
+return
+
+
+` MARS. handle_coral_ending comes here, the way that it goes to the other endings. the camera is still up in space.
+mars_finale:
+    set text loc CORAL_END_TEXT_ID, "coral.end.mars"
+    color text CORAL_END_TEXT_ID, rgb(255, 196, 160)
+    set text loc CORAL_END_SUB_TEXT_ID, "coral.end.moves", "moves", CURRENT_MOVE_COUNT
+    color text CORAL_END_SUB_TEXT_ID, rgb(160, 215, 255)
+    hintShow(0)
+    SCORE_BAR_FIZZ_MS = game ms() + 10000000
+    HUD_KEEP# = 0
+    applyHudFade()
+
+    stStart = game ms()
+    stDone = 0
+    repeat
+        gosub update_frame
+        stAge = game ms() - stStart
+        stDone = marsFrame(stAge)
+        sync
+    until stDone
+    marsEnd()
+    showMenuChrome(1)
+    setMenuChromeAlpha(1)
+    HUD_KEEP# = 0
+    applyHudFade()
+return
+
+` THE DEBUG WINDOW ("Space trip"). frame_dbg comes here on every frame, the frames of the trip too.
+frame_debug_space:
+    begin debug window("Space trip")
+    spaceDebug()
+    end debug window
+return
+
+routines_space_exit:
+
+
+` A CLEAN SLATE (Chris, 2026-11-27: "when I start a new game, I already see the rocket and the progress bar, but I
+` shouldn't"). whether the trip has been taken, and which kinds have escaped, belong to the game: a new game has
+` neither, and they are kept in the saved game, so that Resume brings them back, and undo goes back with them.
+function spaceForget()
+    SPACE_TRIPPED = 0
+    SPACE_OUT_N = 0
+    for sfgK = 0 to SPACE_KINDS
+        SPACE_ESCAPED(sfgK) = 0
+    next
+endfunction
+
+` THE SAVED GAME. save_game and load_game call these.
+function spaceSave()
+    set pref SPACE_SAVE_PREF, SPACE_TRIPPED
+    for ssvK = 1 to SPACE_KINDS
+        set pref SPACE_SAVE_PREF + ssvK, SPACE_ESCAPED(ssvK)
+    next
+endfunction
+
+function spaceLoad()
+    spaceForget()
+    SPACE_TRIPPED = get pref(SPACE_SAVE_PREF, 0)
+    for sldK = 1 to SPACE_KINDS
+        if get pref(SPACE_SAVE_PREF + sldK, 0) > 0
+            SPACE_ESCAPED(sldK) = 1
+            SPACE_OUT_N = SPACE_OUT_N + 1
+        endif
+    next
+endfunction
+
+` a new game: no trip yet, and nothing of space on the screen
+function spaceReset()
+    spaceForget()
+    SPACE_TRIPS = 0
+    SPACE_OUT = 0
+    SPACE_LAUNCH_DUE = 0
+    SPACE_ACCEPT_MS = -1
+    SPACE_TRANSIT = 0
+    SPACE_MOVING = -1
+    SPACE_AUTO = 0
+    MARS_ENDING_DUE = 0
+    MARS_SHOWN = 0
+    MARS_SPLASH_MS = 0
+    MARS_FROZEN = 0
+    spaceHideAll()
+endfunction
+
+` A COLONY IS FOUNDED. once the Mars ending has played, the kinds that escaped are let go of, so that the next
+` game starts with the bar of Mars empty, and a new colony can be made. the trip stays known, so the rocket is
+` still there. see MARS in fish_headers_space.
+function spaceColonyFounded()
+    for scfK = 1 to SPACE_KINDS
+        SPACE_ESCAPED(scfK) = 0
+    next
+    SPACE_OUT_N = 0
+endfunction
+
+` (THE JUICE OF SPACE) the shake of the screen, dying away; off for good once it is gone
+function spaceShakeStep()
+    if SPACE_SHAKE# > .05 and menuJuiceMotion()
+        set screen shake amount SPACE_SHAKE#
+        SPACE_SHAKE# = SPACE_SHAKE# * .8
+        SPACE_SHAKE_ON = 1
+    else
+        SPACE_SHAKE# = 0
+        if SPACE_SHAKE_ON
+            SPACE_SHAKE_ON = 0
+            set screen shake amount 0
+        endif
+    endif
+endfunction
+
+function spaceHideAll()
+    set render target camera 1, 0
+    SPACE_SHAKE# = 0
+    spaceShakeStep()
+    spaceHideClocks()
+    spaceSparkleHide()
+    if UNDO_FLASH_SPRITE > 0
+        position sprite UNDO_FLASH_SPRITE, 0, 0
+    endif
+    if SPACE_MADE = 0 then exitfunction
+    SPACE_SHOWN = 0
+    hide sprite SPACE_SKY_SPRITE
+    hide sprite SPACE_FADE_SPRITE
+    hide sprite SPACE_FLOOR_SPRITE
+    hide sprite SPACE_EXIT_SPRITE
+    hide sprite SPACE_CURSOR_SPRITE
+    hide sprite SPACE_MARS_SPRITE
+    hide sprite SPACE_LAND_SPRITE
+    hide sprite SPACE_BIG_BUB
+    hide sprite SPACE_WALL_INK
+    hide text SPACE_HINT_TEXT
+    hide text SPACE_MOVES_TEXT
+    if MARS_MADE
+        hide sprite MARS_SKY_SPRITE
+        hide sprite MARS_LAND_SPRITE
+        hide sprite MARS_SEA_SPRITE
+        hide sprite MARS_FLASH_SPRITE
+        hide sprite MARS_ROVER_SPRITE
+        hide sprite MARS_BOULDER(0)
+        hide sprite MARS_BOULDER(1)
+    endif
+    for shaI = 0 to 4
+        hide sprite SPACE_WALLS(shaI)
+    next
+    for shaI = 0 to 48
+        hide sprite SPACE_ROCK_SPR(shaI)
+    next
+    for shaI = 0 to SPACE_PIECE_MAX - 1
+        hide sprite SPACE_P_SPR(shaI)
+        hide sprite SPACE_P_BUB(shaI)
+        hide sprite SPACE_P_UFO(shaI)
+    next
+    for shaI = 0 to SPACE_ORBIT_MAX - 1
+        hide sprite SPACE_ORBIT_SPR(shaI)
+        hide sprite SPACE_ORBIT_BUB(shaI)
+        hide sprite SPACE_PIP_SPR(shaI)
+    next
+endfunction
+
+
+` THE ROCKET, on every frame: there with five bubbles, or always once the trip has been taken. see THE ROCKET.
+function spaceSlotStep()
+    if SPACE_SLOT_MADE = 0
+        SPACE_SLOT_MADE = 1
+        reserve sprite id(SPACE_ROCKET_SPRITE)
+        sprite SPACE_ROCKET_SPRITE, 0, 0, TEX_SPACE_UFO_L
+        order sprite SPACE_ROCKET_SPRITE, ORDER_BUBBLED + 1
+        hide sprite SPACE_ROCKET_SPRITE
+        ` the mark over it, the way that a quest has its check mark beside it
+        reserve sprite id(SPACE_MARK_SPRITE)
+        sprite SPACE_MARK_SPRITE, 0, 0, TEX_SPACE_ARROW
+        order sprite SPACE_MARK_SPRITE, ORDER_BUBBLED
+        hide sprite SPACE_MARK_SPRITE
+        reserve sprite id(SPACE_CHECK_SPRITE)
+        sprite SPACE_CHECK_SPRITE, 0, 0, TEX_SPACE_ARROW
+        order sprite SPACE_CHECK_SPRITE, ORDER_BUBBLED + 1
+        hide sprite SPACE_CHECK_SPRITE
+    endif
+
+    SPACE_BUBBLES = 0
+    for sssI = 0 to CELL_COUNT - 1
+        if BUBBLED_AT(sssI) then SPACE_BUBBLES = SPACE_BUBBLES + 1
+    next
+
+    sssOn = 0
+    if SPACE_ON
+        if SPACE_BUBBLES >= SPACE_NEED then sssOn = 1
+        if SPACE_TRIPPED then sssOn = 1
+    endif
+    if DEMO_MODE then sssOn = 0
+    if QB_PHASE <> 0 then sssOn = 0
+    if TUTORIAL_BOARD then sssOn = 0
+    if PUZZLE_ON then sssOn = 0
+    if LESSON_ON then sssOn = 0
+    if SPACE_SHOWN then sssOn = 0
+    sssAway = tideAwayBlocks()
+    if sssAway then sssOn = 0
+    SPACE_SLOT_ON = sssOn
+    SPACE_SLOT_READY = 0
+    if sssOn
+        if SPACE_BUBBLES >= SPACE_NEED then SPACE_SLOT_READY = 1
+    endif
+
+    if sssOn = 0 and SPACE_LAUNCH_DUE = 0
+        if SPACE_OUT
+            SPACE_OUT = 0
+            QUEST_CURSOR_OUT = 0
+        endif
+        SPACE_ACCEPT_MS = -1
+    endif
+    ` a launched rocket stays where it was shifted to, until the trip starts
+    if SPACE_LAUNCH_DUE then sssOn = 1
+
+    sssWant# = sssOn
+    ` IT COMES IN FROM THE SKY (Chris, 2026-11-27: "when we first get the ufo quest item to appear, it should come in
+    ` from the sky and nestle there"). when it shows up from nothing, it is there at its full size at once, and flies in
+    if sssOn and SPACE_SLOT_SHOWN# <= 0
+        SPACE_SLOT_ARRIVE_MS = game ms()
+        SPACE_SLOT_NESTLED = 0
+        SPACE_SLOT_SHOWN# = 1
+    endif
+    SPACE_SLOT_SHOWN# = SPACE_SLOT_SHOWN# + (sssWant# - SPACE_SLOT_SHOWN#) * .2
+    if abs(sssWant# - SPACE_SLOT_SHOWN#) < .02 then SPACE_SLOT_SHOWN# = sssWant#
+    if SPACE_SLOT_SHOWN# <= 0
+        hide sprite SPACE_ROCKET_SPRITE
+        hide sprite SPACE_MARK_SPRITE
+        hide sprite SPACE_CHECK_SPRITE
+        hide text SPACE_LABEL_TEXT
+        exitfunction
+    endif
+
+    ` beside the top row, where a quest of the stack would be
+    sssNow# = game ms()
+    sssX# = getCellX(CELL_COLUMN_COUNT - 1)
+    sssX# = sssX# + CELL_SIZE
+    sssY# = getCellY(0)
+    sssBob# = sin(sssNow# * .004) * 1.5
+    sssSize# = 16
+    if CELL_ART_SIZE >= 30 then sssSize# = 32
+    sssAlpha = 110
+    ` it is a little UFO now (Chris: "instead of a rocket ship, it should be the ufo symbol"), and it only bobs: it
+    ` used to shake and puff while it could go, which was too much
+    if SPACE_SLOT_READY then sssAlpha = 255
+    ` THE SHIFT UP. a swap up shifts the rocket onto the mark over it, the way that a swap puts a quest onto its
+    ` check mark, and that launches it. the cursor rides up with it.
+    sssShift# = 0
+    if SPACE_ACCEPT_MS >= 0
+        sssShiftT# = sssNow# - SPACE_ACCEPT_MS
+        sssShiftLen# = QUEST_ACCEPT_TIME
+        sssShift# = sssShiftT# / sssShiftLen#
+        if sssShift# >= 1
+            sssShift# = 1
+            SPACE_ACCEPT_MS = -1
+            SPACE_OUT = 0
+            QUEST_CURSOR_OUT = 0
+            QUEST_CURSOR_EASED# = 0
+            SPACE_LAUNCH_DUE = 1
+            playMusicNote(INSTRUMENT_BELL, C5, .4)
+            spawnBubbles(sssX#, sssY#, CELL_SIZE / 2, 10, 0, rgb(255, 210, 140))
+        endif
+        sssShift# = sssShift# * sssShift# * (3 - 2 * sssShift#)
+    endif
+    if SPACE_LAUNCH_DUE then sssShift# = 1
+    sssRocketY# = sssY# - CELL_SIZE * sssShift#
+    if SPACE_ACCEPT_MS >= 0
+        position sprite SELECTION_SPRITE, sssX#, sssRocketY#
+    endif
+
+    ` the way in: down out of the sky from the left, slowing, in a curve; then it settles into its place with a little
+    ` bounce, and puffs, as if it had set down there
+    sssArrX# = 0
+    sssArrY# = 0
+    sssArriving = 0
+    if SPACE_SLOT_ARRIVE_MS >= 0
+        sssArr# = sssNow# - SPACE_SLOT_ARRIVE_MS
+        sssArrLen# = SPACE_SLOT_ARRIVE_LEN
+        sssArr# = sssArr# / sssArrLen#
+        if sssArr# >= 1
+            SPACE_SLOT_ARRIVE_MS = -1
+        else
+            sssArriving = 1
+            sssFly# = sssArr# / .72
+            if sssFly# > 1 then sssFly# = 1
+            sssFlyE# = 1 - (1 - sssFly#) * (1 - sssFly#) * (1 - sssFly#)
+            sssFromX# = sssX# - 150
+            sssFromY# = -30
+            sssArrX# = (sssFromX# - sssX#) * (1 - sssFlyE#)
+            sssArrY# = (sssFromY# - sssY#) * (1 - sssFlyE#)
+            ` it swings out to the right a little on the way, and comes back in to its place
+            sssArrX# = sssArrX# + sin(sssFlyE# * 3.1416) * 26
+            if sssFly# < 1
+                if rnd(2) = 0
+                    spawnBubbles(sssX# + sssArrX#, sssY# + sssArrY# + 5, 3, 1, 0, rgb(190, 255, 220))
+                endif
+            else
+                if SPACE_SLOT_NESTLED = 0
+                    SPACE_SLOT_NESTLED = 1
+                    spawnBubbles(sssX#, sssY# + 9, CELL_SIZE / 4, 3, 0, rgb(190, 255, 220))
+                    playMusicNote(INSTRUMENT_BELL, A5, .22)
+                endif
+                sssSettle# = (sssArr# - .72) / .28
+                sssArrY# = 0 - sin(sssSettle# * 6.2832) * 4 * (1 - sssSettle#)
+            endif
+        endif
+    endif
+
+    ` THE MARK (Chris, 2026-11-27: "a glowing arrow that pulses up a bit"): one cell over it, while the cursor is out
+    ` on a UFO that can go, an arrow pointing up, with a soft glow behind it, that rises a little and fades, over and over
+    if SPACE_OUT and SPACE_SLOT_READY and SPACE_LAUNCH_DUE = 0
+        sssPulseMs = game ms() mod 900
+        sssPulse# = sssPulseMs
+        sssPulse# = sssPulse# / 900.0
+        sssRise# = sssPulse# * 5
+        sssGlow# = 1 - sssPulse# * .6
+        show sprite SPACE_MARK_SPRITE
+        position sprite SPACE_MARK_SPRITE, sssX#, (sssY# - CELL_SIZE) - sssRise#
+        size sprite SPACE_MARK_SPRITE, 20 + 4 * sssPulse#, 20 + 4 * sssPulse#
+        color sprite SPACE_MARK_SPRITE, rgb(150, 255, 200, 70 * sssGlow# * (1 - sssShift#))
+        show sprite SPACE_CHECK_SPRITE
+        position sprite SPACE_CHECK_SPRITE, sssX#, (sssY# - CELL_SIZE) - sssRise#
+        size sprite SPACE_CHECK_SPRITE, 11, 11
+        color sprite SPACE_CHECK_SPRITE, rgb(170, 255, 210, 255 * sssGlow# * (1 - sssShift#))
+    else
+        hide sprite SPACE_MARK_SPRITE
+        hide sprite SPACE_CHECK_SPRITE
+    endif
+
+    show sprite SPACE_ROCKET_SPRITE
+    position sprite SPACE_ROCKET_SPRITE, sssX# + sssArrX#, (sssRocketY# + sssBob#) + sssArrY#
+    size sprite SPACE_ROCKET_SPRITE, sssSize# * SPACE_SLOT_SHOWN#, sssSize# * SPACE_SLOT_SHOWN#
+    set sprite alpha SPACE_ROCKET_SPRITE, sssAlpha * SPACE_SLOT_SHOWN#
+
+    ` under it: how many bubbles it still wants. once it can go, it says so only while the cursor is out on it.
+    sssLabel = 1
+    if SPACE_SLOT_READY
+        set text loc SPACE_LABEL_TEXT, "quest.space.go"
+        color text SPACE_LABEL_TEXT, rgb(255, 220, 150)
+        if SPACE_OUT = 0 then sssLabel = 0
+    else
+        if sssArriving then sssLabel = 0
+        set text loc SPACE_LABEL_TEXT, "quest.space.count", "have", SPACE_BUBBLES, "need", SPACE_NEED
+        color text SPACE_LABEL_TEXT, rgb(190, 215, 255)
+    endif
+    if sssLabel = 0
+        hide text SPACE_LABEL_TEXT
+        exitfunction
+    endif
+    show text SPACE_LABEL_TEXT
+    set text position SPACE_LABEL_TEXT, sssX#, sssY# + CELL_SIZE * .5 + 3
+    set text alpha SPACE_LABEL_TEXT, 230 * SPACE_SLOT_SHOWN#
+
+endfunction
+
+` the cursor has been pushed on the game's board. 1 when the rocket took it. qsCursorBumped asks this first.
+function spaceCursorBumped(scbX, scbY, scbSwap)
+    if SPACE_OUT
+        if SPACE_ACCEPT_MS >= 0 then exitfunction 1 `nothing while it shifts
+        if scbSwap
+            ` THE SHIFT UP: a swap up, onto the mark over it, launches it
+            if scbX = 0 and scbY = -1
+                spaceTryLaunch()
+            endif
+        else
+            ` a step back toward the board brings the cursor in
+            if scbX = -1 and scbY = 0
+                SPACE_OUT = 0
+                QUEST_CURSOR_OUT = 0
+            endif
+        endif
+        exitfunction 1
+    endif
+    if SPACE_SLOT_ON = 0 then exitfunction 0
+    if scbSwap then exitfunction 0
+    if scbX <> 1 then exitfunction 0
+    if scbY <> 0 then exitfunction 0
+    if SELECTION_POS.x <> CELL_COLUMN_COUNT - 1 then exitfunction 0
+    if SELECTION_POS.y <> 0 then exitfunction 0
+    scbBusy = qsScoring()
+    if scbBusy
+        cursorShakeNo()
+        exitfunction 1
+    endif
+    SPACE_OUT = 1
+    QUEST_CURSOR_OUT = 1
+endfunction 1
+
+function spaceTryLaunch()
+    if SPACE_SLOT_READY = 0
+        cursorShakeNo()
+        exitfunction
+    endif
+    ` it shifts up onto the mark, with the swell of sound that a swap makes. spaceSlotStep launches it once it is there.
+    SPACE_ACCEPT_MS = game ms()
+    create basic tween SWAP_TWEEN_SFX, 0, 1, QUEST_ACCEPT_TIME + 1, 0
+    set tween type SWAP_TWEEN_SFX, 1
+endfunction
+
+
+
+
+` lay a room out: its rocks, the aliens, and ours in its seats, from SPACE_TAKE. the pieces are where it says.
+function spaceLay(slRoom)
+    SPACE_ROOM = slRoom
+    SPACE_EXIT = SPACE_ROOM_EXIT(slRoom)
+    if SPACE_MIRROR then SPACE_EXIT = 6 - SPACE_EXIT
+    SPACE_HIST_N = 0
+    SPACE_PIECES = 0
+    slSeat = 0
+    for slY = 0 to 48
+        SPACE_ROCK(slY) = 0
+    next
+    for slY = 0 to SPACE_H - 1
+        slRow = SPACE_ROOM_ROW(slRoom * 7 + slY)
+        for slX = 0 to SPACE_W - 1
+            slCode = slRow mod 4
+            slRow = slRow / 4
+            ` turned around, left for right (THE ROOMS ARE DEALT)
+            slAt = slX
+            if SPACE_MIRROR then slAt = 6 - slX
+            if slCode = 1 then SPACE_ROCK(slAt + slY * 7) = 1
+            if slCode >= 2
+                if SPACE_PIECES < SPACE_PIECE_MAX
+                    slP = SPACE_PIECES
+                    SPACE_PIECES = SPACE_PIECES + 1
+                    SPACE_P_TYPE(slP) = slCode
+                    SPACE_P_X(slP) = slAt
+                    SPACE_P_Y(slP) = slY
+                    SPACE_P_GONE(slP) = 0
+                    SPACE_P_GONE_MS(slP) = 0
+                    SPACE_P_KIND(slP) = 0
+                    SPACE_P_CELL(slP) = -1
+                    SPACE_P_BONK#(slP) = 0
+                    if slCode = 3
+                        if slSeat < SPACE_TAKE_N
+                            SPACE_P_CELL(slP) = SPACE_TAKE(slSeat)
+                            SPACE_P_KIND(slP) = CELLS(SPACE_TAKE(slSeat)).value
+                        else
+                            SPACE_P_KIND(slP) = (slSeat mod SPACE_KINDS) + 1
+                        endif
+                        slSeat = slSeat + 1
+                    endif
+                endif
+            endif
+        next
+    next
+    spaceKeepStart()
+    ` THE CLOCKS, from the room's own answer
+    spaceClocksSet()
+    SPACE_PUSHES = 0
+    SPACE_ESCAPES_NOW = 0
+    SPACE_FINISH_MS = 0
+    SPACE_WANT_BACK = 0
+    SPACE_MOVING = -1
+    for slK = 0 to SPACE_ORBIT_MAX - 1
+        SPACE_JOIN_MS(slK) = 0
+    next
+    ` the cursor starts on the first of ours
+    SPACE_CX = 3
+    SPACE_CY = 3
+    for slP = SPACE_PIECES - 1 to 0 step -1
+        if SPACE_P_TYPE(slP) = 3
+            SPACE_CX = SPACE_P_X(slP)
+            SPACE_CY = SPACE_P_Y(slP)
+        endif
+    next
+    spaceSnapDraw()
+endfunction
+
+` starting over comes back to how it is now
+function spaceKeepStart()
+    for skI = 0 to SPACE_PIECE_MAX - 1
+        SPACE_START_X(skI) = SPACE_P_X(skI)
+        SPACE_START_Y(skI) = SPACE_P_Y(skI)
+        SPACE_START_GONE(skI) = SPACE_P_GONE(skI)
+    next
+    ` the clocks go on from where they are: nothing goes back past an escape, or a re-entry
+    for skI = 0 to SPACE_PIECE_MAX - 1
+        SPACE_P_CLOCK0(skI) = SPACE_P_CLOCK0(skI) - SPACE_HIST_N
+    next
+    SPACE_HIST_N = 0
+    SPACE_HIST_TOP = 0
+endfunction
+
+` every piece drawn right in its cell
+function spaceSnapDraw()
+    for ssdI = 0 to SPACE_PIECE_MAX - 1
+        SPACE_P_DX#(ssdI) = (SPACE_P_X(ssdI) + .5) * SPACE_CELL
+        SPACE_P_DY#(ssdI) = (SPACE_P_Y(ssdI) + .5) * SPACE_CELL
+    next
+endfunction
+
+` the piece in a cell of the room, or -1
+function spacePieceAt(spaX, spaY)
+    spaAt = -1
+    for spaI = 0 to SPACE_PIECES - 1
+        if SPACE_P_GONE(spaI) = 0
+            if SPACE_P_X(spaI) = spaX and SPACE_P_Y(spaI) = spaY then spaAt = spaI
+        endif
+    next
+endfunction spaAt
+
+` 1 when nothing can go into this cell: the walls, a rock, or a piece
+function spaceBlocked(sbkX, sbkY)
+    if sbkX < 0 then exitfunction 1
+    if sbkY < 0 then exitfunction 1
+    if sbkX >= SPACE_W then exitfunction 1
+    if sbkY >= SPACE_H then exitfunction 1
+    if SPACE_ROCK(sbkX + sbkY * 7) then exitfunction 1
+    sbkAt = spacePieceAt(sbkX, sbkY)
+    if sbkAt >= 0 then exitfunction 1
+endfunction 0
+
+` ZERO GRAVITY. where a push takes a piece: it drifts until it bumps into something. one of ours that drifts
+` up into the way out goes through it. this only looks: SPACE_SLIDE_N, _X, _Y and _OUT say what it found.
+function spaceSlide(sslP, sslWay)
+    sslDX = 0
+    sslDY = 0
+    if sslWay = 0 then sslDY = -1
+    if sslWay = 1 then sslDX = 1
+    if sslWay = 2 then sslDY = 1
+    if sslWay = 3 then sslDX = -1
+    sslX = SPACE_P_X(sslP)
+    sslY = SPACE_P_Y(sslP)
+    SPACE_SLIDE_N = 0
+    SPACE_SLIDE_OUT = 0
+    sslGoing = 1
+    while sslGoing
+        sslNX = sslX + sslDX
+        sslNY = sslY + sslDY
+        if sslNY < 0 and sslWay = 0
+            if sslNX = SPACE_EXIT and SPACE_P_TYPE(sslP) = 3
+                SPACE_SLIDE_OUT = 1
+            endif
+        endif
+        sslStop = spaceBlocked(sslNX, sslNY)
+        if sslStop
+            sslGoing = 0
+        else
+            sslX = sslNX
+            sslY = sslNY
+            SPACE_SLIDE_N = SPACE_SLIDE_N + 1
+        endif
+    endwhile
+    SPACE_SLIDE_X = sslX
+    SPACE_SLIDE_Y = sslY
+endfunction
+
+` a push, with nothing to see: it is just done. 1 when it moved anything. the tests and starting over use it.
+function spacePushNow(spnP, spnWay)
+    spaceSlide(spnP, spnWay)
+    if SPACE_SLIDE_N = 0 and SPACE_SLIDE_OUT = 0 then exitfunction 0
+    SPACE_P_X(spnP) = SPACE_SLIDE_X
+    SPACE_P_Y(spnP) = SPACE_SLIDE_Y
+    if SPACE_SLIDE_OUT
+        SPACE_P_GONE(spnP) = 1
+        SPACE_P_Y(spnP) = -1
+    endif
+endfunction 1
+
+` start over (back to the last escape), and then make every push since, but the last one when it is an undo
+function spaceReplay(srKeep)
+    for srI = 0 to SPACE_PIECE_MAX - 1
+        SPACE_P_X(srI) = SPACE_START_X(srI)
+        SPACE_P_Y(srI) = SPACE_START_Y(srI)
+        SPACE_P_GONE(srI) = SPACE_START_GONE(srI)
+    next
+    SPACE_HIST_N = srKeep
+    if srKeep > 0
+        for srI = 0 to srKeep - 1
+            srMoved = spacePushNow(SPACE_HIST(srI) / 4, SPACE_HIST(srI) mod 4)
+        next
+    endif
+    spaceSnapDraw()
+endfunction
+
+` a push that the player made: it drifts across, and it may go out
+function spacePush(sppP, sppWay)
+    spaceSlide(sppP, sppWay)
+    if SPACE_SLIDE_N = 0 and SPACE_SLIDE_OUT = 0
+        ` it is up against something already: it bonks
+        SPACE_P_BONK#(sppP) = 1
+        SPACE_P_SQUASH_WAY(sppP) = sppWay
+        playMusicNote(INSTRUMENT_BELL, D4, .12)
+        spaceWayStep(sppWay)
+        spaceSparkBurst(SPACE_LEFT# + SPACE_P_DX#(sppP) + SPACE_WAY_DX * SPACE_CELL * .5, SPACE_TOP# + SPACE_P_DY#(sppP) + SPACE_WAY_DY * SPACE_CELL * .5, 0 - SPACE_WAY_DX, 0 - SPACE_WAY_DY, 3, 40, 1)
+        exitfunction
+    endif
+    if SPACE_HIST_N < SPACE_HIST_MAX
+        SPACE_HIST(SPACE_HIST_N) = sppP * 4 + sppWay
+        SPACE_HIST_N = SPACE_HIST_N + 1
+    endif
+    ` a new push forgets what could be put back (A NEW MOVE FORGETS THE REDO, in fish_headers_undo)
+    SPACE_HIST_TOP = SPACE_HIST_N
+    SPACE_PUSHES = SPACE_PUSHES + 1
+    SPACE_MOVING = sppP
+    SPACE_MOVE_MS = game ms()
+    SPACE_MOVE_FX# = SPACE_P_DX#(sppP)
+    SPACE_MOVE_FY# = SPACE_P_DY#(sppP)
+    SPACE_MOVE_TX# = (SPACE_SLIDE_X + .5) * SPACE_CELL
+    SPACE_MOVE_TY# = (SPACE_SLIDE_Y + .5) * SPACE_CELL
+    SPACE_MOVE_ESCAPE = SPACE_SLIDE_OUT
+    sppCells = SPACE_SLIDE_N
+    ` (THE JUICE OF SPACE) what it is going to hit, and the puff out of its back as it is pushed off
+    SPACE_MOVE_WAY = sppWay
+    SPACE_MOVE_CELLS = SPACE_SLIDE_N
+    spaceWayStep(sppWay)
+    SPACE_MOVE_HIT_P = -1
+    SPACE_MOVE_HIT_ROCK = -1
+    sppHX = SPACE_SLIDE_X + SPACE_WAY_DX
+    sppHY = SPACE_SLIDE_Y + SPACE_WAY_DY
+    if sppHX >= 0 and sppHY >= 0 and sppHX < SPACE_W and sppHY < SPACE_H
+        if SPACE_ROCK(sppHX + sppHY * 7)
+            SPACE_MOVE_HIT_ROCK = sppHX + sppHY * 7
+        else
+            SPACE_MOVE_HIT_P = spacePieceAt(sppHX, sppHY)
+        endif
+    endif
+    sppBackX# = SPACE_LEFT# + SPACE_P_DX#(sppP) - SPACE_WAY_DX * SPACE_CELL * .45
+    sppBackY# = SPACE_TOP# + SPACE_P_DY#(sppP) - SPACE_WAY_DY * SPACE_CELL * .45
+    spaceSparkBurst(sppBackX#, sppBackY#, 0 - SPACE_WAY_DX, 0 - SPACE_WAY_DY, 6, 55, 0)
+    if SPACE_SLIDE_OUT
+        ` into the middle of the way out, which is half a cell over the wall
+        SPACE_MOVE_TY# = -.35 * SPACE_CELL
+        sppCells = sppCells + 1
+    endif
+    SPACE_MOVE_LEN# = SPACE_MOVE_MIN_MS + sppCells * SPACE_CELL_MS
+    SPACE_P_X(sppP) = SPACE_SLIDE_X
+    SPACE_P_Y(sppP) = SPACE_SLIDE_Y
+    SPACE_CX = SPACE_SLIDE_X
+    SPACE_CY = SPACE_SLIDE_Y
+    playMusicNote(INSTRUMENT_SWELL, A4, .18)
+endfunction
+
+` the drift is over
+function spacePushDone()
+    spdP = SPACE_MOVING
+    SPACE_MOVING = -1
+    SPACE_P_DX#(spdP) = SPACE_MOVE_TX#
+    SPACE_P_DY#(spdP) = SPACE_MOVE_TY#
+    if SPACE_MOVE_ESCAPE
+        ` how fast it was going, out of the way out: it keeps going at that (OUT INTO ORBIT)
+        SPACE_P_ESC_V#(spdP) = (SPACE_MOVE_FY# - SPACE_MOVE_TY#) / SPACE_MOVE_LEN#
+        spaceEscape(spdP)
+        spaceReentryCheck()
+        exitfunction
+    endif
+    SPACE_P_BONK#(spdP) = 1
+    SPACE_P_SQUASH_WAY(spdP) = SPACE_MOVE_WAY
+    playMusicNote(INSTRUMENT_BELL, F4, .16)
+    spaceHit(spdP)
+    spaceReentryCheck()
+endfunction
+
+` (THE JUICE OF SPACE) which way a way goes: SPACE_WAY_DX and SPACE_WAY_DY
+function spaceWayStep(swsWay)
+    SPACE_WAY_DX = 0
+    SPACE_WAY_DY = 0
+    if swsWay = 0 then SPACE_WAY_DY = -1
+    if swsWay = 1 then SPACE_WAY_DX = 1
+    if swsWay = 2 then SPACE_WAY_DY = 1
+    if swsWay = 3 then SPACE_WAY_DX = -1
+endfunction
+
+` (THE JUICE OF SPACE) a drift has hit something: sparks back off it, a shake, a pluck, and what it hit is knocked
+function spaceHit(shP)
+    spaceWayStep(SPACE_MOVE_WAY)
+    shCells = SPACE_MOVE_CELLS
+    shX# = SPACE_LEFT# + SPACE_P_DX#(shP) + SPACE_WAY_DX * SPACE_CELL * .5
+    shY# = SPACE_TOP# + SPACE_P_DY#(shP) + SPACE_WAY_DY * SPACE_CELL * .5
+    shN = 4 + shCells * 2
+    if shN > 14 then shN = 14
+    spaceSparkBurst(shX#, shY#, 0 - SPACE_WAY_DX, 0 - SPACE_WAY_DY, shN, 50 + shCells * 14, 1)
+    shShake# = SPACE_SHAKE_MIN# + shCells * SPACE_SHAKE_PER_CELL#
+    if shShake# > SPACE_SHAKE_MAX# then shShake# = SPACE_SHAKE_MAX#
+    if shShake# > SPACE_SHAKE# then SPACE_SHAKE# = shShake#
+    ` the further it came, the lower and louder the knock
+    shNote = 5 - shCells
+    if shNote < 1 then shNote = 1
+    shVol# = .14 + shCells * .03
+    if shVol# > .32 then shVol# = .32
+    playMusicNote(INSTRUMENT_PLUCK, shNote, shVol#)
+    if SPACE_MOVE_HIT_P >= 0
+        SPACE_P_NUDGE#(SPACE_MOVE_HIT_P) = SPACE_NUDGE
+        SPACE_P_NUDGE_WAY(SPACE_MOVE_HIT_P) = SPACE_MOVE_WAY
+        if SPACE_P_BONK#(SPACE_MOVE_HIT_P) < .5 then SPACE_P_BONK#(SPACE_MOVE_HIT_P) = .5
+        SPACE_P_SQUASH_WAY(SPACE_MOVE_HIT_P) = SPACE_MOVE_WAY
+    endif
+    if SPACE_MOVE_HIT_ROCK >= 0
+        SPACE_ROCK_NUDGE#(SPACE_MOVE_HIT_ROCK) = SPACE_NUDGE * .7
+        SPACE_ROCK_NUDGE_WAY(SPACE_MOVE_HIT_ROCK) = SPACE_MOVE_WAY
+    endif
+endfunction
+
+` (THE JUICE OF SPACE) a spray of sparks from a point, mostly the way given (dx, dy; 0 and 0 all around), and fanned
+` out to the sides. speed is in pixels a second. hue: 0 a trail's twinkle, 1 warm, 2 the colors of an escape.
+function spaceSparkBurst(ssbX#, ssbY#, ssbDX, ssbDY, ssbN, ssbSpeed, ssbHue)
+    spaceSparkleTrail(-999, -999)
+    ssbNow = game ms()
+    for ssbK = 1 to ssbN
+        ssbI = SPACE_SPARK_NEXT
+        SPACE_SPARK_NEXT = (SPACE_SPARK_NEXT + 1) mod SPACE_SPARK_MAX
+        ssbAng# = rnd(628) * .01
+        ssbVX# = cos(ssbAng#) * .6
+        ssbVY# = sin(ssbAng#) * .6
+        ssbVX# = ssbVX# + ssbDX
+        ssbVY# = ssbVY# + ssbDY
+        ssbPace# = (50 + rnd(70)) * .01
+        SPACE_SPARK_AT(ssbI) = ssbNow
+        SPACE_SPARK_X#(ssbI) = ssbX# + rnd(5) - 2
+        SPACE_SPARK_Y#(ssbI) = ssbY# + rnd(5) - 2
+        SPACE_SPARK_VX#(ssbI) = ssbVX# * ssbSpeed * ssbPace#
+        SPACE_SPARK_VY#(ssbI) = ssbVY# * ssbSpeed * ssbPace#
+        SPACE_SPARK_SIZE(ssbI) = 2 + rnd(2)
+        if ssbHue = 0 then SPACE_SPARK_SIZE(ssbI) = 1 + rnd(2)
+        SPACE_SPARK_HUE(ssbI) = ssbHue
+        SPACE_SPARK_LIFE(ssbI) = 300 + rnd(300)
+        if ssbHue = 2 then SPACE_SPARK_LIFE(ssbI) = 600 + rnd(600)
+    next
+endfunction
+
+` ESCAPING. one of ours is out. its kind is kept as escaped forever, and the seventh kind brings Mars.
+function spaceEscape(seP)
+    SPACE_P_GONE(seP) = 1
+    SPACE_P_GONE_MS(seP) = game ms()
+    SPACE_P_Y(seP) = -1
+    SPACE_ESCAPES_NOW = SPACE_ESCAPES_NOW + 1
+    seKind = SPACE_P_KIND(seP)
+    ` one that was put out by the debug window, or a test, had no drift: it goes out at the speed of one
+    if SPACE_P_ESC_V#(seP) < .05 then SPACE_P_ESC_V#(seP) = .5
+    SPACE_P_JOINS(seP) = 0
+    SPACE_P_TURNSET(seP) = 0
+    seX# = SPACE_LEFT# + (SPACE_EXIT + .5) * SPACE_CELL
+    seY# = SPACE_TOP# - SPACE_CELL
+    starSparkles(seX#, seY#, 18, 10)
+    ` (THE JUICE OF SPACE) it bursts out of the way out, the room flashes, and it all shakes
+    spaceSparkBurst(seX#, seY# + SPACE_CELL * .5, 0, -1, 28, 120, 2)
+    spaceSparkBurst(seX#, seY# + SPACE_CELL * .5, 0, 0, 12, 70, 2)
+    if SPACE_SHAKE_ESCAPE# > SPACE_SHAKE# then SPACE_SHAKE# = SPACE_SHAKE_ESCAPE#
+    SPACE_FLASH# = 1
+    playMusicNote(INSTRUMENT_PLUCK, C6, .3)
+    ` POINTS FOR ESCAPING (Chris, 2026-11-27): every one that gets out scores, with the multiplier, and a kind that
+    ` is new to the game scores twice as much. the points go to the round bar, which is down on the board.
+    seNew = 0
+    if seKind >= 1 and seKind <= SPACE_KINDS
+        if SPACE_ESCAPED(seKind) = 0 then seNew = 1
+    endif
+    sePoints = SPACE_ESCAPE_POINTS * SCORE_MULTIPLIER
+    if seNew then sePoints = sePoints * 2
+    queueScore(sePoints, 0)
+    sePos as vec = {
+        x = seX#,
+        y = seY# - 6
+    }
+    seTxt = spawnPointsText(sePos, sePoints, 0, 1200, 1.4)
+    color text seTxt, rgb(255, 225, 150)
+    seNew = 0
+    if seKind >= 1 and seKind <= SPACE_KINDS
+        if SPACE_ESCAPED(seKind) = 0 then seNew = 1
+    endif
+    if seNew
+        SPACE_ESCAPED(seKind) = 1
+        SPACE_OUT_N = SPACE_OUT_N + 1
+        ` it goes into orbit once it has gone into the way out. see THE WAY OUT.
+        SPACE_JOIN_MS(seKind) = game ms() + SPACE_FLY_MS
+        SPACE_P_JOINS(seP) = 1
+        playMusicNote(INSTRUMENT_CHOIR, C5, .45)
+        playMusicNote(INSTRUMENT_CHOIR, E5, .4)
+        playMusicNote(INSTRUMENT_BELL, G5, .45)
+        if SPACE_OUT_N >= SPACE_KINDS
+            if MARS_HOLD = 0 then MARS_ENDING_DUE = 1
+        endif
+    else
+        playMusicNote(INSTRUMENT_BELL, C5, .35)
+        playMusicNote(INSTRUMENT_BELL, G5, .3)
+    endif
+    ` an escape is for good: starting over and undo go back only as far as this
+    spaceKeepStart()
+    seLeft = 0
+    for seI = 0 to SPACE_PIECES - 1
+        if SPACE_P_TYPE(seI) = 3 and SPACE_P_GONE(seI) = 0 then seLeft = seLeft + 1
+    next
+    if seLeft = 0 then SPACE_FINISH_MS = game ms()
+    if MARS_ENDING_DUE then SPACE_FINISH_MS = game ms()
+endfunction
+
+
+` THE START OF THE TRIP. which fish go up, and which room they get. 0 when there is nothing to go.
+function spaceBegin()
+    ` the kinds that have not escaped go first, one of each, then the rest
+    SPACE_TAKE_N = 0
+    for sbgK = 1 to SPACE_KINDS
+        sbgFound = -1
+        for sbgC = 0 to CELL_COUNT - 1
+            if BUBBLED_AT(sbgC)
+                if CELLS(sbgC).value = sbgK and sbgFound < 0 then sbgFound = sbgC
+            endif
+        next
+        if sbgFound >= 0 and SPACE_ESCAPED(sbgK) = 0
+            SPACE_TAKE(SPACE_TAKE_N) = sbgFound
+            SPACE_TAKE_N = SPACE_TAKE_N + 1
+        endif
+    next
+    for sbgC = 0 to CELL_COUNT - 1
+        if BUBBLED_AT(sbgC)
+            sbgHave = 0
+            if SPACE_TAKE_N > 0
+                for sbgI = 0 to SPACE_TAKE_N - 1
+                    if SPACE_TAKE(sbgI) = sbgC then sbgHave = 1
+                next
+            endif
+            if sbgHave = 0 and SPACE_TAKE_N < 7
+                SPACE_TAKE(SPACE_TAKE_N) = sbgC
+                SPACE_TAKE_N = SPACE_TAKE_N + 1
+            endif
+        endif
+    next
+    if SPACE_TAKE_N = 0 then exitfunction 0
+    sbgSeats = SPACE_TAKE_N
+    if sbgSeats < 5 then sbgSeats = 5
+    if sbgSeats > 7 then sbgSeats = 7
+    sbgRoom = spaceRoomFor(sbgSeats)
+    ` the debug window can choose the room, whatever its seats. see THE DEBUG WINDOW.
+    if SPACE_ROOM_PICK >= 0 and SPACE_ROOM_PICK < SPACE_ROOM_N then sbgRoom = SPACE_ROOM_PICK
+
+    SPACE_SONG_AT = 0
+    ` the trip has been taken, from now on, in this game
+    SPACE_TRIPPED = 1
+    SPACE_TRIPS = SPACE_TRIPS + 1
+
+    spaceMake()
+    spaceLay(sbgRoom)
+    SPACE_LEFT# = WORLD_WIDTH / 2
+    SPACE_LEFT# = SPACE_LEFT# - SPACE_W * SPACE_CELL * .5
+    SPACE_TOP# = WORLD_HEIGHT / 2
+    SPACE_TOP# = (SPACE_TOP# - SPACE_RISE) - SPACE_H * SPACE_CELL * .5
+    SPACE_TOP# = SPACE_TOP# + 8
+
+    ` the fish that go up leave their cells. their bubbles go with them, and come back with them.
+    for sbgP = 0 to SPACE_PIECES - 1
+        SPACE_LANDED(sbgP) = 0
+        sbgCell = SPACE_P_CELL(sbgP)
+        if sbgCell >= 0
+            BUBBLED_AT(sbgCell) = 0
+            set sprite alpha CELLS(sbgCell).spriteId, 0
+        endif
+    next
+    SPACE_BUNCHED = 0
+
+    ` the camera goes up to the room later, once the way up has got there. see THE WAY UP.
+    SPACE_SHOWN = 1
+endfunction 1
+
+` the sprites of the trip, made the first time that they are needed
+function spaceMake()
+    if SPACE_MADE then exitfunction
+    SPACE_MADE = 1
+    reserve sprite id(SPACE_SKY_SPRITE)
+    sprite SPACE_SKY_SPRITE, 0, 0, TEX_PIXEL
+    set sprite effect SPACE_SKY_SPRITE, SPACE_SKY_FX
+    order sprite SPACE_SKY_SPRITE, -40
+    reserve sprite id(SPACE_FADE_SPRITE)
+    sprite SPACE_FADE_SPRITE, 0, 0, TEX_PIXEL
+    set sprite effect SPACE_FADE_SPRITE, SPACE_SKY_FX
+    order sprite SPACE_FADE_SPRITE, -40
+    reserve sprite id(SPACE_MARS_SPRITE)
+    sprite SPACE_MARS_SPRITE, 0, 0, TEX_MARS_GLOBE_SMALL
+    order sprite SPACE_MARS_SPRITE, -30
+    reserve sprite id(SPACE_LAND_SPRITE)
+    sprite SPACE_LAND_SPRITE, 0, 0, TEX_PIXEL
+    set sprite effect SPACE_LAND_SPRITE, SPACE_MARS_FX
+    order sprite SPACE_LAND_SPRITE, 40
+    ` the walls, in ink. see THE WALLS in fish_headers_space.
+    reserve sprite id(SPACE_WALL_INK)
+    sprite SPACE_WALL_INK, 0, 0, TEX_PIXEL
+    set sprite offset SPACE_WALL_INK, 0, 0
+    set sprite effect SPACE_WALL_INK, SPACE_WALL_FX
+    order sprite SPACE_WALL_INK, 7
+    reserve sprite id(SPACE_FLOOR_SPRITE)
+    sprite SPACE_FLOOR_SPRITE, 0, 0, TEX_PIXEL
+    set sprite offset SPACE_FLOOR_SPRITE, 0, 0
+    color sprite SPACE_FLOOR_SPRITE, rgb(70, 95, 180, 40)
+    order sprite SPACE_FLOOR_SPRITE, 6
+    for smI = 0 to 4
+        reserve sprite id(SPACE_WALLS(smI))
+        sprite SPACE_WALLS(smI), 0, 0, TEX_PIXEL
+        set sprite offset SPACE_WALLS(smI), 0, 0
+        color sprite SPACE_WALLS(smI), rgb(130, 150, 210, 220)
+        order sprite SPACE_WALLS(smI), 7
+    next
+    for smI = 0 to 48
+        reserve sprite id(SPACE_ROCK_SPR(smI))
+        sprite SPACE_ROCK_SPR(smI), 0, 0, TEX_PIXEL
+        set sprite effect SPACE_ROCK_SPR(smI), ROCK_FX_ID
+        order sprite SPACE_ROCK_SPR(smI), 8
+    next
+    reserve sprite id(SPACE_EXIT_SPRITE)
+    sprite SPACE_EXIT_SPRITE, 0, 0, TEX_PIXEL
+    set sprite effect SPACE_EXIT_SPRITE, NEP_PORTAL_FX
+    order sprite SPACE_EXIT_SPRITE, 9
+    for smI = 0 to SPACE_PIECE_MAX - 1
+        reserve sprite id(SPACE_P_SPR(smI))
+        sprite SPACE_P_SPR(smI), 0, 0, TEX_PIXEL
+        set sprite effect SPACE_P_SPR(smI), FISH_FX_ID
+        order sprite SPACE_P_SPR(smI), 20
+        reserve sprite id(SPACE_P_BUB(smI))
+        sprite SPACE_P_BUB(smI), 0, 0, TEX_PIXEL
+        set sprite effect SPACE_P_BUB(smI), BUBBLED_FX_ID
+        order sprite SPACE_P_BUB(smI), 21
+        reserve sprite id(SPACE_P_UFO(smI))
+        sprite SPACE_P_UFO(smI), 0, 0, TEX_SPACE_UFO_L
+        order sprite SPACE_P_UFO(smI), 20
+        hide sprite SPACE_P_UFO(smI)
+    next
+    for smI = 0 to SPACE_ORBIT_MAX - 1
+        reserve sprite id(SPACE_ORBIT_SPR(smI))
+        sprite SPACE_ORBIT_SPR(smI), 0, 0, TEX_PIXEL
+        set sprite effect SPACE_ORBIT_SPR(smI), FISH_FX_ID
+        reserve sprite id(SPACE_ORBIT_BUB(smI))
+        sprite SPACE_ORBIT_BUB(smI), 0, 0, TEX_PIXEL
+        set sprite effect SPACE_ORBIT_BUB(smI), BUBBLED_FX_ID
+        reserve sprite id(SPACE_PIP_SPR(smI))
+        sprite SPACE_PIP_SPR(smI), 0, 0, TEX_PIXEL
+        set sprite effect SPACE_PIP_SPR(smI), FISH_FX_ID
+        order sprite SPACE_PIP_SPR(smI), 24
+    next
+    reserve sprite id(SPACE_BIG_BUB)
+    sprite SPACE_BIG_BUB, 0, 0, TEX_PIXEL
+    set sprite effect SPACE_BIG_BUB, BUBBLED_FX_ID
+    order sprite SPACE_BIG_BUB, 45
+    reserve sprite id(SPACE_CURSOR_SPRITE)
+    sprite SPACE_CURSOR_SPRITE, 0, 0, TEX_PIXEL
+    set sprite effect SPACE_CURSOR_SPRITE, CURSOR_FX_ID
+    color sprite SPACE_CURSOR_SPRITE, rgb(10, 14, 30, 90)
+    order sprite SPACE_CURSOR_SPRITE, 23
+    spaceHideAll()
+endfunction
+
+` a fish, drawn the way that the board draws them. a fish in a bubble is seen through its lens.
+function spaceFishAt(sfaSpr, sfaKind, sfaX#, sfaY#, sfaSize#, sfaBubbled, sfaAlpha)
+    set sprite texture sfaSpr, sfaKind
+    show sprite sfaSpr
+    position sprite sfaSpr, sfaX#, sfaY#
+    size sprite sfaSpr, sfaSize# * SPACE_DRAW_SX#, sfaSize# * SPACE_DRAW_SY#
+    set sprite all texcoord1 sfaSpr, 0, SPACE_DRAW_YAW#, 0, sfaSize#
+    sfaFlags = 0
+    if sfaBubbled then sfaFlags = 4000
+    set sprite all texcoord2 sfaSpr, 0, 0, 0, sfaFlags
+    set sprite alpha sfaSpr, sfaAlpha
+endfunction
+
+` a bubble, the way that THE BUBBLED FISH draws one, around a fish of this size of cell
+function spaceBubbleAt(sbaSpr, sbaX#, sbaY#, sbaCell#, sbaSeed#, sbaAlpha)
+    sbaSize# = sbaCell# * BUBBLED_SPRITE_CELLS#
+    show sprite sbaSpr
+    position sprite sbaSpr, sbaX#, sbaY#
+    size sprite sbaSpr, sbaSize# * SPACE_DRAW_SX#, sbaSize# * SPACE_DRAW_SY#
+    set sprite all texcoord1 sbaSpr, sbaSize#, BUBBLED_RIM#, game ms() * .001 + sbaSeed#, BUBBLED_SIZE# / BUBBLED_SPRITE_CELLS#
+    set sprite all texcoord2 sbaSpr, 1, SPACE_DRAW_BURST#, 0, 0
+    set sprite alpha sbaSpr, sbaAlpha * BUBBLED_ALPHA / 255
+endfunction
+
+` THE ROOM, as it is on this frame. shown is how much of it is there, from 0 to 1, as it fades in and out.
+function spaceDrawRoom(sdrShown#)
+    sdrNow = game ms()
+    sdrTime# = sdrNow * .001
+    sdrViewY# = WORLD_HEIGHT / 2
+    sdrViewY# = sdrViewY# - SPACE_RISE
+    sdrA = 255 * sdrShown#
+    sdrW# = SPACE_W * SPACE_CELL
+    sdrH# = SPACE_H * SPACE_CELL
+
+    ` space, and the band under it
+    ` space is the sky that the menu looked up into, at the top of its pan, pixel for pixel, so that there is no cut
+    ` from the one to the other. its horizon is worked out the way that frame_surface works it out.
+    show sprite SPACE_SKY_SPRITE
+    position sprite SPACE_SKY_SPRITE, WORLD_WIDTH / 2, sdrViewY#
+    size sprite SPACE_SKY_SPRITE, WORLD_WIDTH, WORLD_HEIGHT
+    set sprite all texcoord1 SPACE_SKY_SPRITE, sdrTime#, 0, WORLD_WIDTH, WORLD_HEIGHT
+    ` held still where it was at the cut: the menu's camera bobs, but space does not (Chris: the stars don't need to move)
+    sdrHorizon# = SPACE_SKY_HORIZON#
+    if sdrHorizon# = 0 then sdrHorizon# = SURFACE_HORIZON + SPLASH_PAN
+    set sprite all texcoord2 SPACE_SKY_SPRITE, sdrHorizon#, 0, 0, 0
+    sdrBandH = SPACE_RISE - WORLD_HEIGHT
+    sdrBandH = sdrBandH - 30
+    show sprite SPACE_FADE_SPRITE
+    sdrBandY# = sdrBandH * .5
+    sdrBandY# = 0 - sdrBandY#
+    position sprite SPACE_FADE_SPRITE, WORLD_WIDTH / 2, sdrBandY#
+    size sprite SPACE_FADE_SPRITE, WORLD_WIDTH + 60, sdrBandH + 2
+    set sprite all texcoord1 SPACE_FADE_SPRITE, sdrTime#, 1, WORLD_WIDTH + 60, sdrBandH + 2
+
+    ` Mars, far off
+    if MARS_SHOWN = 0
+        show sprite SPACE_MARS_SPRITE
+        position sprite SPACE_MARS_SPRITE, WORLD_WIDTH - 58, sdrViewY# + 96
+        set sprite texture SPACE_MARS_SPRITE, TEX_MARS_GLOBE_SMALL
+        size sprite SPACE_MARS_SPRITE, 34, 34
+        ` it goes with the room, on the way back down, and is not just gone at the cut to the sky of the menu
+        set sprite alpha SPACE_MARS_SPRITE, sdrA
+    endif
+
+    ` the floor and the walls, with the way out in the top one
+    show sprite SPACE_FLOOR_SPRITE
+    position sprite SPACE_FLOOR_SPRITE, SPACE_LEFT#, SPACE_TOP#
+    size sprite SPACE_FLOOR_SPRITE, sdrW#, sdrH#
+    set sprite alpha SPACE_FLOOR_SPRITE, (40 + 110 * SPACE_FLASH#) * sdrShown#
+    SPACE_FLASH# = SPACE_FLASH# * .9
+    if SPACE_FLASH# < .02 then SPACE_FLASH# = 0
+    sdrHoleL# = SPACE_LEFT# + SPACE_EXIT * SPACE_CELL
+    sdrHoleR# = sdrHoleL# + SPACE_CELL
+    position sprite SPACE_WALLS(0), SPACE_LEFT# - 2, SPACE_TOP# - 2
+    size sprite SPACE_WALLS(0), (sdrHoleL# - SPACE_LEFT#) + 2, 2
+    position sprite SPACE_WALLS(1), sdrHoleR#, SPACE_TOP# - 2
+    size sprite SPACE_WALLS(1), ((SPACE_LEFT# + sdrW#) - sdrHoleR#) + 2, 2
+    position sprite SPACE_WALLS(2), SPACE_LEFT# - 2, SPACE_TOP# + sdrH#
+    size sprite SPACE_WALLS(2), sdrW# + 4, 2
+    position sprite SPACE_WALLS(3), SPACE_LEFT# - 2, SPACE_TOP#
+    size sprite SPACE_WALLS(3), 2, sdrH#
+    position sprite SPACE_WALLS(4), SPACE_LEFT# + sdrW#, SPACE_TOP#
+    size sprite SPACE_WALLS(4), 2, sdrH#
+    ` the walls are ink now (THE WALLS), on one sprite around the room
+    for sdrI = 0 to 4
+        hide sprite SPACE_WALLS(sdrI)
+    next
+    show sprite SPACE_WALL_INK
+    position sprite SPACE_WALL_INK, SPACE_LEFT# - SPACE_WALL_MARGIN, SPACE_TOP# - SPACE_WALL_MARGIN
+    size sprite SPACE_WALL_INK, sdrW# + SPACE_WALL_MARGIN * 2, sdrH# + SPACE_WALL_MARGIN * 2
+    set sprite all texcoord1 SPACE_WALL_INK, sdrTime#, SPACE_WALL_THICK, sdrW# + SPACE_WALL_MARGIN * 2, sdrH# + SPACE_WALL_MARGIN * 2
+    set sprite all texcoord2 SPACE_WALL_INK, SPACE_WALL_MARGIN, sdrW#, sdrH#, (SPACE_EXIT + .5) * SPACE_CELL
+    set sprite alpha SPACE_WALL_INK, 255 * sdrShown#
+
+    ` the way out: a little opening of the deep, over the hole
+    ` the way out is drawn by the walls now, a mouth in the ink of the top wall (THE WALLS)
+    hide sprite SPACE_EXIT_SPRITE
+
+    ` the rocks
+    sdrMotion = menuJuiceMotion()
+    for sdrY = 0 to SPACE_H - 1
+        for sdrX = 0 to SPACE_W - 1
+            sdrCell = sdrX + sdrY * 7
+            sdrSpr = SPACE_ROCK_SPR(sdrCell)
+            if SPACE_ROCK(sdrCell)
+                show sprite sdrSpr
+                sdrRN# = SPACE_ROCK_NUDGE#(sdrCell)
+                SPACE_ROCK_NUDGE#(sdrCell) = sdrRN# * .78
+                if sdrMotion = 0 then sdrRN# = 0
+                spaceWayStep(SPACE_ROCK_NUDGE_WAY(sdrCell))
+                position sprite sdrSpr, SPACE_LEFT# + (sdrX + .5) * SPACE_CELL + SPACE_WAY_DX * sdrRN#, SPACE_TOP# + (sdrY + .5) * SPACE_CELL + SPACE_WAY_DY * sdrRN#
+                size sprite sdrSpr, SPACE_ART + 4, SPACE_ART + 4
+                set sprite all texcoord1 sdrSpr, 0, 0, sdrCell + SPACE_ROOM * 50, SPACE_ART + 4
+                set sprite all texcoord2 sdrSpr, 0, 0, 0, 0
+                set sprite alpha sdrSpr, sdrA
+            else
+                hide sprite sdrSpr
+            endif
+        next
+    next
+
+    ` the aliens, and ours, in their bubbles
+    for sdrP = 0 to SPACE_PIECE_MAX - 1
+        sdrSpr = SPACE_P_SPR(sdrP)
+        sdrBub = SPACE_P_BUB(sdrP)
+        if sdrP >= SPACE_PIECES or SPACE_P_TYPE(sdrP) <> 2
+            hide sprite SPACE_P_UFO(sdrP)
+        endif
+        if sdrP >= SPACE_PIECES
+            hide sprite sdrSpr
+            hide sprite sdrBub
+            skip
+        endif
+        sdrX# = SPACE_LEFT# + SPACE_P_DX#(sdrP)
+        sdrY# = SPACE_TOP# + SPACE_P_DY#(sdrP)
+        sdrPa = sdrA
+        sdrSuck# = 0
+        sdrBurn# = -1
+        if SPACE_P_GONE(sdrP) = 2
+            ` RE-ENTRY: it drops out of the bottom of the room, glowing, and is gone
+            sdrBurn# = sdrNow - SPACE_P_GONE_MS(sdrP)
+            sdrBurn# = sdrBurn# / 900.0
+            if sdrBurn# >= 1
+                hide sprite sdrSpr
+                hide sprite sdrBub
+                skip
+            endif
+            sdrY# = sdrY# + sdrBurn# * sdrBurn# * 160
+            sdrPa = sdrA * (1 - sdrBurn# * sdrBurn#)
+        endif
+        sdrFlying = 0
+        if SPACE_P_GONE(sdrP) = 1
+            ` OUT INTO ORBIT (Chris, 2026-11-27: "when fish escape, they should launch out with their velocity from the
+            ` exit, and then slowly be pulled into orbit"). it shoots out of the way out at the speed that it drifted,
+            ` slowing as it goes, and the pull of orbit takes it more and more, round to its place there
+            if SPACE_MOVING <> sdrP
+                sdrGone# = sdrNow - SPACE_P_GONE_MS(sdrP)
+                sdrFlyMs# = SPACE_FLY_MS
+                sdrFly# = sdrGone# / sdrFlyMs#
+                if sdrFly# >= 1 or SPACE_P_GONE_MS(sdrP) = 0
+                    hide sprite sdrSpr
+                    hide sprite sdrBub
+                    skip
+                endif
+                if sdrGone# < 0 then sdrGone# = 0
+                if sdrFly# < 0 then sdrFly# = 0
+                sdrFlying = 1
+                sdrCoast# = SPACE_FLY_COAST_MS
+                sdrOut# = SPACE_P_ESC_V#(sdrP) * sdrGone# / (1 + sdrGone# / sdrCoast#)
+                sdrBX# = SPACE_LEFT# + (SPACE_EXIT + .5) * SPACE_CELL
+                sdrBY# = SPACE_TOP# - .35 * SPACE_CELL
+                sdrBY# = sdrBY# - sdrOut#
+                sdrBX# = sdrBX# + sin(sdrGone# * .004 + sdrP) * 6 * sdrFly#
+                sdrFK = SPACE_P_KIND(sdrP)
+                sdrFAng# = sdrTime# * .35 + sdrFK * .8976
+                sdrFOX# = (SPACE_LEFT# + sdrW# * .5) + cos(sdrFAng#) * 196
+                sdrFOY# = (SPACE_TOP# + sdrH# * .5) + sin(sdrFAng#) * 128
+                sdrFOSize# = 18
+                if sin(sdrFAng#) <= 0 then sdrFOSize# = 14
+                ` the pull: nothing at first, and all of it at the end. it pulls round the ring of orbit, and not
+                ` straight across: the way that it is round the middle of the room, and how far out, each go over to
+                ` where its place is, so that it swings round the outside of the room, and never back over it
+                sdrPull# = sdrFly# * sdrFly# * (3 - 2 * sdrFly#)
+                sdrMX# = SPACE_LEFT# + sdrW# * .5
+                sdrMY# = SPACE_TOP# + sdrH# * .5
+                sdrBU# = (sdrBX# - sdrMX#) / 196.0
+                sdrBV# = (sdrBY# - sdrMY#) / 128.0
+                sdrBR# = sqrt(sdrBU# * sdrBU# + sdrBV# * sdrBV#)
+                sdrBA# = atan2(sdrBV#, sdrBU#)
+                ` which way round it goes is picked once, the short way, when it comes out, and kept: its place goes
+                ` on round the ring as it flies, and the short way could swap sides halfway, and it would jump
+                sdrTurn# = sdrFAng# - sdrBA#
+                sdrTurnWas# = 0
+                if SPACE_P_TURNSET(sdrP) then sdrTurnWas# = SPACE_P_TURN#(sdrP)
+                while sdrTurn# > sdrTurnWas# + 3.14159
+                    sdrTurn# = sdrTurn# - 6.28318
+                endwhile
+                while sdrTurn# < sdrTurnWas# - 3.14159
+                    sdrTurn# = sdrTurn# + 6.28318
+                endwhile
+                SPACE_P_TURN#(sdrP) = sdrTurn#
+                SPACE_P_TURNSET(sdrP) = 1
+                sdrRA# = sdrBA# + sdrTurn# * sdrPull#
+                sdrRR# = sdrBR# + (1 - sdrBR#) * sdrPull#
+                sdrX# = sdrMX# + cos(sdrRA#) * 196 * sdrRR#
+                sdrY# = sdrMY# + sin(sdrRA#) * 128 * sdrRR#
+                sdrArt# = SPACE_ART
+                sdrFlyScale# = 1 + (sdrFOSize# / sdrArt# - 1) * sdrPull#
+                ` it fades into its place when its kind is there already, or when its place is round the far side,
+                ` behind the room, where the one of orbit fades in for it
+                sdrFadeOut = 0
+                if SPACE_P_JOINS(sdrP) = 0 then sdrFadeOut = 1
+                if sin(sdrFAng#) <= 0 then sdrFadeOut = 1
+                if sdrFadeOut and sdrFly# > .8
+                    sdrPa = sdrA * (1 - (sdrFly# - .8) * 5)
+                endif
+                order sprite sdrSpr, 30
+                order sprite sdrBub, 31
+            endif
+        endif
+        ` a bump squashes it a little, and it springs back
+        sdrBonk# = SPACE_P_BONK#(sdrP)
+        SPACE_P_BONK#(sdrP) = sdrBonk# * .86
+        sdrSize# = SPACE_ART
+        ` (THE JUICE OF SPACE) it squashes flat against what it hit, and wobbles back; it stretches out along a drift,
+        ` most at the start, where it is going fastest; and it is knocked when something hits it
+        sdrAlong# = 1
+        sdrAcross# = 1
+        sdrAxisX = 0
+        if sdrMotion
+            sdrWob# = sdrBonk# * cos((1 - sdrBonk#) * 13)
+            sdrAlong# = 1 - SPACE_SQUASH# * sdrWob#
+            sdrAcross# = 1 + SPACE_SQUASH# * .6 * sdrWob#
+            if SPACE_P_SQUASH_WAY(sdrP) = 1 or SPACE_P_SQUASH_WAY(sdrP) = 3 then sdrAxisX = 1
+            if SPACE_MOVING = sdrP and sdrFlying = 0
+                sdrT# = sdrNow - SPACE_MOVE_MS
+                sdrT# = sdrT# / SPACE_MOVE_LEN#
+                if sdrT# > 1 then sdrT# = 1
+                sdrSpeed# = 2 * (1 - sdrT#)
+                if SPACE_MOVE_ESCAPE then sdrSpeed# = 1.2
+                if sdrSpeed# > 1.2 then sdrSpeed# = 1.2
+                sdrAlong# = 1 + SPACE_STRETCH# * sdrSpeed#
+                sdrAcross# = 1 - SPACE_STRETCH# * .5 * sdrSpeed#
+                sdrAxisX = 0
+                if SPACE_MOVE_WAY = 1 or SPACE_MOVE_WAY = 3 then sdrAxisX = 1
+            endif
+            sdrNudge# = SPACE_P_NUDGE#(sdrP)
+            SPACE_P_NUDGE#(sdrP) = sdrNudge# * .78
+            spaceWayStep(SPACE_P_NUDGE_WAY(sdrP))
+            sdrX# = sdrX# + SPACE_WAY_DX * sdrNudge#
+            sdrY# = sdrY# + SPACE_WAY_DY * sdrNudge#
+        endif
+        if sdrAxisX
+            SPACE_DRAW_SX# = sdrAlong#
+            SPACE_DRAW_SY# = sdrAcross#
+        else
+            SPACE_DRAW_SX# = sdrAcross#
+            SPACE_DRAW_SY# = sdrAlong#
+        endif
+        ` (THE JUICE OF SPACE) one of ours that is nearly out of moves before re-entry trembles, and on its last one
+        ` it flickers red
+        sdrDanger = 0
+        if SPACE_P_TYPE(sdrP) = 3 and SPACE_P_GONE(sdrP) = 0 and SPACE_FINISH_MS = 0 and SPACE_MOVING <> sdrP
+            sdrLeft = spaceClock(sdrP)
+            if sdrLeft <= 2 then sdrDanger = 3 - sdrLeft
+            if sdrMotion and sdrDanger > 0 then sdrX# = sdrX# + sin(sdrTime# * 41 + sdrP) * .5 * sdrDanger
+        endif
+        sdrShrink# = 1 - sdrSuck#
+        sdrShrink# = sdrShrink# * (2 - sdrShrink#)
+        if sdrFlying then sdrShrink# = sdrFlyScale#
+        sdrSize# = sdrSize# * sdrShrink#
+        ` they all float a little, up here
+        if sdrFlying = 0 then sdrY# = sdrY# + sin(sdrTime# * 1.7 + sdrP * 1.3) * 1.2
+        if SPACE_P_TYPE(sdrP) = 3
+            color sprite sdrSpr, rgb(255, 255, 255)
+            sdrBlink = (sdrNow / 160) mod 2
+            if sdrDanger >= 2 and sdrBlink = 0 then color sprite sdrSpr, rgb(255, 140, 140)
+            if sdrBurn# >= 0 then color sprite sdrSpr, rgb(255, 170, 110)
+            SPACE_DRAW_YAW# = sdrSuck# * sdrSuck# * 9.42
+            spaceFishAt(sdrSpr, SPACE_P_KIND(sdrP), sdrX#, sdrY#, sdrSize#, 1, sdrPa)
+            SPACE_DRAW_YAW# = 0
+            spaceBubbleAt(sdrBub, sdrX#, sdrY#, SPACE_CELL * (1 + sdrBonk# * .1) * sdrShrink#, sdrP * 1.7, sdrPa)
+            SPACE_DRAW_SX# = 1
+            SPACE_DRAW_SY# = 1
+        else
+            ` a little UFO, with its alien, who looks this way and that, now and then
+            hide sprite sdrSpr
+            hide sprite sdrBub
+            sdrUfo = SPACE_P_UFO(sdrP)
+            sdrLook = ((sdrNow + sdrP * 977) / SPACE_UFO_LOOK_MS) mod 2
+            if sdrLook = 0
+                set sprite texture sdrUfo, TEX_SPACE_UFO_L
+            else
+                set sprite texture sdrUfo, TEX_SPACE_UFO_R
+            endif
+            sdrUfoSize# = SPACE_UFO_SIZE
+            show sprite sdrUfo
+            sdrUfoX = sdrX#
+            sdrUfoY = sdrY#
+            position sprite sdrUfo, sdrUfoX, sdrUfoY
+            size sprite sdrUfo, sdrUfoSize# * SPACE_DRAW_SX#, sdrUfoSize# * SPACE_DRAW_SY#
+            SPACE_DRAW_SX# = 1
+            SPACE_DRAW_SY# = 1
+            set sprite alpha sdrUfo, sdrPa
+        endif
+    next
+
+    ` the kinds along the top: bright once they have escaped
+    for sdrK = 1 to SPACE_KINDS
+        sdrPip = SPACE_PIP_SPR(sdrK - 1)
+        sdrPa = 70
+        if SPACE_ESCAPED(sdrK) then sdrPa = 255
+        spaceFishAt(sdrPip, sdrK, 20 + (sdrK - 1) * 20, (sdrViewY# - WORLD_HEIGHT / 2) + 16, 16, 0, sdrPa * sdrShown#)
+        if SPACE_ESCAPED(sdrK)
+            color sprite sdrPip, rgb(255, 255, 255)
+        else
+            color sprite sdrPip, rgb(70, 80, 120)
+        endif
+        set sprite alpha sdrPip, sdrPa * sdrShown#
+    next
+
+    ` the ones that have escaped, in orbit around the room, in front of it on the near side and behind it on the far
+    sdrMidX# = SPACE_LEFT# + sdrW# * .5
+    sdrMidY# = SPACE_TOP# + sdrH# * .5
+    for sdrK = 1 to SPACE_KINDS
+        sdrO = SPACE_ORBIT_SPR(sdrK - 1)
+        sdrOB = SPACE_ORBIT_BUB(sdrK - 1)
+        if SPACE_ESCAPED(sdrK) = 0 or MARS_SHOWN
+            if MARS_SHOWN = 0
+                hide sprite sdrO
+                hide sprite sdrOB
+            endif
+            skip
+        endif
+        sdrAng# = sdrTime# * .35 + sdrK * .8976
+        sdrOX# = sdrMidX# + cos(sdrAng#) * 196
+        sdrOY# = sdrMidY# + sin(sdrAng#) * 128
+        sdrNear = 0
+        if sin(sdrAng#) > 0 then sdrNear = 1
+        ` one that just escaped is still on its way here (OUT INTO ORBIT), as its own fish of the room
+        sdrOA = sdrA
+        if SPACE_JOIN_MS(sdrK) > sdrNow
+            sdrJoinIn# = SPACE_JOIN_MS(sdrK) - sdrNow
+            sdrJoinIn# = 1 - sdrJoinIn# / (SPACE_FLY_MS * .2)
+            if sdrNear or sdrJoinIn# <= 0
+                hide sprite sdrO
+                hide sprite sdrOB
+                skip
+            endif
+            sdrOA = sdrA * sdrJoinIn#
+        else
+            SPACE_JOIN_MS(sdrK) = 0
+        endif
+        sdrOSize# = 18
+        if sdrNear
+            order sprite sdrO, 30
+            order sprite sdrOB, 31
+        else
+            order sprite sdrO, 4
+            order sprite sdrOB, 5
+            sdrOSize# = 14
+        endif
+        color sprite sdrO, rgb(255, 255, 255)
+        spaceFishAt(sdrO, sdrK, sdrOX#, sdrOY#, sdrOSize#, 1, sdrOA)
+        spaceBubbleAt(sdrOB, sdrOX#, sdrOY#, sdrOSize# * 1.25, sdrK * 2.3, sdrOA)
+    next
+
+    ` the cursor
+    if SPACE_FINISH_MS = 0 and sdrShown# > .5
+        show sprite SPACE_CURSOR_SPRITE
+        position sprite SPACE_CURSOR_SPRITE, SPACE_LEFT# + (SPACE_CX + .5) * SPACE_CELL, SPACE_TOP# + (SPACE_CY + .5) * SPACE_CELL
+        ` (THE JUICE OF SPACE) it pops a little when it moves to another cell
+        if SPACE_CX <> SPACE_CURSOR_LX or SPACE_CY <> SPACE_CURSOR_LY
+            if SPACE_CURSOR_LX >= 0 then SPACE_CURSOR_POP# = 1
+            SPACE_CURSOR_LX = SPACE_CX
+            SPACE_CURSOR_LY = SPACE_CY
+        endif
+        sdrPop# = SPACE_CURSOR_POP#
+        SPACE_CURSOR_POP# = sdrPop# * .8
+        if sdrMotion = 0 then sdrPop# = 0
+        size sprite SPACE_CURSOR_SPRITE, SPACE_CELL * (1 + .16 * sdrPop#), SPACE_CELL * (1 + .16 * sdrPop#)
+        set sprite alpha SPACE_CURSOR_SPRITE, 90
+        set sprite all texcoord1 SPACE_CURSOR_SPRITE, 112 / 255.0, 140 / 255.0, 224 / 255.0, 1
+    else
+        hide sprite SPACE_CURSOR_SPRITE
+    endif
+
+    ` the flash of undo is drawn where the camera is looking (frame_undo_flash shows it)
+    position sprite UNDO_FLASH_SPRITE, 0, sdrViewY# - WORLD_HEIGHT / 2
+
+    ` THE CLOCKS, the score when it comes, and the music
+    spaceSparkleStep()
+    spaceDrawClocks(sdrShown#, sdrViewY# - WORLD_HEIGHT / 2)
+    spaceDrawScore(sdrViewY# - WORLD_HEIGHT / 2)
+    spaceMusicStep()
+
+    ` the keys, along the bottom
+    show text SPACE_HINT_TEXT
+    size text max SPACE_HINT_TEXT, WORLD_WIDTH - 16, 14
+    set text position SPACE_HINT_TEXT, WORLD_WIDTH / 2, (sdrViewY# + WORLD_HEIGHT / 2) - 11
+    set text alpha SPACE_HINT_TEXT, 220 * sdrShown#
+endfunction
+
+
+` THE WAY UP, 1: the bubbles lift out of their cells, and wobble, ready to go. 1 when that is over.
+function spaceLiftFrame(slfAge)
+    slfAge# = slfAge
+    slfLift# = SPACE_LIFT_MS
+    slfBy# = slfAge# / slfLift#
+    if slfBy# > 1 then slfBy# = 1
+    for slfP = 0 to SPACE_PIECES - 1
+        if SPACE_P_TYPE(slfP) = 3
+            slfCell = SPACE_P_CELL(slfP)
+            slfX# = WORLD_WIDTH / 2
+            slfY# = WORLD_HEIGHT / 2
+            if slfCell >= 0
+                slfX# = getCellX(slfCell mod CELL_COLUMN_COUNT)
+                slfY# = getCellY(slfCell / CELL_COLUMN_COUNT)
+            endif
+            slfY# = slfY# - 6 * slfBy# + sin(slfAge# * .05 + slfP) * 1.5 * slfBy#
+            order sprite SPACE_P_SPR(slfP), 20
+            order sprite SPACE_P_BUB(slfP), 21
+            color sprite SPACE_P_SPR(slfP), rgb(255, 255, 255)
+            spaceFishAt(SPACE_P_SPR(slfP), SPACE_P_KIND(slfP), slfX#, slfY#, CELL_ART_SIZE, 1, 255)
+            spaceBubbleAt(SPACE_P_BUB(slfP), slfX#, slfY#, CELL_SIZE, slfP * 1.7, 255)
+        endif
+    next
+    if slfAge >= SPACE_LIFT_MS then exitfunction 1
+endfunction 0
+
+` where one of ours hovers over the sea, at the surface, on the way up: spread across the middle, over the horizon
+function spaceHoverX(shxN, shxAll)
+    shxAt# = .3
+    if shxAll > 1
+        shxAt# = .3 + (shxN * .4) / (shxAll - 1)
+    endif
+    shxX = WORLD_WIDTH * shxAt#
+endfunction shxX
+
+` THE WAY UP and back down, at the surface. frame_menu_render comes here on every frame that it draws. the
+` fish of the trip are drawn over the menu, which has the surface on it.
+function spaceTransitStep()
+    if SPACE_TRANSIT = 0 then exitfunction
+    ` the water of the logo is drawn as far up as the camera is looking, so that it stays on the sea as the sky pans
+    if SPACE_TRANSIT = 3
+        LOGO_PAN# = SURFACE_PAN#
+        logoWaterStep()
+    else
+        LOGO_PAN# = 0
+    endif
+    ` 4 and up: the dive back under, and the trip down and back up for a round. none of ours are drawn here.
+    if SPACE_TRANSIT >= 4
+        for stsP = 0 to SPACE_PIECE_MAX - 1
+            hide sprite SPACE_P_SPR(stsP)
+            hide sprite SPACE_P_BUB(stsP)
+        next
+        exitfunction
+    endif
+    stsNow = game ms()
+    stsAll = 0
+    for stsP = 0 to SPACE_PIECES - 1
+        if SPACE_P_TYPE(stsP) = 3 and SPACE_P_GONE(stsP) <> 1 then stsAll = stsAll + 1
+    next
+    stsN = 0
+    for stsP = 0 to SPACE_PIECES - 1
+        stsSpr = SPACE_P_SPR(stsP)
+        stsBub = SPACE_P_BUB(stsP)
+        if SPACE_P_TYPE(stsP) <> 3 or SPACE_P_GONE(stsP) = 1
+            hide sprite stsSpr
+            hide sprite stsBub
+            skip
+        endif
+        order sprite stsSpr, ORDER_MENU_FLOAT_BUBBLES + 1
+        order sprite stsBub, ORDER_MENU_FLOAT_BUBBLES + 2
+        stsHoverX# = spaceHoverX(stsN, stsAll)
+        stsHoverY# = SURFACE_HORIZON
+        stsHoverY# = stsHoverY# - 36 - (stsN mod 2) * 14
+        stsShow = 1
+        stsX# = stsHoverX#
+        stsY# = stsHoverY#
+        stsTint = rgb(255, 255, 255)
+
+        ` 1: the camera comes up out of the water. they go from their cells to over the sea, ahead of it.
+        if SPACE_TRANSIT = 1
+            stsT# = tweenVal(TRANSITION_TWEEN_ID)
+            stsE# = 1 - (1 - stsT#) * (1 - stsT#)
+            stsCell = SPACE_P_CELL(stsP)
+            stsFromX# = WORLD_WIDTH / 2
+            stsFromY# = WORLD_HEIGHT
+            if stsCell >= 0
+                stsFromX# = getCellX(stsCell mod CELL_COLUMN_COUNT)
+                stsFromY# = getCellY(stsCell / CELL_COLUMN_COUNT) - 6
+            endif
+            stsX# = stsFromX# + (stsHoverX# - stsFromX#) * stsE#
+            stsY# = stsFromY# + (stsHoverY# - stsFromY#) * stsE#
+            stsY# = stsY# + sin(stsNow * .004 + stsN) * 2 * stsE#
+        endif
+
+        ` 2: up into the sky. they race off the top, ahead of the camera.
+        if SPACE_TRANSIT = 2
+            stsT# = SPACE_TRANSIT_T# * 1.35 - stsN * .04
+            if stsT# < 0 then stsT# = 0
+            stsY# = stsHoverY# - (WORLD_HEIGHT + 80) * stsT# * stsT#
+            stsX# = stsHoverX# + sin(stsT# * 6 + stsN) * 10 * stsT#
+            if stsY# < -40 then stsShow = 0
+            ` no trail of bubbles up here: the sky is moved by the menu's effect, and not by a camera, so bubbles
+            ` would hang still on the screen while the sky slid past them (Chris: "static sprites ... break the illusion")
+        endif
+
+        ` 3: back down from the stars. they come in burning over the top, but they fall slower than the camera goes
+        ` down, so it leaves them behind, up in the sky, and it is under the sea before they are (Chris, 2026-11-27:
+        ` "lets actually not see them at the surface"). they come down on the board, after it.
+        if SPACE_TRANSIT = 3
+            stsStart# = stsN * .035
+            stsT# = (SPACE_TRANSIT_T# - stsStart#) / (1 - stsStart#)
+            if stsT# < 0 then stsT# = 0
+            stsFall# = SPLASH_PAN * .62 * (1 - (1 - stsT#) * (1 - stsT#))
+            stsCam# = SPLASH_PAN - SURFACE_PAN#
+            stsY# = (-36 - (stsN mod 2) * 22) + stsFall# - stsCam#
+            stsX# = (stsHoverX# - 60) + 60 * stsT#
+            if stsY# < -40 then stsShow = 0
+            ` it burns as it comes in: it glows, without a trail, for the same reason as on the way up
+            stsTint = rgb(255, 200 + rnd(40), 150)
+        endif
+
+        if stsShow
+            color sprite stsSpr, stsTint
+            spaceFishAt(stsSpr, SPACE_P_KIND(stsP), stsX#, stsY#, CELL_ART_SIZE, 1, 255)
+            spaceBubbleAt(stsBub, stsX#, stsY#, CELL_SIZE, stsP * 1.7, 255)
+        else
+            hide sprite stsSpr
+            hide sprite stsBub
+        endif
+        stsN = stsN + 1
+    next
+endfunction
+
+` the camera goes up to where the room is, in space
+function spaceCameraUp()
+    SPACE_CAM_Y# = WORLD_HEIGHT / 2
+    SPACE_CAM_Y# = SPACE_CAM_Y# - SPACE_RISE
+    position camera SPACE_CAM, WORLD_WIDTH / 2, SPACE_CAM_Y#
+    set render target camera 1, SPACE_CAM
+    SPACE_SHOWN = 1
+    spaceMusicDuck(1)
+endfunction
+
+` the music, down to a whisper in space (1), or all the way back (0)
+function spaceMusicDuck(smdBy#)
+    if smdBy# < 0 then smdBy# = 0
+    if smdBy# > 1 then smdBy# = 1
+    smdLevel# = 1 - (1 - SPACE_MUSIC_DUCK#) * smdBy#
+    set sfx group volume SFX_GROUP_MUSIC, MUSIC_VOLUME# * OPTION_MUSIC * .1 * smdLevel#
+endfunction
+
+` THE WAY UP, in space: they come up from below into their seats, and the room comes into sight. 1 when it is up.
+function spaceLaunchFrame(slaAge)
+    slaAge# = slaAge
+    slaLen# = SPACE_ARRIVE_MS
+    slaT# = slaAge# / slaLen#
+    if slaT# > 1 then slaT# = 1
+    slaRoom# = (slaT# - .2) / .6
+    if slaRoom# < 0 then slaRoom# = 0
+    if slaRoom# > 1 then slaRoom# = 1
+    spaceDrawRoom(slaRoom#)
+    slaViewBottom# = WORLD_HEIGHT / 2
+    slaViewBottom# = (slaViewBottom# - SPACE_RISE) + WORLD_HEIGHT / 2
+    slaN = 0
+    for slaP = 0 to SPACE_PIECES - 1
+        if SPACE_P_TYPE(slaP) = 3
+            slaGo# = slaT# * 1.15 - slaN * .03
+            if slaGo# < 0 then slaGo# = 0
+            if slaGo# > 1 then slaGo# = 1
+            slaE# = 1 - (1 - slaGo#) * (1 - slaGo#) * (1 - slaGo#)
+            slaToX# = SPACE_LEFT# + SPACE_P_DX#(slaP)
+            slaToY# = SPACE_TOP# + SPACE_P_DY#(slaP)
+            slaFromY# = slaViewBottom# + 40
+            slaX# = slaToX# + sin(slaGo# * 7 + slaP) * 12 * (1 - slaE#)
+            slaY# = slaFromY# + (slaToY# - slaFromY#) * slaE#
+            order sprite SPACE_P_SPR(slaP), 20
+            order sprite SPACE_P_BUB(slaP), 21
+            color sprite SPACE_P_SPR(slaP), rgb(255, 255, 255)
+            spaceFishAt(SPACE_P_SPR(slaP), SPACE_P_KIND(slaP), slaX#, slaY#, SPACE_ART, 1, 255)
+            spaceBubbleAt(SPACE_P_BUB(slaP), slaX#, slaY#, SPACE_CELL, slaP * 1.7, 255)
+            slaN = slaN + 1
+        endif
+    next
+    if slaAge >= SPACE_ARRIVE_MS + 200 then exitfunction 1
+endfunction 0
+
+` RETURN TO EARTH, in space: the room fades, and the ones that are left drop out of the bottom. 1 when they are gone.
+function spaceLeaveFrame(sleAge)
+    SPACE_SB_SHOW_MS = 0 `the score bar goes too, so that it is not just gone at the cut
+    sleAge# = sleAge
+    sleLen# = SPACE_BACK_MS
+    sleT# = sleAge# / sleLen#
+    if sleT# > 1 then sleT# = 1
+    sleRoom# = 1 - sleT# * 1.6
+    if sleRoom# < 0 then sleRoom# = 0
+    spaceDrawRoom(sleRoom#)
+    sleN = 0
+    for sleP = 0 to SPACE_PIECES - 1
+        if SPACE_P_TYPE(sleP) = 3 and SPACE_P_GONE(sleP) = 0
+            sleGo# = sleT# * 1.2 - sleN * .04
+            if sleGo# < 0 then sleGo# = 0
+            sleX# = SPACE_LEFT# + SPACE_P_DX#(sleP)
+            sleY# = (SPACE_TOP# + SPACE_P_DY#(sleP)) + (WORLD_HEIGHT + 60) * sleGo# * sleGo#
+            color sprite SPACE_P_SPR(sleP), rgb(255, 255, 255)
+            spaceFishAt(SPACE_P_SPR(sleP), SPACE_P_KIND(sleP), sleX#, sleY#, SPACE_ART, 1, 255)
+            spaceBubbleAt(SPACE_P_BUB(sleP), sleX#, sleY#, SPACE_CELL, sleP * 1.7, 255)
+            sleN = sleN + 1
+        endif
+    next
+    if sleAge >= SPACE_BACK_MS then exitfunction 1
+endfunction 0
+
+` RETURN TO EARTH, on the board: every one of ours that is back falls into its cell as a meteor, one after the other.
+` 1 when it is over, and the board blows up where they came down.
+function spaceMeteorFrame(smfAge)
+    smfAge# = smfAge
+
+    ` the ones that escaped are gone from their cells
+    if SPACE_BUNCHED = 0
+        SPACE_BUNCHED = 1
+        for smfP = 0 to SPACE_PIECES - 1
+            SPACE_LANDED(smfP) = 0
+            if SPACE_P_TYPE(smfP) = 3 and SPACE_P_GONE(smfP) = 1
+                smfCell = SPACE_P_CELL(smfP)
+                if smfCell >= 0
+                    ` it pops, a forced group of its own, for its points: a fade into a stack (FORCE_BUNCH) left a hole
+                    ` that never filled when nothing else popped with it (Chris: "the board had gaps ... and no move
+                    ` I did caused a match")
+                    CELLS(smfCell).comboForce = FORCE_ESCAPED + smfP
+                    ` its sprite was hidden when it went up. the cell keeps its sprite for the fish that falls in
+                    ` to fill it, so it has to be seen again, or the new fish is not (Chris: "fish that escaped aren't
+                    ` being refilled"). it fades away as it goes, and the new one comes in.
+                    set sprite alpha CELLS(smfCell).spriteId, 255
+                endif
+            endif
+        next
+    endif
+
+    smfN = 0
+    smfAll = 1
+    smfLast = 0
+    for smfP = 0 to SPACE_PIECES - 1
+        if SPACE_P_TYPE(smfP) <> 3 then skip
+        if SPACE_P_GONE(smfP) = 1 then skip
+        smfCell = SPACE_P_CELL(smfP)
+        smfAt = 200 + smfN * SPACE_FALL_EVERY
+        smfLast = smfAt + SPACE_FALL_MS
+        smfN = smfN + 1
+        if SPACE_LANDED(smfP)
+            hide sprite SPACE_P_SPR(smfP)
+            hide sprite SPACE_P_BUB(smfP)
+            skip
+        endif
+        smfAll = 0
+        smfAt# = smfAt
+        smfFallMs# = SPACE_FALL_MS
+        smfF# = (smfAge# - smfAt#) / smfFallMs#
+        if smfF# < 0
+            hide sprite SPACE_P_SPR(smfP)
+            hide sprite SPACE_P_BUB(smfP)
+            skip
+        endif
+        if smfF# >= 1
+            SPACE_LANDED(smfP) = 1
+            spaceMeteorLands(smfP, smfN)
+            hide sprite SPACE_P_SPR(smfP)
+            hide sprite SPACE_P_BUB(smfP)
+            skip
+        endif
+        smfToX# = WORLD_WIDTH / 2
+        smfToY# = WORLD_HEIGHT / 2
+        if smfCell >= 0
+            smfToX# = getCellX(smfCell mod CELL_COLUMN_COUNT)
+            smfToY# = getCellY(smfCell / CELL_COLUMN_COUNT)
+        endif
+        smfE# = smfF# * smfF#
+        smfX# = (smfToX# - 50) + 50 * smfE#
+        smfY# = -60 + (smfToY# + 60) * smfE#
+        order sprite SPACE_P_SPR(smfP), 20
+        order sprite SPACE_P_BUB(smfP), 21
+        color sprite SPACE_P_SPR(smfP), rgb(255, 230, 200)
+        spaceFishAt(SPACE_P_SPR(smfP), SPACE_P_KIND(smfP), smfX#, smfY#, CELL_ART_SIZE, 1, 255)
+        spaceBubbleAt(SPACE_P_BUB(smfP), smfX#, smfY#, CELL_SIZE, smfP * 1.7, 255)
+        ` it burns as it comes in
+        if rnd(2) = 0
+            spawnBubbles(smfX# - 6, smfY# - 8, 4, 1, 0, rgb(255, 150 + rnd(80), 60))
+        endif
+    next
+
+    smfDone = 0
+    if smfAll
+        if smfAge >= smfLast + 250 then smfDone = 1
+    endif
+    if smfDone
+        SPACE_LAST_BLASTS = smfN
+        spaceHideAll()
+        ` the board pops what came down, and fills back in
+        REQUEST_COMBO_CHECK = 1
+    endif
+endfunction smfDone
+
+
+
+` THE ROOM, on every frame that it is played. 1 when the trip is over: back to Earth, or on to Mars.
+function spacePlayFrame()
+    spfNow = game ms()
+
+    ` a drift that is going
+    if SPACE_MOVING >= 0
+        spfT# = spfNow - SPACE_MOVE_MS
+        spfT# = spfT# / SPACE_MOVE_LEN#
+        if spfT# >= 1
+            spacePushDone()
+        else
+            spfE# = 1 - (1 - spfT#) * (1 - spfT#)
+            ` one that is going out keeps its speed, all the way into the way out
+            if SPACE_MOVE_ESCAPE then spfE# = spfT#
+            SPACE_P_DX#(SPACE_MOVING) = SPACE_MOVE_FX# + (SPACE_MOVE_TX# - SPACE_MOVE_FX#) * spfE#
+            SPACE_P_DY#(SPACE_MOVING) = SPACE_MOVE_FY# + (SPACE_MOVE_TY# - SPACE_MOVE_FY#) * spfE#
+            ` SPARKLE TRAILS (Chris, 2026-11-27: "fish in space should leave little sparkle trails as they move")
+            if SPACE_P_TYPE(SPACE_MOVING) = 3
+                spaceSparkleTrail(SPACE_LEFT# + SPACE_P_DX#(SPACE_MOVING), SPACE_TOP# + SPACE_P_DY#(SPACE_MOVING))
+            endif
+        endif
+    endif
+
+    ` the room's own answer, playing itself, from the debug window
+    if SPACE_AUTO and SPACE_MOVING < 0 and SPACE_FINISH_MS = 0
+        spfSince = spfNow - SPACE_AUTO_MS
+        if spfSince >= SPACE_AUTO_GAP
+            spaceAnswerStep()
+        endif
+    endif
+
+    ` UNDO AND REDO, the way that the game has them (UNDO in fish_headers_undo): the same keys, held to go on by
+    ` themselves, the flash and the click of the camera and the afterburn, and an undo cuts through a push that is
+    ` still drifting. an escape is a wall: nothing goes back past it.
+    if SPACE_FINISH_MS = 0
+        spfUndo = undoKeysRead()
+        if spfUndo > 0 and SPACE_HIST_N > 0
+            SPACE_MOVING = -1
+            spaceReplay(SPACE_HIST_N - 1)
+            undoFlash()
+        endif
+        if spfUndo < 0 and SPACE_MOVING < 0 and SPACE_HIST_TOP > SPACE_HIST_N
+            spaceReplay(SPACE_HIST_N + 1)
+            undoFlash()
+            spaceReentryCheck()
+        endif
+    endif
+
+    ` the keys, while nothing is drifting
+    if SPACE_MOVING < 0 and SPACE_FINISH_MS = 0
+        if new action down(ACT_BACK)
+            SPACE_WANT_BACK = 1
+        endif
+        if new action down(ACT_INFO)
+            if SPACE_HIST_N > 0
+                spaceReplay(0)
+                undoFlash()
+            endif
+        endif
+        spfDX = 0
+        spfDY = 0
+        spfWay = -1
+        if new action down(ACT_UP)
+            spfDY = -1
+            spfWay = 0
+        endif
+        if new action down(ACT_RIGHT)
+            spfDX = 1
+            spfWay = 1
+        endif
+        if new action down(ACT_DOWN)
+            spfDY = 1
+            spfWay = 2
+        endif
+        if new action down(ACT_LEFT)
+            spfDX = -1
+            spfWay = 3
+        endif
+        if spfWay >= 0
+            if action down(ACT_SWAP)
+                spfAt = spacePieceAt(SPACE_CX, SPACE_CY)
+                if spfAt >= 0
+                    spacePush(spfAt, spfWay)
+                else
+                    cursorShakeNo()
+                endif
+            else
+                SPACE_CX = SPACE_CX + spfDX
+                SPACE_CY = SPACE_CY + spfDY
+                if SPACE_CX < 0 then SPACE_CX = 0
+                if SPACE_CY < 0 then SPACE_CY = 0
+                if SPACE_CX > SPACE_W - 1 then SPACE_CX = SPACE_W - 1
+                if SPACE_CY > SPACE_H - 1 then SPACE_CY = SPACE_H - 1
+            endif
+        endif
+    endif
+
+    spaceDrawRoom(1)
+    spaceShakeStep()
+
+    ` THE ROUND IS WON IN SPACE: the points of an escape filled the round bar. once the points are in, the trip goes
+    ` down for the upgrade, and comes back up to here (space_round_break).
+    if SCORE_BAR_HOLD > 0 or REQUEST_GAME_END
+        if SPACE_MOVING < 0 and SCORE_TICK_COUNT = 0 and SPACE_FINISH_MS = 0
+            SPACE_ROUND_BREAK = 1
+            exitfunction 1
+        endif
+    endif
+
+    if SPACE_WANT_BACK then exitfunction 1
+    if SPACE_FINISH_MS > 0
+        spfWait = spfNow - SPACE_FINISH_MS
+        spfWaitFor = 1300
+        if MARS_ENDING_DUE then spfWaitFor = SPACE_FLY_MS + 200
+        if spfWait > spfWaitFor then exitfunction 1
+    endif
+endfunction 0
+
+
+
+
+` a meteor has come down in its cell: it is back on the board, in its bubble, and it and the fish around it blow up
+function spaceMeteorLands(smlP, smlN)
+    smlCell = SPACE_P_CELL(smlP)
+    if smlCell < 0 then exitfunction
+    set sprite alpha CELLS(smlCell).spriteId, 255
+    BUBBLED_AT(smlCell) = 1
+    BUBBLED_BORN_AT(smlCell) = game ms() - 100000
+    smlForce = FORCE_METEOR + smlN
+    smlCX = smlCell mod CELL_COLUMN_COUNT
+    smlCY = smlCell / CELL_COLUMN_COUNT
+    for smlY = smlCY - SPACE_BLAST_R to smlCY + SPACE_BLAST_R
+        for smlX = smlCX - SPACE_BLAST_R to smlCX + SPACE_BLAST_R
+            if smlX >= 0 and smlX < CELL_COLUMN_COUNT
+                if smlY >= 0 and smlY < CELL_ROW_COUNT
+                    smlI = smlX + smlY * CELL_COLUMN_COUNT
+                    if CELLS(smlI).value <> TEX_DIVER and CELLS(smlI).comboForce = 0
+                        CELLS(smlI).comboForce = smlForce
+                    endif
+                endif
+            endif
+        next
+    next
+    CELLS(smlCell).comboForce = smlForce
+    impactStart(smlCell)
+    spawnShockwave(smlCX, smlCY, .8, 0)
+    set screen shake amount 3
+    spawnBubbles(getCellX(smlCX), getCellY(smlCY), CELL_SIZE, 16, 0, rgb(255, 190, 110))
+endfunction
+
+
+` MARS, on every frame of it. 1 when it is over. see MARS in fish_headers_space. the times are MARS_AT_* there.
+function marsFrame(mfAge)
+    if MARS_SHOWN = 0
+        MARS_SHOWN = 1
+        marsMake()
+    endif
+    MARS_LAST_AGE = mfAge
+    mfAge# = mfAge
+    mfNow = game ms()
+    mfTime# = mfNow * .001
+    mfDone = 0
+    mfW# = WORLD_WIDTH
+    mfH# = WORLD_HEIGHT
+    mfMX# = MARS_X0#
+    mfMY# = MARS_Y0#
+    mfWL# = mfMY# + MARS_WATER_Y
+    mfLandW# = MARS_LAND_W
+
+    ` IN SPACE (until the cut): the room fades, the fish of orbit come together in their bubbles, one big bubble
+    ` closes around them, and it drifts off to Mars, which comes up to meet it
+    mfSpaceY# = WORLD_HEIGHT / 2
+    mfSpaceY# = mfSpaceY# - SPACE_RISE
+    mfMidX# = mfW# * .5
+    mfCut# = MARS_AT_CUT
+    mfMarsX# = mfW# - 58
+    mfMarsY# = mfSpaceY# + 96
+    mfTogether# = MARS_AT_TOGETHER
+    mfIn# = mfAge# / mfTogether#
+    if mfIn# > 1 then mfIn# = 1
+    mfIn# = mfIn# * mfIn# * (3 - 2 * mfIn#)
+    mfGrow# = (mfAge# - (mfTogether# - 800)) / 1000.0
+    if mfGrow# < 0 then mfGrow# = 0
+    if mfGrow# > 1 then mfGrow# = 1
+    mfSpan# = MARS_AT_CUT - MARS_AT_TOGETHER
+    mfDrift# = (mfAge# - mfTogether#) / mfSpan#
+    if mfDrift# < 0 then mfDrift# = 0
+    if mfDrift# > 1 then mfDrift# = 1
+    mfDriftE# = mfDrift# * mfDrift# * mfDrift#
+    mfBallX# = mfMidX# + (mfMarsX# - mfMidX#) * mfDriftE#
+    mfBallY# = mfSpaceY# + (mfMarsY# - mfSpaceY#) * mfDriftE#
+    mfBallSize# = 72 * mfGrow# * (1 - mfDriftE# * .8)
+    mfFishScale# = 1 - mfDriftE# * .7
+    mfCamX# = mfMidX#
+    mfCamY# = mfSpaceY#
+
+    if mfAge < MARS_AT_CUT
+        mfRoom# = 1 - mfAge# / 1200.0
+        if mfRoom# < 0 then mfRoom# = 0
+        spaceDrawRoom(mfRoom#)
+        ` Mars: the photograph from Viking, small and far off, then the big one as it comes near, until it fills it all
+        mfZoom# = (mfAge# - (mfCut# - 3600)) / 3600.0
+        if mfZoom# < 0 then mfZoom# = 0
+        if mfZoom# > 1 then mfZoom# = 1
+        mfZoomE# = mfZoom# * mfZoom# * mfZoom#
+        mfPlanetSize# = 34 + (mfW# * 2.4 - 34) * mfZoomE#
+        mfPlanetX# = mfMarsX# + (mfMidX# - mfMarsX#) * mfZoomE#
+        mfPlanetY# = mfMarsY# + (mfSpaceY# - mfMarsY#) * mfZoomE#
+        if mfPlanetSize# < 70
+            set sprite texture SPACE_MARS_SPRITE, TEX_MARS_GLOBE_SMALL
+        else
+            set sprite texture SPACE_MARS_SPRITE, TEX_MARS_GLOBE
+        endif
+        show sprite SPACE_MARS_SPRITE
+        position sprite SPACE_MARS_SPRITE, mfPlanetX#, mfPlanetY#
+        size sprite SPACE_MARS_SPRITE, mfPlanetSize#, mfPlanetSize#
+        order sprite SPACE_MARS_SPRITE, 35
+        ` the bubble goes into it, so it is drawn on top until the planet is near
+        ` THE BUBBLES MERGE (Chris, 2026-11-27): the big one comes in as the bubbles of the fish swell into it, and are gone
+        ` THE POP-MERGE (Chris, 2026-11-27: "they should popmerge together instead of just fading into each other"). one
+        ` after another, the bubble of each fish pops into the big one, which boings bigger with every one
+        mfMergeFrom = MARS_AT_TOGETHER - MARS_MERGE_LEAD_MS
+        mfMerged = 0
+        mfLastPop = 0
+        for mfK = 1 to SPACE_KINDS
+            mfPopAt = mfMergeFrom + (mfK - 1) * MARS_MERGE_EVERY_MS
+            if mfAge >= mfPopAt
+                mfMerged = mfMerged + 1
+                mfLastPop = mfPopAt
+                if MARS_MERGED(mfK) = 0
+                    MARS_MERGED(mfK) = 1
+                    playMusicNote(INSTRUMENT_BELL, G4 + mfK, .3)
+                endif
+            endif
+        next
+        if mfMerged > 0
+            mfBigSize# = 30 + 42 * mfMerged / 7.0
+            mfBoingAge# = mfAge - mfLastPop
+            if mfBoingAge# < 420
+                mfBoingLeft# = 1 - mfBoingAge# / 420.0
+                mfBigSize# = mfBigSize# * (1 + .22 * mfBoingLeft# * mfBoingLeft# * sin(mfBoingAge# * .035))
+            endif
+            mfBigSize# = mfBigSize# * (1 - mfDriftE# * .8)
+            spaceBubbleAt(SPACE_BIG_BUB, mfBallX#, mfBallY#, mfBigSize# / BUBBLED_SPRITE_CELLS#, 3.3, 255)
+            order sprite SPACE_BIG_BUB, 51
+        else
+            hide sprite SPACE_BIG_BUB
+        endif
+        ` the fish, from their orbits into the middle, their own bubbles swelling into the big one as they get there
+        for mfK = 1 to SPACE_KINDS
+            mfAng# = mfTime# * .35 + mfK * .8976
+            mfOX# = mfMidX# + cos(mfAng#) * 196
+            mfOY# = mfSpaceY# + sin(mfAng#) * 128
+            mfRing# = 17 * mfFishScale#
+            mfCX# = mfBallX# + cos(mfK * .8976 + mfTime# * .8) * mfRing#
+            mfCY# = mfBallY# + sin(mfK * .8976 + mfTime# * .8) * mfRing# * .8
+            mfX# = mfOX# + (mfCX# - mfOX#) * mfIn#
+            mfY# = mfOY# + (mfCY# - mfOY#) * mfIn#
+            marsFishAt(mfK, mfX#, mfY#, 16 * mfFishScale#, 255, 0)
+            ` its own bubble, until it pops into the big one: it swells and its rim breaks, the way that a bubble bursts
+            mfOwnBub = SPACE_ORBIT_BUB(mfK - 1)
+            mfOwnPop# = mfAge - (mfMergeFrom + (mfK - 1) * MARS_MERGE_EVERY_MS)
+            mfOwnPop# = mfOwnPop# / 220.0
+            if mfOwnPop# < 1
+                if mfOwnPop# < 0 then mfOwnPop# = 0
+                SPACE_DRAW_BURST# = mfOwnPop#
+                spaceBubbleAt(mfOwnBub, mfX#, mfY#, 20 * mfFishScale# * (1 + mfOwnPop# * .45), mfK * 2.3, 255)
+                SPACE_DRAW_BURST# = 0
+                order sprite mfOwnBub, 50
+            else
+                hide sprite mfOwnBub
+            endif
+        next
+        ` the sound of it closing around them
+        if mfAge >= MARS_AT_TOGETHER - 800 and MARS_SHOWN = 1
+            MARS_SHOWN = 2
+            playMusicNote(INSTRUMENT_CHOIR, C5, .4)
+            playMusicNote(INSTRUMENT_BELL, G5, .35)
+        endif
+    endif
+
+    ` THE WAY DOWN, the way that the splash screen comes down: a flash of the color of Mars, and the camera is high
+    ` over the ground of Mars, in its thin dark sky, and comes down to the land, with the bubble falling ahead of it
+    mfFlash# = 0
+    mfFlashIn# = (mfAge# - (mfCut# - 700)) / 700.0
+    mfFlashOut# = 1 - (mfAge# - mfCut#) / 900.0
+    if mfAge < MARS_AT_CUT
+        mfFlash# = mfFlashIn#
+    else
+        mfFlash# = mfFlashOut#
+    endif
+    if mfFlash# < 0 then mfFlash# = 0
+    if mfFlash# > 1 then mfFlash# = 1
+
+    if mfAge >= MARS_AT_CUT
+        if MARS_SHOWN < 3
+            MARS_SHOWN = 3
+            marsHideSpace()
+            playMusicNote(INSTRUMENT_SWELL, D4, .45)
+        endif
+        mfLandViewY# = mfMY# + MARS_HORIZON_Y + mfH# * .18
+        mfTopViewY# = (mfMY# - MARS_SKY_H) + mfH# * .5
+        mfLeftX# = mfMX# + mfW# * .5
+        mfRightX# = (mfMX# + mfLandW#) - mfW# * .5
+
+        ` down from the sky
+        mfFrom# = MARS_AT_CUT
+        mfSpan# = MARS_AT_LANDED - MARS_AT_CUT
+        mfDown# = (mfAge# - mfFrom#) / mfSpan#
+        if mfDown# > 1 then mfDown# = 1
+        mfDownE# = mfDown# * mfDown# * (3 - 2 * mfDown#)
+        mfCamX# = mfLeftX#
+        mfCamY# = mfTopViewY# + (mfLandViewY# - mfTopViewY#) * mfDownE#
+        mfBallX# = mfCamX#
+        mfBallY# = mfCamY#
+
+        ` across, to the sea, where it comes down onto the water
+        mfFrom# = MARS_AT_LANDED
+        mfSpan# = MARS_AT_SEA - MARS_AT_LANDED
+        mfAcross# = (mfAge# - mfFrom#) / mfSpan#
+        if mfAcross# < 0 then mfAcross# = 0
+        if mfAcross# > 1 then mfAcross# = 1
+        mfAcrossE# = mfAcross# * mfAcross# * (3 - 2 * mfAcross#)
+        mfCamX# = mfLeftX# + (mfRightX# - mfLeftX#) * mfAcrossE#
+        ` and down a little as it goes, so that the water that it lands on is about the middle of the screen, and not
+        ` down near the bottom (Chris, 2026-11-27: "it should land more in the middle of the water, vertically")
+        mfSeaViewY# = mfWL# - MARS_SEA_VIEW_UP
+        mfCamY# = mfCamY# + (mfSeaViewY# - mfLandViewY#) * mfAcrossE#
+        mfSeaX# = mfMX# + MARS_SPLASH_X
+        ` it comes down on the face of the sea about halfway between the far shore and us, and not on the far edge of it,
+        ` where it looked like it hit the land (Chris, 2026-11-27: "it needs to hit much lower down on the screen, so it
+        ` looks like it is hitting the middle")
+        mfHitY# = mfWL# + MARS_SPLASH_DOWN
+        ` (Chris: "when we set down on the planet, we shouldn't see the fish bubble yet, not until we pan over to the water")
+        mfSeen = 0
+        if mfAcross# > .5
+            mfSeen = 1
+            mfFall# = (mfAcross# - .5) / .5
+            mfFall# = mfFall# * mfFall#
+            mfSkyY# = (mfCamY# - mfH# * .5) - 40
+            mfBallX# = mfSeaX#
+            mfBallY# = mfSkyY# + (mfHitY# - mfSkyY#) * mfFall#
+        endif
+
+        ` it splashes down, and bobs on the water
+        if mfAge >= MARS_AT_SEA
+            mfSeen = 1
+            mfBallX# = mfSeaX#
+            mfBallY# = mfHitY# - 2 + sin(mfTime# * 3) * 2
+            if MARS_SHOWN < 4
+                MARS_SHOWN = 4
+                MARS_SPLASH_MS = mfNow
+                spawnBubbles(mfBallX#, mfHitY#, 30, 24, 0, rgb(220, 235, 240))
+                playMusicNote(INSTRUMENT_BELL, C5, .45)
+                playMusicNote(INSTRUMENT_BELL, G5, .4)
+                set screen shake amount 2
+            endif
+        endif
+
+        ` and then it sinks, and the camera goes down with it, under the sea of Mars
+        mfFrom# = MARS_AT_SINK
+        mfSpan# = MARS_AT_BOTTOM - MARS_AT_SINK
+        mfSink# = (mfAge# - mfFrom#) / mfSpan#
+        if mfSink# < 0 then mfSink# = 0
+        if mfSink# > 1 then mfSink# = 1
+        mfSinkE# = mfSink# * mfSink# * (3 - 2 * mfSink#)
+        mfDeepY# = mfWL# + MARS_SEA_H * .55
+        if mfAge >= MARS_AT_SINK
+            mfBallY# = mfHitY# + (mfDeepY# - mfHitY#) * mfSinkE#
+            mfBallX# = mfSeaX# + sin(mfTime# * .9) * 8 * mfSink#
+            mfCamY# = mfSeaViewY# + ((mfDeepY# - 20) - mfSeaViewY#) * mfSinkE#
+            if rnd(4) = 0
+                spawnBubbles(mfBallX# + rnd(30) - 15, mfBallY# - 30, 4, 1, 0, rgb(220, 235, 240))
+            endif
+        endif
+
+        marsDrawGround(mfTime#)
+        marsRover(mfAge, mfLeftX#, mfLandViewY#)
+
+        ` the big bubble, with the fish in their own bubbles inside it, until it bursts at the bottom
+        mfBurst = 0
+        if mfAge >= MARS_AT_BURST then mfBurst = 1
+        if mfBurst = 0
+            if mfSeen
+                spaceBubbleAt(SPACE_BIG_BUB, mfBallX#, mfBallY#, 60 / BUBBLED_SPRITE_CELLS#, 3.3, 255)
+                order sprite SPACE_BIG_BUB, 51
+            else
+                hide sprite SPACE_BIG_BUB
+            endif
+        else
+            ` THE POP (Chris: "the bubble should pop"): it swells, and its rim breaks into pieces, the way that a bubble
+            ` of the board bursts, and drops fly out of it
+            mfPop# = (mfAge# - MARS_AT_BURST) / 380.0
+            if mfPop# < 1
+                SPACE_DRAW_BURST# = mfPop#
+                spaceBubbleAt(SPACE_BIG_BUB, MARS_BURST_X#, MARS_BURST_Y#, 60 * (1 + mfPop# * .45) / BUBBLED_SPRITE_CELLS#, 3.3, 255)
+                SPACE_DRAW_BURST# = 0
+                order sprite SPACE_BIG_BUB, 51
+            else
+                hide sprite SPACE_BIG_BUB
+            endif
+            if MARS_SHOWN < 5
+                MARS_SHOWN = 5
+                MARS_BURST_X# = mfBallX#
+                MARS_BURST_Y# = mfBallY#
+                spawnBubblesOnLayer(mfBallX#, mfBallY#, 36, 28, 0, rgb(220, 240, 255), 52, 40, 235, 1)
+                if BUBBLED_SFX_LOADED or BUBBLED_SFX(0) > 0
+                    tidePlaySound(BUBBLED_SFX(0), BUBBLED_VOL#, 0)
+                endif
+                playMusicNote(INSTRUMENT_BELL, C5, .45)
+                playMusicNote(INSTRUMENT_BELL, E5, .4)
+                playMusicNote(INSTRUMENT_BELL, G5, .4)
+                playMusicNote(INSTRUMENT_CHOIR, C6, .45)
+            endif
+        endif
+        ` THE DANCE (Chris, 2026-11-27: "in the depth, we should see the ufo sprites swimming around, and they should do a
+        ` dance with our new fish friends"). the fish leave the burst for a ring that turns and breathes, and the little
+        ` UFOs come in from both sides, to a ring inside it that turns the other way, and they all bob to one beat.
+        mfBurstAt# = MARS_AT_BURST
+        mfDance# = (mfAge# - mfBurstAt#) * .001
+        mfBeat# = sin(mfTime# * 3.1)
+        mfRingX# = 128 + 16 * sin(mfTime# * 1.2)
+        mfRingY# = 46 + 6 * sin(mfTime# * 1.2)
+        mfDanceY# = mfCamY# + 18
+        for mfK = 1 to SPACE_KINDS
+            mfX# = mfBallX# + cos(mfK * .8976 + mfTime# * .8) * 15
+            mfY# = mfBallY# + sin(mfK * .8976 + mfTime# * .8) * 12
+            mfShow = mfSeen
+            if mfBurst
+                mfShow = 1
+                mfOut# = mfDance# / 1.4
+                if mfOut# > 1 then mfOut# = 1
+                mfOutE# = 1 - (1 - mfOut#) * (1 - mfOut#)
+                mfSpot# = mfTime# * .5 + (mfK - 1) * .8976
+                mfFreeX# = mfCamX# + cos(mfSpot#) * mfRingX#
+                mfFreeY# = mfDanceY# + sin(mfSpot#) * mfRingY# + mfBeat# * 4
+                mfX# = MARS_BURST_X# + (mfFreeX# - MARS_BURST_X#) * mfOutE#
+                mfY# = MARS_BURST_Y# + (mfFreeY# - MARS_BURST_Y#) * mfOutE#
+            endif
+            if mfShow
+                marsFishAt(mfK, mfX#, mfY#, 18, 255, 0)
+            else
+                hide sprite SPACE_ORBIT_SPR(mfK - 1)
+                hide sprite SPACE_ORBIT_BUB(mfK - 1)
+            endif
+        next
+        for mfU = 0 to MARS_UFO_N - 1
+            mfUfo = SPACE_P_UFO(mfU)
+            ` (Chris: "when we win on mars, the ufos should already be in the water") they swim about, deep down, while the
+            ` bubble sinks to them, and come in to the dance when it bursts
+            mfWanderX# = mfSeaX# + cos(mfTime# * .35 + mfU * 1.9) * (120 + mfU * 14)
+            mfWanderY# = (mfDeepY# + 10) + sin(mfTime# * .5 + mfU * 2.3) * (46 + mfU * 6)
+            if mfAge < MARS_AT_SINK
+                hide sprite mfUfo
+            else
+                mfCome# = (mfDance# - .5 - mfU * .15) / 1.6
+                if mfBurst = 0
+                    mfCome# = 0
+                endif
+                if mfCome# < 0 then mfCome# = 0
+                if mfCome# > 1 then mfCome# = 1
+                mfComeE# = mfCome# * mfCome# * (3 - 2 * mfCome#)
+                mfSide# = 1
+                mfOdd = mfU mod 2
+                if mfOdd = 0
+                    mfSide# = -1
+                endif
+                mfFromX# = mfWanderX#
+                mfFromY# = mfWanderY#
+                mfSpotU# = (0 - mfTime#) * .8 + mfU * 1.2566
+                mfToX# = mfCamX# + cos(mfSpotU#) * (mfRingX# * .45)
+                mfToY# = mfDanceY# + sin(mfSpotU#) * (mfRingY# * .45) - mfBeat# * 4
+                mfUX# = mfFromX# + (mfToX# - mfFromX#) * mfComeE#
+                mfUY# = mfFromY# + (mfToY# - mfFromY#) * mfComeE#
+                ` the alien looks the way that it is going
+                mfGoing# = sin(mfSpotU#)
+                if mfCome# < 1 then mfGoing# = 0 - sin(mfTime# * .35 + mfU * 1.9)
+                if mfGoing# < 0
+                    set sprite texture mfUfo, TEX_SPACE_UFO_L
+                else
+                    set sprite texture mfUfo, TEX_SPACE_UFO_R
+                endif
+                show sprite mfUfo
+                order sprite mfUfo, 49
+                mfUX = mfUX#
+                mfUY = mfUY#
+                position sprite mfUfo, mfUX, mfUY
+                size sprite mfUfo, SPACE_UFO_SIZE, SPACE_UFO_SIZE
+                set sprite alpha mfUfo, 255
+            endif
+        next
+    endif
+
+    ` the camera, and the flash over it all
+    MARS_CAM_X# = mfCamX#
+    MARS_CAM_Y# = mfCamY#
+    if MARS_FROZEN = 0
+        position camera SPACE_CAM, mfCamX#, mfCamY#
+    endif
+    if mfFlash# > 0
+        show sprite MARS_FLASH_SPRITE
+        position sprite MARS_FLASH_SPRITE, mfCamX#, mfCamY#
+        size sprite MARS_FLASH_SPRITE, mfW# + 40, mfH# + 40
+        set sprite alpha MARS_FLASH_SPRITE, 255 * mfFlash#
+    else
+        hide sprite MARS_FLASH_SPRITE
+    endif
+    set screen shake amount 0
+
+    ` the words, once they are swimming
+    mfWordsAt# = MARS_AT_BURST + 1600
+    mfWordsMs# = CORAL_END_WORDS_MS
+    mfWords# = (mfAge# - mfWordsAt#) / mfWordsMs#
+    if mfWords# < 0 then mfWords# = 0
+    if mfWords# > 1 then mfWords# = 1
+    set text alpha CORAL_END_TEXT_ID, 255 * mfWords#
+    set text alpha CORAL_END_SUB_TEXT_ID, 255 * mfWords#
+    set text position CORAL_END_TEXT_ID, mfCamX#, (mfCamY# - mfH# * .5) + 30
+    set text position CORAL_END_SUB_TEXT_ID, mfCamX#, (mfCamY# - mfH# * .5) + 54
+
+    mfReady = MARS_AT_BURST + 1600 + CORAL_END_WORDS_MS + CORAL_END_HOLD_MS
+    if mfAge > mfReady
+        if new action down(ACT_CONFIRM) then mfDone = 1
+    endif
+    if mfAge > MARS_AT_BURST + 20000 then mfDone = 1
+endfunction mfDone
+
+` one of the seven fish, for Mars: in its own bubble, or out of it
+function marsFishAt(mfaK, mfaX#, mfaY#, mfaSize#, mfaAlpha, mfaBub)
+    mfaSpr = SPACE_ORBIT_SPR(mfaK - 1)
+    mfaBubSpr = SPACE_ORBIT_BUB(mfaK - 1)
+    order sprite mfaSpr, 49
+    order sprite mfaBubSpr, 50
+    color sprite mfaSpr, rgb(255, 255, 255)
+    spaceFishAt(mfaSpr, mfaK, mfaX#, mfaY#, mfaSize#, mfaBub, mfaAlpha)
+    if mfaBub
+        spaceBubbleAt(mfaBubSpr, mfaX#, mfaY#, mfaSize# * 1.25, mfaK * 2.3, mfaAlpha)
+    else
+        hide sprite mfaBubSpr
+    endif
+endfunction
+
+` the ground of Mars, the sky over it, and the sea, where the origin of Mars is now
+function marsDrawGround(mdgTime#)
+    mdgMX# = MARS_X0#
+    mdgMY# = MARS_Y0#
+    mdgWL# = mdgMY# + MARS_WATER_Y
+    show sprite MARS_SKY_SPRITE
+    position sprite MARS_SKY_SPRITE, mdgMX#, mdgMY# - MARS_SKY_H
+    size sprite MARS_SKY_SPRITE, MARS_LAND_W, MARS_SKY_H + 50
+    set sprite all texcoord1 MARS_SKY_SPRITE, mdgTime#, 3, MARS_LAND_W, MARS_SKY_H + 50
+    show sprite MARS_LAND_SPRITE
+    position sprite MARS_LAND_SPRITE, mdgMX#, mdgMY#
+    size sprite MARS_LAND_SPRITE, MARS_LAND_W, MARS_LAND_H
+    show sprite MARS_SEA_SPRITE
+    position sprite MARS_SEA_SPRITE, mdgMX#, mdgWL#
+    size sprite MARS_SEA_SPRITE, MARS_LAND_W, MARS_SEA_H
+    set sprite all texcoord1 MARS_SEA_SPRITE, mdgTime#, 1, MARS_LAND_W, MARS_SEA_H
+    mdgSplashAge# = 99
+    if MARS_SPLASH_MS > 0
+        mdgSplashAge# = (game ms() - MARS_SPLASH_MS) * .001
+    endif
+    set sprite all texcoord2 MARS_SEA_SPRITE, MARS_LAND_H - MARS_WATER_Y, MARS_SHORE_X, mdgSplashAge#, MARS_SPLASH_X
+endfunction
+
+` the sprites of Mars, made the first time
+function marsMake()
+    for mmK = 1 to 8
+        MARS_POPPED(mmK) = 0
+        MARS_MERGED(mmK) = 0
+    next
+    MARS_SPLASH_MS = 0
+    MARS_FROZEN = 0
+    MARS_X0# = 3000
+    MARS_Y0# = 0
+    if MARS_MADE then exitfunction
+    MARS_MADE = 1
+    reserve sprite id(MARS_SKY_SPRITE)
+    sprite MARS_SKY_SPRITE, 0, 0, TEX_PIXEL
+    set sprite offset MARS_SKY_SPRITE, 0, 0
+    set sprite effect MARS_SKY_SPRITE, SPACE_MARS_FX
+    order sprite MARS_SKY_SPRITE, 42
+    reserve sprite id(MARS_LAND_SPRITE)
+    sprite MARS_LAND_SPRITE, 0, 0, TEX_MARS_LAND
+    set sprite offset MARS_LAND_SPRITE, 0, 0
+    order sprite MARS_LAND_SPRITE, 41
+    reserve sprite id(MARS_SEA_SPRITE)
+    sprite MARS_SEA_SPRITE, 0, 0, TEX_PIXEL
+    set sprite offset MARS_SEA_SPRITE, 0, 0
+    set sprite effect MARS_SEA_SPRITE, SPACE_MARS_FX
+    order sprite MARS_SEA_SPRITE, 43
+    for mmK = 0 to 1
+        reserve sprite id(MARS_BOULDER(mmK))
+        sprite MARS_BOULDER(mmK), 0, 0, TEX_PIXEL
+        set sprite effect MARS_BOULDER(mmK), ROCK_FX_ID
+        order sprite MARS_BOULDER(mmK), 45
+        hide sprite MARS_BOULDER(mmK)
+    next
+    reserve sprite id(MARS_ROVER_SPRITE)
+    sprite MARS_ROVER_SPRITE, 0, 0, TEX_MARS_ROVER0
+    order sprite MARS_ROVER_SPRITE, 44
+    hide sprite MARS_ROVER_SPRITE
+    reserve sprite id(MARS_FLASH_SPRITE)
+    sprite MARS_FLASH_SPRITE, 0, 0, TEX_PIXEL
+    color sprite MARS_FLASH_SPRITE, rgb(196, 98, 52)
+    order sprite MARS_FLASH_SPRITE, 70
+    hide sprite MARS_SKY_SPRITE
+    hide sprite MARS_LAND_SPRITE
+    hide sprite MARS_SEA_SPRITE
+    hide sprite MARS_FLASH_SPRITE
+endfunction
+
+` everything of space goes, at the cut to Mars
+function marsHideSpace()
+    hide sprite SPACE_SKY_SPRITE
+    hide sprite SPACE_FADE_SPRITE
+    hide sprite SPACE_FLOOR_SPRITE
+    hide sprite SPACE_EXIT_SPRITE
+    hide sprite SPACE_CURSOR_SPRITE
+    hide sprite SPACE_MARS_SPRITE
+    hide sprite SPACE_WALL_INK
+    hide text SPACE_HINT_TEXT
+    hide text SPACE_MOVES_TEXT
+    for mhsI = 0 to 4
+        hide sprite SPACE_WALLS(mhsI)
+    next
+    for mhsI = 0 to 48
+        hide sprite SPACE_ROCK_SPR(mhsI)
+    next
+    for mhsI = 0 to SPACE_PIECE_MAX - 1
+        hide sprite SPACE_P_SPR(mhsI)
+        hide sprite SPACE_P_BUB(mhsI)
+        hide sprite SPACE_P_UFO(mhsI)
+    next
+    for mhsI = 0 to SPACE_ORBIT_MAX - 1
+        hide sprite SPACE_PIP_SPR(mhsI)
+    next
+endfunction
+
+` the ending is over. Mars stays on the screen where the board was, for the end of the game: everything is moved by
+` as much as the camera was, and the camera comes home, on the same frame, so that nothing jumps.
+function marsEnd()
+    set text alpha CORAL_END_TEXT_ID, 0
+    set text alpha CORAL_END_SUB_TEXT_ID, 0
+    set screen shake amount 0
+    MARS_X0# = MARS_X0# - (MARS_CAM_X# - WORLD_WIDTH / 2)
+    MARS_Y0# = MARS_Y0# - (MARS_CAM_Y# - WORLD_HEIGHT / 2)
+    MARS_BURST_X# = MARS_BURST_X# - (MARS_CAM_X# - WORLD_WIDTH / 2)
+    MARS_BURST_Y# = MARS_BURST_Y# - (MARS_CAM_Y# - WORLD_HEIGHT / 2)
+    MARS_FROZEN = 1
+    meDone = marsFrame(MARS_LAST_AGE)
+    spaceColonyFounded()
+    set text alpha CORAL_END_TEXT_ID, 0
+    set text alpha CORAL_END_SUB_TEXT_ID, 0
+    set render target camera 1, 0
+endfunction
+
+
+` THE DEBUG WINDOW ("Space trip"). frame_debug_space comes here, also while the trip is on.
+function spaceDebug()
+    debug text "kinds out " + str$(SPACE_OUT_N) + "/" + str$(SPACE_KINDS) + "    bubbles " + str$(SPACE_BUBBLES) + "/" + str$(SPACE_NEED) + "    trips this game " + str$(SPACE_TRIPS)
+    debug text "rocket: there " + str$(SPACE_SLOT_ON) + ", ready " + str$(SPACE_SLOT_READY) + ", cursor out " + str$(SPACE_OUT) + ", in space " + str$(SPACE_SHOWN)
+    sdgC = debug toggle("rocket allowed at all", SPACE_ON)
+    sdgT = SPACE_TRIPPED
+    sdgC = debug toggle("trip taken before (rocket always there)", sdgT)
+    if sdgC
+        SPACE_TRIPPED = sdgT
+    endif
+
+    ` the kinds that have escaped, which are kept forever
+    debug separator
+    debug text "ESCAPED KINDS (kept forever, in the preferences)"
+    for sdgK = 1 to SPACE_KINDS
+        sdgE = SPACE_ESCAPED(sdgK)
+        sdgC = debug toggle("kind " + str$(sdgK), sdgE)
+        if sdgC
+            spaceDebugSet(sdgK, sdgE)
+        endif
+        if sdgK <> 4 and sdgK < SPACE_KINDS
+            debug same line
+        endif
+    next
+    if debug button("none out") = 1
+        spaceDebugOut(0)
+    endif
+    debug same line
+    if debug button("six out (one to go)") = 1
+        spaceDebugOut(6)
+    endif
+    debug same line
+    if debug button("forget the trip too") = 1
+        spaceDebugOut(0)
+        SPACE_TRIPPED = 0
+    endif
+
+    ` the board
+    debug separator
+    debug text "THE BOARD"
+    if debug button("bubble five, apart") = 1
+        spaceDebugBubbles(5)
+    endif
+    debug same line
+    if debug button("bubble the cursor's fish") = 1
+        bubbledMake(SELECTION_POS.x + SELECTION_POS.y * CELL_COLUMN_COUNT)
+    endif
+    debug same line
+    if debug button("no bubbles") = 1
+        for sdgI = 0 to CELL_COUNT - 1
+            BUBBLED_AT(sdgI) = 0
+        next
+    endif
+    if debug button("LAUNCH (bubbles five first if needed)") = 1
+        if SPACE_SHOWN = 0
+            if SPACE_BUBBLES < SPACE_NEED
+                spaceDebugBubbles(5)
+            endif
+            SPACE_LAUNCH_DUE = 1
+        endif
+    endif
+    sdgC = debug int slider("room for next trip (-1 = the usual pick)", SPACE_ROOM_PICK, -1, SPACE_ROOM_N - 1)
+    if SPACE_ROOM_PICK >= 0 and SPACE_ROOM_PICK < SPACE_ROOM_N
+        debug text "  room " + str$(SPACE_ROOM_PICK) + ": " + str$(SPACE_ROOM_SEATS(SPACE_ROOM_PICK)) + " seats, best " + str$(SPACE_ROOM_BEST(SPACE_ROOM_PICK)) + " pushes, way out over column " + str$(SPACE_ROOM_EXIT(SPACE_ROOM_PICK))
+    endif
+
+    ` the room, while it is up
+    debug separator
+    debug text "IN THE ROOM"
+    if SPACE_SHOWN and MARS_SHOWN = 0 and SPACE_ROOM >= 0
+        debug text "room " + str$(SPACE_ROOM) + " (" + str$(SPACE_ROOM_SEATS(SPACE_ROOM)) + " seats), best " + str$(SPACE_ROOM_BEST(SPACE_ROOM)) + ", pushes " + str$(SPACE_PUSHES) + ", undo " + str$(SPACE_HIST_N) + ", out this trip " + str$(SPACE_ESCAPES_NOW)
+        if debug button("answer: from the start, by itself") = 1
+            spaceDebugAnswer(1)
+        endif
+        debug same line
+        if debug button("answer: from the start, step by step") = 1
+            spaceDebugAnswer(0)
+        endif
+        if debug button("answer: next step") = 1
+            if SPACE_MOVING < 0
+                spaceAnswerStep()
+            endif
+        endif
+        debug same line
+        if debug button("stop the answer") = 1
+            SPACE_AUTO = 0
+        endif
+        debug text "  next step of the answer: " + str$(SPACE_AUTO_K) + " of " + str$(SPACE_ROOM_BEST(SPACE_ROOM))
+        sdgC = debug int slider("answer: ms between steps", SPACE_AUTO_GAP, 50, 2000)
+        if debug button("escape the fish under the cursor") = 1
+            if SPACE_MOVING < 0
+                sdgP = spacePieceAt(SPACE_CX, SPACE_CY)
+                if sdgP >= 0
+                    if SPACE_P_TYPE(sdgP) = 3
+                        spaceEscape(sdgP)
+                    endif
+                endif
+            endif
+        endif
+        debug same line
+        if debug button("escape them all") = 1
+            if SPACE_MOVING < 0
+                for sdgP = 0 to SPACE_PIECES - 1
+                    if SPACE_P_TYPE(sdgP) = 3 and SPACE_P_GONE(sdgP) = 0
+                        spaceEscape(sdgP)
+                    endif
+                next
+            endif
+        endif
+        if debug button("RETURN TO EARTH") = 1
+            SPACE_WANT_BACK = 1
+        endif
+    else
+        debug text "(not in space)"
+    endif
+
+    ` Mars
+    debug separator
+    debug text "MARS"
+    sdgC = debug toggle("hold Mars back (the seventh kind does not bring it)", MARS_HOLD)
+    if debug button("play the Mars ending now (it ends this game)") = 1
+        if SPACE_SHOWN = 0
+            spaceDebugMars()
+        endif
+    endif
+
+    ` the knobs
+    debug separator
+    debug text "TUNING"
+    sdgC = debug int slider("bubbles the rocket wants", SPACE_NEED, 1, 9)
+    sdgC = debug int slider("meteor blast reach (1 = 3x3)", SPACE_BLAST_R, 0, 3)
+    sdgC = debug int slider("bubbles lift out, ms", SPACE_LIFT_MS, 0, 2000)
+    sdgC = debug int slider("camera up, ms", SPACE_PAN_MS, 200, 5000)
+    sdgC = debug int slider("camera down, ms", SPACE_BACK_MS, 200, 5000)
+    sdgC = debug int slider("meteors one after another, ms", SPACE_FALL_EVERY, 0, 1000)
+    sdgC = debug int slider("a meteor falls for, ms", SPACE_FALL_MS, 100, 2000)
+    sdgC = debug int slider("a drift takes per cell, ms", SPACE_CELL_MS, 5, 300)
+    sdgC = debug int slider("a drift takes at least, ms", SPACE_MOVE_MIN_MS, 0, 600)
+    sdgC = debug int slider("room cell size (next trip)", SPACE_CELL, 20, 40)
+    sdgC = debug int slider("fish size in the room", SPACE_ART, 12, 36)
+    sdgC = debug int slider("how far up space is (next trip)", SPACE_RISE, 340, 900)
+endfunction
+
+` a kind is out, or not, in the preferences too, and the count follows
+function spaceDebugSet(sdsK, sdsOut)
+    SPACE_ESCAPED(sdsK) = sdsOut
+    SPACE_OUT_N = 0
+    for sdsI = 1 to SPACE_KINDS
+        SPACE_OUT_N = SPACE_OUT_N + SPACE_ESCAPED(sdsI)
+    next
+endfunction
+
+` the room's answer, from the start of the room: it is laid out again, with the same fish of ours
+function spaceDebugAnswer(sdaAuto)
+    if SPACE_ROOM < 0 then exitfunction
+    if SPACE_MOVING >= 0 then exitfunction
+    spaceLay(SPACE_ROOM)
+    SPACE_AUTO_K = 0
+    SPACE_AUTO = sdaAuto
+    SPACE_AUTO_MS = game ms()
+endfunction
+
+` the next step of the room's answer. it is only right from the start of the room, with no pushes of the player's between.
+function spaceAnswerStep()
+    SPACE_AUTO_MS = game ms()
+    if SPACE_ROOM < 0 then exitfunction
+    if SPACE_AUTO_K >= SPACE_ROOM_BEST(SPACE_ROOM)
+        SPACE_AUTO = 0
+        exitfunction
+    endif
+    sasStep = spaceAnswerAt(SPACE_ROOM, SPACE_AUTO_K)
+    sasCell = sasStep / 4
+    sasP = spacePieceAt(sasCell mod 7, sasCell / 7)
+    if sasP < 0
+        ` the room is not where the answer expects it: the player pushed something
+        SPACE_AUTO = 0
+        exitfunction
+    endif
+    SPACE_AUTO_K = SPACE_AUTO_K + 1
+    SPACE_CX = sasCell mod 7
+    SPACE_CY = sasCell / 7
+    spacePush(sasP, sasStep mod 4)
+endfunction
+
+` the Mars ending, straight away: every kind out, the camera up in space, and the ending due. handle_coral_ending plays it.
+function spaceDebugMars()
+    spaceDebugOut(SPACE_KINDS)
+    spaceMake()
+    SPACE_PIECES = 0
+    SPACE_ROOM = 0
+    for sdmI = 0 to 48
+        SPACE_ROCK(sdmI) = 0
+    next
+    SPACE_LEFT# = WORLD_WIDTH / 2
+    SPACE_LEFT# = SPACE_LEFT# - SPACE_W * SPACE_CELL * .5
+    SPACE_TOP# = WORLD_HEIGHT / 2
+    SPACE_TOP# = (SPACE_TOP# - SPACE_RISE) - SPACE_H * SPACE_CELL * .5
+    SPACE_TOP# = SPACE_TOP# + 8
+    SPACE_FINISH_MS = game ms()
+    SPACE_CAM_Y# = WORLD_HEIGHT / 2
+    SPACE_CAM_Y# = SPACE_CAM_Y# - SPACE_RISE
+    position camera SPACE_CAM, WORLD_WIDTH / 2, SPACE_CAM_Y#
+    set render target camera 1, SPACE_CAM
+    SPACE_SHOWN = 1
+    spaceDrawRoom(0)
+    MARS_HOLD = 0
+    MARS_ENDING_DUE = 1
+endfunction
+
+` bubble this many fish, none of them touching, the kinds that have not escaped first
+function spaceDebugBubbles(sdbN)
+    sdbMade = 0
+    for sdbPass = 0 to 1
+        for sdbC = 0 to CELL_COUNT - 1
+            if sdbMade < sdbN
+                sdbX = sdbC mod CELL_COLUMN_COUNT
+                sdbY = sdbC / CELL_COLUMN_COUNT
+                sdbOk = 0
+                if (sdbX mod 2) = 0 and (sdbY mod 2) = 0 then sdbOk = 1
+                if BUBBLED_AT(sdbC) then sdbOk = 0
+                sdbK = CELLS(sdbC).value
+                if sdbK < 1 or sdbK > SPACE_KINDS then sdbOk = 0
+                if sdbOk and sdbPass = 0
+                    if SPACE_ESCAPED(sdbK) then sdbOk = 0
+                    for sdbD = 0 to CELL_COUNT - 1
+                        if BUBBLED_AT(sdbD) and CELLS(sdbD).value = sdbK then sdbOk = 0
+                    next
+                endif
+                if sdbOk
+                    sdbTouch = 0
+                    BUBBLED_AT(sdbC) = 1
+                    sdbTouch = bubbledTouches(sdbC)
+                    BUBBLED_AT(sdbC) = 0
+                    if sdbTouch = 0
+                        bubbledMake(sdbC)
+                        sdbMade = sdbMade + 1
+                    endif
+                endif
+            endif
+        next
+    next
+endfunction
+
+` the first this many kinds have escaped, and the rest have not
+function spaceDebugOut(sdoN)
+    SPACE_OUT_N = 0
+    for sdoK = 1 to SPACE_KINDS
+        sdoOut = 0
+        if sdoK <= sdoN then sdoOut = 1
+        SPACE_ESCAPED(sdoK) = sdoOut
+        SPACE_OUT_N = SPACE_OUT_N + sdoOut
+    next
+endfunction
+
+
+
+
+
+
+
+
+` THE ALBUM (Chris, 2026-11-27: "the progress bar should have presence in the info tab, and also use a similar fish
+` symbol to the diver, so we know what fish we need"). in the stack of the endings' bars, in the place of the bar of
+` Mars, a row of boxes like the diver's album, one for each of the main kinds: the fish in it is dark while that kind
+` has not escaped, so that it can be seen which are wanted, and bright once it has. coralStepBars calls this with
+` where its row is, or with -1 when it does not show. sadDue is 1 while Mars is on its way: the row flickers.
+function spaceAlbumDraw(sadTop, sadDue)
+    if SPACE_ALBUM_MADE = 0
+        SPACE_ALBUM_MADE = 1
+        for sadI = 0 to SPACE_KINDS - 1
+            reserve sprite id(SPACE_ALBUM_BOX(sadI))
+            sprite SPACE_ALBUM_BOX(sadI), 0, 0, TEX_PIXEL
+            set sprite offset SPACE_ALBUM_BOX(sadI), 0, 0
+            size sprite SPACE_ALBUM_BOX(sadI), SPACE_ALBUM_BOX_SIZE, SPACE_ALBUM_BOX_SIZE
+            color sprite SPACE_ALBUM_BOX(sadI), rgb(255, 140, 110, 70)
+            hide sprite SPACE_ALBUM_BOX(sadI)
+            reserve sprite id(SPACE_ALBUM_FISH(sadI))
+            sprite SPACE_ALBUM_FISH(sadI), 0, 0, sadI + 1
+            size sprite SPACE_ALBUM_FISH(sadI), SPACE_ALBUM_FISH_SIZE, SPACE_ALBUM_FISH_SIZE
+            hide sprite SPACE_ALBUM_FISH(sadI)
+        next
+    endif
+    if sadTop < 0
+        for sadI = 0 to SPACE_KINDS - 1
+            hide sprite SPACE_ALBUM_BOX(sadI)
+            hide sprite SPACE_ALBUM_FISH(sadI)
+        next
+        if INFO_INDEX_SPACE >= 0 and SPACE_INFO_SAID <> -1
+            SPACE_INFO_SAID = -1
+            setInfoBlobEnabled(INFO_INDEX_SPACE, 0)
+        endif
+        exitfunction
+    endif
+    sadNow = game ms()
+    sadHalf = SPACE_ALBUM_BOX_SIZE / 2
+    for sadI = 0 to SPACE_KINDS - 1
+        sadX = CORAL_BAR_X + sadI * SPACE_ALBUM_STEP
+        position sprite SPACE_ALBUM_BOX(sadI), sadX, sadTop
+        set sprite alpha SPACE_ALBUM_BOX(sadI), 70 * HUD_KEEP#
+        show sprite SPACE_ALBUM_BOX(sadI)
+        sadFish = SPACE_ALBUM_FISH(sadI)
+        position sprite sadFish, sadX + sadHalf, sadTop + sadHalf
+        if SPACE_ESCAPED(sadI + 1)
+            color sprite sadFish, rgb(255, 255, 255)
+            if sadDue
+                if (sadNow / 60) mod 2 = 0 then color sprite sadFish, rgb(255, 200, 170)
+            endif
+            set sprite alpha sadFish, 255 * HUD_KEEP#
+        else
+            ` wanted: dark, but its shape can be seen
+            color sprite sadFish, rgb(70, 60, 90)
+            set sprite alpha sadFish, 200 * HUD_KEEP#
+        endif
+        show sprite sadFish
+    next
+    ` the spot of info mode follows the row, and says how many are out
+    if INFO_INDEX_SPACE >= 0
+        sadSay = SPACE_OUT_N * 10000 + sadTop
+        if sadSay <> SPACE_INFO_SAID
+            SPACE_INFO_SAID = sadSay
+            spaInfoBlob = INFOS(INFO_INDEX_SPACE)
+            spaInfoBlob.title$ = loc$("quest.space.info")
+            spaInfoBlob.desc$ = loc$("quest.space.info.desc", "out", SPACE_OUT_N, "all", SPACE_KINDS)
+            spaInfoBlob.topLeft.y = sadTop - 9 `from over the bar of Mars, which is 6 over the row
+            spaInfoBlob.enabled = 1
+            INFOS(INFO_INDEX_SPACE) = spaInfoBlob
+        endif
+    endif
+endfunction
+
+
+
+` THE ROOMS ARE DEALT (Chris, 2026-11-27: "the space puzzle needs to be different each time/game, but rated to a
+` difficulty"). the trip's tier comes from how far the game has got (SPACE_OUT_N) and how many trips it has taken, and
+` the room is picked from the rooms of that tier and of as many seats as go up, from the seed of the game and the
+` number of the trip, so a game deals the same rooms when it is played again, and another game other ones. half the
+` time it is turned around, left for right, which is a room of its own, and as solvable (SPACE_MIRROR).
+` ALL ROOMS ARE HARD (Chris, 2026-11-27: "nope, all rooms should be hard rooms"). there is no easy start and no
+` ramp: every trip gets a room of tier 3, the only tier that space_rooms_gen.py makes now.
+function spaceTierWanted()
+    stwTier = 3
+endfunction stwTier
+
+function spaceRoomFor(srfSeats)
+    srfTier = spaceTierWanted()
+    srfCount = 0
+    for srfR = 0 to SPACE_ROOM_N - 1
+        if SPACE_ROOM_SEATS(srfR) = srfSeats
+            if SPACE_ROOM_TIER(srfR) = srfTier or SPACE_ROOM_TIER(srfR) = 0 then srfCount = srfCount + 1
+        endif
+    next
+    ` none of that tier: any of those seats
+    srfAny = 0
+    if srfCount = 0
+        srfAny = 1
+        for srfR = 0 to SPACE_ROOM_N - 1
+            if SPACE_ROOM_SEATS(srfR) = srfSeats then srfCount = srfCount + 1
+        next
+    endif
+    if srfCount = 0 then exitfunction 0
+    srfHash = (GAME_SEED mod 99991) * 31 + SPACE_TRIPS * 7919 + SPACE_OUT_N * 131 + 17
+    if srfHash < 0 then srfHash = 0 - srfHash
+    srfPick = srfHash mod srfCount
+    SPACE_MIRROR = (srfHash / srfCount) mod 2
+    srfAt = -1
+    srfN = 0
+    for srfR = 0 to SPACE_ROOM_N - 1
+        srfOk = 0
+        if SPACE_ROOM_SEATS(srfR) = srfSeats
+            if srfAny then srfOk = 1
+            if SPACE_ROOM_TIER(srfR) = srfTier or SPACE_ROOM_TIER(srfR) = 0 then srfOk = 1
+        endif
+        if srfOk
+            if srfN = srfPick then srfAt = srfR
+            srfN = srfN + 1
+        endif
+    next
+endfunction srfAt
+
+` step k of the answer of the room, turned around when the room is: (y * 7 + x) * 4 + way
+function spaceAnswerAt(saaRoom, saaK)
+    saaWord = SPACE_ROOM_SOL(saaRoom * 20 + saaK / 3)
+    saaShift = saaK mod 3
+    if saaShift = 1 then saaWord = saaWord / 256
+    if saaShift = 2 then saaWord = saaWord / 65536
+    saaStep = saaWord mod 256
+    if SPACE_MIRROR
+        saaCell = saaStep / 4
+        saaWay = saaStep mod 4
+        saaX = 6 - (saaCell mod 7)
+        saaY = saaCell / 7
+        if saaWay = 1
+            saaWay = 3
+        else
+            if saaWay = 3 then saaWay = 1
+        endif
+        saaStep = (saaY * 7 + saaX) * 4 + saaWay
+    endif
+endfunction saaStep
+
+` THE CLOCKS (Chris, 2026-11-27: "each bubble fish also has a turn clock before it needs to re-enter"). every push, of
+` anything, takes one off the clock of every one of ours that is still in the room, and one whose clock runs out
+` re-enters: it burns away out of the bottom of the room, and comes back down as a meteor. each one's clock is the push
+` on which it gets out in the room's own answer, and some to spare by the tier, so the room can always be won.
+function spaceClocksSet()
+    for scsP = 0 to SPACE_PIECE_MAX - 1
+        SPACE_P_ESC(scsP) = 0
+    next
+    scsBest = SPACE_ROOM_BEST(SPACE_ROOM)
+    if scsBest > 0
+        for scsK = 0 to scsBest - 1
+            scsStep = spaceAnswerAt(SPACE_ROOM, scsK)
+            scsCell = scsStep / 4
+            scsAt = spacePieceAt(scsCell mod 7, scsCell / 7)
+            if scsAt >= 0
+                scsMoved = spacePushNow(scsAt, scsStep mod 4)
+                if SPACE_P_TYPE(scsAt) = 3 and SPACE_P_GONE(scsAt) and SPACE_P_ESC(scsAt) = 0
+                    SPACE_P_ESC(scsAt) = scsK + 1
+                endif
+            endif
+        next
+    endif
+    spaceReplay(0)
+    scsSpare = SPACE_CLOCK_SPARE_1
+    if SPACE_ROOM_TIER(SPACE_ROOM) = 2 then scsSpare = SPACE_CLOCK_SPARE_2
+    if SPACE_ROOM_TIER(SPACE_ROOM) = 3 then scsSpare = SPACE_CLOCK_SPARE_3
+    for scsP = 0 to SPACE_PIECES - 1
+        scsClock = SPACE_P_ESC(scsP)
+        if scsClock = 0 then scsClock = scsBest
+        scsClock = scsClock + scsSpare
+        SPACE_P_CLOCK0(scsP) = scsClock
+        SPACE_P_CLOCK_MAX(scsP) = scsClock
+    next
+endfunction
+
+` the clock of one of ours, now
+function spaceClock(scP)
+    scLeft = SPACE_P_CLOCK0(scP) - SPACE_HIST_N
+    if scLeft < 0 then scLeft = 0
+endfunction scLeft
+
+` any of ours whose clock has run out re-enters. an escape on the same push comes first.
+function spaceReentryCheck()
+    srcAny = 0
+    for srcP = 0 to SPACE_PIECES - 1
+        if SPACE_P_TYPE(srcP) = 3 and SPACE_P_GONE(srcP) = 0
+            srcLeft = spaceClock(srcP)
+            if srcLeft <= 0
+                SPACE_P_GONE(srcP) = 2
+                SPACE_P_GONE_MS(srcP) = game ms()
+                srcAny = 1
+            endif
+        endif
+    next
+    if srcAny = 0 then exitfunction
+    playMusicNote(INSTRUMENT_SWELL, D4, .5)
+    playMusicNote(INSTRUMENT_WAIL, A4, .3)
+    ` like an escape, it is for good: undo goes back only as far as this
+    spaceKeepStart()
+    srcLeftN = 0
+    for srcP = 0 to SPACE_PIECES - 1
+        if SPACE_P_TYPE(srcP) = 3 and SPACE_P_GONE(srcP) = 0 then srcLeftN = srcLeftN + 1
+    next
+    if srcLeftN = 0 then SPACE_FINISH_MS = game ms()
+endfunction
+
+` THE CLOCKS, as they are drawn: a little bar under each of ours in the room, and on the right, under MOVES BEFORE
+` REENTRY, a row for each of ours: its fish, its bar and how many it has left
+function spaceDrawClocks(sdcShown#, sdcViewTop#)
+    sdcNow = game ms()
+    if SPACE_CLOCK_MADE = 0
+        SPACE_CLOCK_MADE = 1
+        for sdcI = 0 to SPACE_PIECE_MAX - 1
+            reserve sprite id(SPACE_P_CLK_BACK(sdcI))
+            sprite SPACE_P_CLK_BACK(sdcI), 0, 0, TEX_PIXEL
+            set sprite offset SPACE_P_CLK_BACK(sdcI), 0, 0
+            order sprite SPACE_P_CLK_BACK(sdcI), 22
+            reserve sprite id(SPACE_P_CLK_FILL(sdcI))
+            sprite SPACE_P_CLK_FILL(sdcI), 0, 0, TEX_PIXEL
+            set sprite offset SPACE_P_CLK_FILL(sdcI), 0, 0
+            order sprite SPACE_P_CLK_FILL(sdcI), 23
+        next
+        for sdcI = 0 to 7
+            reserve sprite id(SPACE_ROW_ICON(sdcI))
+            sprite SPACE_ROW_ICON(sdcI), 0, 0, TEX_PIXEL
+            order sprite SPACE_ROW_ICON(sdcI), 24
+            reserve sprite id(SPACE_ROW_BACK(sdcI))
+            sprite SPACE_ROW_BACK(sdcI), 0, 0, TEX_PIXEL
+            set sprite offset SPACE_ROW_BACK(sdcI), 0, 0
+            order sprite SPACE_ROW_BACK(sdcI), 24
+            reserve sprite id(SPACE_ROW_FILL(sdcI))
+            sprite SPACE_ROW_FILL(sdcI), 0, 0, TEX_PIXEL
+            set sprite offset SPACE_ROW_FILL(sdcI), 0, 0
+            order sprite SPACE_ROW_FILL(sdcI), 25
+            reserve text id(SPACE_ROW_TEXT(sdcI))
+            text loc SPACE_ROW_TEXT(sdcI), 0, 0, SCORE_FONT, "quest.space.clock", "left", 0
+            set text offset SPACE_ROW_TEXT(sdcI), 1, .5
+            size text y SPACE_ROW_TEXT(sdcI), 11
+            order text SPACE_ROW_TEXT(sdcI), ORDER_INTRO + 1
+            enable text drop shadow SPACE_ROW_TEXT(sdcI), 1, -1, rgb(0, 0, 0)
+        next
+    endif
+    ` the heading
+    show text SPACE_MOVES_TEXT
+    set text loc SPACE_MOVES_TEXT, "quest.space.reentry"
+    color text SPACE_MOVES_TEXT, rgb(190, 215, 255)
+    set text position SPACE_MOVES_TEXT, WORLD_WIDTH - 10, sdcViewTop# + 6
+    set text alpha SPACE_MOVES_TEXT, 255 * sdcShown#
+    sdcRow = 0
+    for sdcP = 0 to SPACE_PIECE_MAX - 1
+        sdcBack = SPACE_P_CLK_BACK(sdcP)
+        sdcFill = SPACE_P_CLK_FILL(sdcP)
+        sdcOurs = 0
+        if sdcP < SPACE_PIECES
+            if SPACE_P_TYPE(sdcP) = 3 then sdcOurs = 1
+        endif
+        if sdcOurs = 0
+            hide sprite sdcBack
+            hide sprite sdcFill
+            skip
+        endif
+        sdcLeft = spaceClock(sdcP)
+        sdcMax = SPACE_P_CLOCK_MAX(sdcP)
+        if sdcMax < 1 then sdcMax = 1
+        sdcShare# = sdcLeft
+        sdcShare# = sdcShare# / sdcMax
+        sdcTint = rgb(150, 210, 255, 235)
+        if sdcLeft <= 3 then sdcTint = rgb(255, 170, 90, 240)
+        if sdcLeft <= 1
+            sdcTint = rgb(255, 80, 80, 255)
+            if (sdcNow / 140) mod 2 = 0 then sdcTint = rgb(255, 255, 255, 255)
+        endif
+        ` under the fish, while it is in the room
+        if SPACE_P_GONE(sdcP) = 0 and SPACE_MOVING <> sdcP
+            sdcX# = (SPACE_LEFT# + SPACE_P_DX#(sdcP)) - 10
+            sdcY# = (SPACE_TOP# + SPACE_P_DY#(sdcP)) + 13
+            show sprite sdcBack
+            position sprite sdcBack, sdcX#, sdcY#
+            size sprite sdcBack, 20, 3
+            color sprite sdcBack, rgb(10, 14, 40, 200 * sdcShown#)
+            show sprite sdcFill
+            position sprite sdcFill, sdcX#, sdcY#
+            size sprite sdcFill, 20 * sdcShare#, 3
+            color sprite sdcFill, sdcTint
+            set sprite alpha sdcFill, 255 * sdcShown#
+        else
+            hide sprite sdcBack
+            hide sprite sdcFill
+        endif
+        ` and its row on the right
+        if sdcRow < 8
+            sdcRowY# = sdcViewTop# + 26 + sdcRow * 13
+            sdcIcon = SPACE_ROW_ICON(sdcRow)
+            set sprite texture sdcIcon, SPACE_P_KIND(sdcP)
+            show sprite sdcIcon
+            position sprite sdcIcon, WORLD_WIDTH - 118, sdcRowY#
+            size sprite sdcIcon, 12, 12
+            sdcRowBack = SPACE_ROW_BACK(sdcRow)
+            sdcRowFill = SPACE_ROW_FILL(sdcRow)
+            show sprite sdcRowBack
+            position sprite sdcRowBack, WORLD_WIDTH - 108, sdcRowY# - 2
+            size sprite sdcRowBack, 70, 4
+            color sprite sdcRowBack, rgb(20, 28, 60, 200 * sdcShown#)
+            show sprite sdcRowFill
+            position sprite sdcRowFill, WORLD_WIDTH - 108, sdcRowY# - 2
+            sdcText = SPACE_ROW_TEXT(sdcRow)
+            if SPACE_P_GONE(sdcP) = 1
+                ` out: gold, all the way
+                size sprite sdcRowFill, 70, 4
+                color sprite sdcRowFill, rgb(255, 222, 130, 255 * sdcShown#)
+                color sprite sdcIcon, rgb(255, 255, 255, 255 * sdcShown#)
+                hide text sdcText
+            else
+                if SPACE_P_GONE(sdcP) = 2
+                    ` re-entered: burnt out
+                    size sprite sdcRowFill, 0, 4
+                    color sprite sdcIcon, rgb(120, 60, 40, 160 * sdcShown#)
+                    hide text sdcText
+                else
+                    size sprite sdcRowFill, 70 * sdcShare#, 4
+                    color sprite sdcRowFill, sdcTint
+                    set sprite alpha sdcRowFill, 255 * sdcShown#
+                    color sprite sdcIcon, rgb(255, 255, 255, 255 * sdcShown#)
+                    show text sdcText
+                    set text loc sdcText, "quest.space.clock", "left", sdcLeft
+                    set text position sdcText, WORLD_WIDTH - 12, sdcRowY#
+                    color text sdcText, sdcTint
+                    set text alpha sdcText, 255 * sdcShown#
+                endif
+            endif
+            sdcRow = sdcRow + 1
+        endif
+    next
+    while sdcRow < 8
+        hide sprite SPACE_ROW_ICON(sdcRow)
+        hide sprite SPACE_ROW_BACK(sdcRow)
+        hide sprite SPACE_ROW_FILL(sdcRow)
+        hide text SPACE_ROW_TEXT(sdcRow)
+        sdcRow = sdcRow + 1
+    endwhile
+endfunction
+
+function spaceHideClocks()
+    if SPACE_CLOCK_MADE = 0 then exitfunction
+    for shcI = 0 to SPACE_PIECE_MAX - 1
+        hide sprite SPACE_P_CLK_BACK(shcI)
+        hide sprite SPACE_P_CLK_FILL(shcI)
+    next
+    for shcI = 0 to 7
+        hide sprite SPACE_ROW_ICON(shcI)
+        hide sprite SPACE_ROW_BACK(shcI)
+        hide sprite SPACE_ROW_FILL(shcI)
+        hide text SPACE_ROW_TEXT(shcI)
+    next
+    hide sprite SPACE_SB_BACK
+    hide sprite SPACE_SB_FILL
+    hide text SPACE_SB_TEXT
+endfunction
+
+` THE SCORE IN SPACE (Chris, 2026-11-27: "when we score points in space, we should see our score bar re-appear, and get
+` the points"). the round bar is down on the board, so a copy of it comes down from the top of the view while points are
+` coming, and goes back up a while after they have stopped.
+function spaceDrawScore(sdsViewTop#)
+    if SPACE_SB_MADE = 0
+        SPACE_SB_MADE = 1
+        reserve sprite id(SPACE_SB_BACK)
+        sprite SPACE_SB_BACK, 0, 0, TEX_PIXEL
+        set sprite offset SPACE_SB_BACK, 0, 0
+        color sprite SPACE_SB_BACK, rgb(32, 64, 128, 150)
+        order sprite SPACE_SB_BACK, 26
+        reserve sprite id(SPACE_SB_FILL)
+        sprite SPACE_SB_FILL, 0, 0, TEX_PIXEL
+        set sprite offset SPACE_SB_FILL, 0, 0
+        color sprite SPACE_SB_FILL, rgb(120, 190, 255, 235)
+        order sprite SPACE_SB_FILL, 27
+        reserve text id(SPACE_SB_TEXT)
+        text SPACE_SB_TEXT, 0, 0, SCORE_FONT, "0"
+        set text offset SPACE_SB_TEXT, 1, 0
+        size text y SPACE_SB_TEXT, 13
+        order text SPACE_SB_TEXT, ORDER_INTRO + 1
+        color text SPACE_SB_TEXT, rgb(120, 170, 255, 230)
+        enable text drop shadow SPACE_SB_TEXT, 1, -1, rgb(0, 0, 0)
+    endif
+    sdsNow = game ms()
+    if SCORE_TICK_COUNT > 0 then SPACE_SB_SHOW_MS = sdsNow
+    sdsWant# = 0
+    if SPACE_SB_SHOW_MS > 0
+        sdsSince = sdsNow - SPACE_SB_SHOW_MS
+        if sdsSince < SPACE_SB_HOLD_MS then sdsWant# = 1
+    endif
+    SPACE_SB_IN# = SPACE_SB_IN# + (sdsWant# - SPACE_SB_IN#) * .15
+    if SPACE_SB_IN# < .01
+        hide sprite SPACE_SB_BACK
+        hide sprite SPACE_SB_FILL
+        hide text SPACE_SB_TEXT
+        exitfunction
+    endif
+    sdsW = 240
+    sdsX = (WORLD_WIDTH - sdsW) / 2
+    sdsY# = (sdsViewTop# - 14) + 24 * SPACE_SB_IN#
+    sdsSpan = SCORE_BAR.endVal - SCORE_BAR.startVal
+    if sdsSpan < 1 then sdsSpan = 1
+    sdsHave = SCORE_SHOWN - SCORE_BAR.startVal
+    if sdsHave < 0 then sdsHave = 0
+    if sdsHave > sdsSpan then sdsHave = sdsSpan
+    sdsShare# = sdsHave
+    sdsShare# = sdsShare# / sdsSpan
+    show sprite SPACE_SB_BACK
+    position sprite SPACE_SB_BACK, sdsX, sdsY#
+    size sprite SPACE_SB_BACK, sdsW, 6
+    show sprite SPACE_SB_FILL
+    position sprite SPACE_SB_FILL, sdsX + 1, sdsY# + 1
+    size sprite SPACE_SB_FILL, (sdsW - 2) * sdsShare#, 4
+    show text SPACE_SB_TEXT
+    set text SPACE_SB_TEXT, str$(SCORE_SHOWN) + "/" + str$(SCORE_BAR.endVal)
+    set text position SPACE_SB_TEXT, sdsX + sdsW, sdsY# + 7
+endfunction
+
+` THE MUSIC OF SPACE (Chris, 2026-11-27: "some haunting melodies playing, similar to how the OST for Gravity works").
+` the music of the sea is down to a whisper, and over it, slow and far apart, a tune that comes back around: a swell
+` that hangs low under it, a few bells climbing and falling with long rests between, and voices far off answering.
+` it is a table of notes (setup_space), and this plays the ones that have come due, on every frame in space.
+function spaceMusicStep()
+    if SPACE_SONG_N = 0 then exitfunction
+    smsNow = game ms()
+    if SPACE_SONG_AT = 0
+        SPACE_SONG_AT = smsNow
+        SPACE_SONG_NEXT = 0
+    endif
+    smsIn = smsNow - SPACE_SONG_AT
+    if smsIn >= SPACE_SONG_LEN
+        SPACE_SONG_AT = SPACE_SONG_AT + SPACE_SONG_LEN
+        SPACE_SONG_NEXT = 0
+        smsIn = smsNow - SPACE_SONG_AT
+    endif
+    while SPACE_SONG_NEXT < SPACE_SONG_N
+        if SPACE_SONG_T(SPACE_SONG_NEXT) > smsIn then exitfunction
+        playMusicNote(SPACE_SONG_I(SPACE_SONG_NEXT), SPACE_SONG_NOTE(SPACE_SONG_NEXT), SPACE_SONG_V#(SPACE_SONG_NEXT))
+        SPACE_SONG_NEXT = SPACE_SONG_NEXT + 1
+    endwhile
+endfunction
+
+function spaceSongNote(ssnT, ssnI, ssnNote, ssnV#)
+    SPACE_SONG_T(SPACE_SONG_N) = ssnT
+    SPACE_SONG_I(SPACE_SONG_N) = ssnI
+    SPACE_SONG_NOTE(SPACE_SONG_N) = ssnNote
+    SPACE_SONG_V#(SPACE_SONG_N) = ssnV#
+    SPACE_SONG_N = SPACE_SONG_N + 1
+endfunction
+
+function spaceSongMake()
+    ` (Chris, 2026-11-27: "the audio in space should be more spooky, and drawn out") a long loop with a lot of air in
+    ` it: low swells that take their time, the wailing voices sinking under them, and a bell only now and then, high up
+    SPACE_SONG_N = 0
+    SPACE_SONG_LEN = 48000
+    spaceSongNote(0, INSTRUMENT_SWELL, D4, .9)
+    spaceSongNote(900, INSTRUMENT_WAIL, A4, .32)
+    spaceSongNote(6500, INSTRUMENT_BELL, F5, .26)
+    spaceSongNote(10500, INSTRUMENT_BELL, E5, .2)
+    spaceSongNote(12000, INSTRUMENT_SWELL, Bb4, .85)
+    spaceSongNote(12800, INSTRUMENT_CHOIR, D5, .3)
+    spaceSongNote(18000, INSTRUMENT_WAIL, F4, .3)
+    spaceSongNote(22500, INSTRUMENT_BELL, A5, .18)
+    spaceSongNote(24000, INSTRUMENT_SWELL, G4, .85)
+    spaceSongNote(25000, INSTRUMENT_WAIL, D4, .28)
+    spaceSongNote(31000, INSTRUMENT_BELL, D5, .22)
+    spaceSongNote(34500, INSTRUMENT_BELL, C5, .18)
+    spaceSongNote(36000, INSTRUMENT_SWELL, A4, .85)
+    spaceSongNote(36600, INSTRUMENT_CHOIR, E5, .26)
+    spaceSongNote(42000, INSTRUMENT_WAIL, Bb4, .26)
+    spaceSongNote(45500, INSTRUMENT_BELL, C6, .12)
+endfunction
+
+
+
+` SPARKLE TRAILS. little sparkles fall in behind a fish of ours as it moves through space, from a pool of their own:
+` each a pixel or two of starlight that twinkles, drifts a little, and fades
+function spaceSparkleTrail(sstX#, sstY#)
+    if SPACE_SPARK_MADE = 0
+        SPACE_SPARK_MADE = 1
+        for sstI = 0 to SPACE_SPARK_MAX - 1
+            reserve sprite id(SPACE_SPARK(sstI))
+            sprite SPACE_SPARK(sstI), 0, 0, TEX_PIXEL
+            order sprite SPACE_SPARK(sstI), 19
+            hide sprite SPACE_SPARK(sstI)
+            SPACE_SPARK_AT(sstI) = 0
+        next
+    endif
+    if sstX# = -999 then exitfunction
+    ` the whole way that it has come since the last frame gets sparkles, a few pixels apart, so that a quick drift
+    ` leaves a line of them, and not a speck
+    sstNow = game ms()
+    sstFromX# = sstX#
+    sstFromY# = sstY#
+    sstSince = sstNow - SPACE_TRAIL_LAST_MS
+    if SPACE_TRAIL_LAST_MS > 0 and sstSince < 120
+        sstFromX# = SPACE_TRAIL_LX#
+        sstFromY# = SPACE_TRAIL_LY#
+    endif
+    SPACE_TRAIL_LAST_MS = sstNow
+    SPACE_TRAIL_LX# = sstX#
+    SPACE_TRAIL_LY# = sstY#
+    sstDX# = sstX# - sstFromX#
+    sstDY# = sstY# - sstFromY#
+    sstLen# = sqrt(sstDX# * sstDX# + sstDY# * sstDY#)
+    sstN = sstLen# / 10
+    if sstN < 1 then sstN = 1
+    if sstN > 4 then sstN = 4
+    for sstK = 1 to sstN
+        sstAt# = sstK
+        sstAt# = sstAt# / sstN
+        sstI = SPACE_SPARK_NEXT
+        SPACE_SPARK_NEXT = (SPACE_SPARK_NEXT + 1) mod SPACE_SPARK_MAX
+        SPACE_SPARK_AT(sstI) = sstNow - rnd(120)
+        SPACE_SPARK_X#(sstI) = sstFromX# + sstDX# * sstAt# + rnd(7) - 3
+        SPACE_SPARK_Y#(sstI) = sstFromY# + sstDY# * sstAt# + rnd(7) - 3
+        SPACE_SPARK_SIZE(sstI) = 1 + rnd(2)
+        SPACE_SPARK_VX#(sstI) = 0
+        SPACE_SPARK_VY#(sstI) = 0
+        SPACE_SPARK_HUE(sstI) = 0
+        SPACE_SPARK_LIFE(sstI) = 0
+    next
+endfunction
+
+` every frame in space: the sparkles of the trails twinkle, drift and fade
+function spaceSparkleStep()
+    if SPACE_SPARK_MADE = 0 then exitfunction
+    sssNow = game ms()
+    for sssI = 0 to SPACE_SPARK_MAX - 1
+        sssSpr = SPACE_SPARK(sssI)
+        if SPACE_SPARK_AT(sssI) = 0
+            hide sprite sssSpr
+        else
+            sssMs# = sssNow - SPACE_SPARK_AT(sssI)
+            sssLife# = SPACE_SPARK_LIFE(sssI)
+            if sssLife# <= 0 then sssLife# = SPACE_SPARK_MS
+            sssAge# = sssMs# / sssLife#
+            if sssAge# >= 1
+                SPACE_SPARK_AT(sssI) = 0
+                hide sprite sssSpr
+            else
+                sssTwinkle = (sssNow / 70 + sssI) mod 3
+                sssColor = rgb(255, 250, 225)
+                if sssTwinkle = 1 then sssColor = rgb(170, 220, 255)
+                if sssTwinkle = 2 then sssColor = rgb(255, 210, 150)
+                if SPACE_SPARK_HUE(sssI) = 1
+                    sssColor = rgb(255, 236, 190)
+                    if sssTwinkle = 1 then sssColor = rgb(255, 190, 120)
+                endif
+                if SPACE_SPARK_HUE(sssI) = 2
+                    sssHue = (sssI + sssNow / 90) mod 5
+                    sssColor = rgb(255, 250, 225)
+                    if sssHue = 1 then sssColor = rgb(255, 150, 190)
+                    if sssHue = 2 then sssColor = rgb(150, 230, 255)
+                    if sssHue = 3 then sssColor = rgb(255, 225, 120)
+                    if sssHue = 4 then sssColor = rgb(170, 255, 190)
+                endif
+                color sprite sssSpr, sssColor
+                ` the sparks of a hit are over the pieces and the walls; a trail is under them
+                ` (an escape's are under the fish that is flying out, so that it bursts out of them)
+                if SPACE_SPARK_HUE(sssI) = 0
+                    order sprite sssSpr, 19
+                else
+                    if SPACE_SPARK_HUE(sssI) = 2
+                        order sprite sssSpr, 29
+                    else
+                        order sprite sssSpr, 34
+                    endif
+                endif
+                show sprite sssSpr
+                ` a spark of a burst flies out, and slows, the way that a thing thrown in space would not (but it looks better)
+                sssSec# = sssMs# * .001
+                sssGo# = sssSec# / (1 + sssSec# * 4)
+                sssX# = SPACE_SPARK_X#(sssI) + SPACE_SPARK_VX#(sssI) * sssGo#
+                sssY# = SPACE_SPARK_Y#(sssI) + SPACE_SPARK_VY#(sssI) * sssGo#
+                if SPACE_SPARK_HUE(sssI) = 0 then sssY# = sssY# + sssAge# * 6
+                position sprite sssSpr, sssX#, sssY#
+                size sprite sssSpr, SPACE_SPARK_SIZE(sssI), SPACE_SPARK_SIZE(sssI)
+                sssBright = 150
+                if SPACE_SPARK_HUE(sssI) > 0 then sssBright = 235
+                set sprite alpha sssSpr, sssBright * (1 - sssAge#) * (1 - sssAge#)
+            endif
+        endif
+    next
+endfunction
+
+function spaceSparkleHide()
+    if SPACE_SPARK_MADE = 0 then exitfunction
+    for sshI = 0 to SPACE_SPARK_MAX - 1
+        SPACE_SPARK_AT(sshI) = 0
+        hide sprite SPACE_SPARK(sshI)
+    next
+endfunction
+
+
+
+` THE ROVER (Chris, 2026-11-27: "it would be fun if we saw the Curiosity rover or something scoot by when we first touch
+` down on Mars"). a little rover, after Curiosity, drawn here (Mars/Rover0 and 1, the wheels turning), goes by along the
+` ground as the camera comes down to it, kicking up a little dust
+function marsRover(mrAge, mrLeftX#, mrLandY#)
+    ` STUCK BETWEEN TWO BOULDERS (Chris: "the rover is moving too fast, and should be caught between two boulders,
+    ` instead of getting close to the water"): out on the open ground, well away from the sea, it rocks forward to the
+    ` one boulder, and back to the other, slowly, wheels turning, kicking up dust each time it turns around
+    mrFrom = MARS_AT_LANDED - MARS_ROVER_LEAD_MS
+    mrUntil = MARS_AT_SEA
+    if mrAge < mrFrom or mrAge > mrUntil
+        hide sprite MARS_ROVER_SPRITE
+        hide sprite MARS_BOULDER(0)
+        hide sprite MARS_BOULDER(1)
+        marsDustStep()
+        exitfunction
+    endif
+    mrGround# = mrLandY# + 116
+    mrMid# = (mrLeftX# - WORLD_WIDTH * .5) + 150
+    mrTime# = game ms() * .001
+    ` the boulders, one on either side of it, a little over the length of the rover apart
+    for mrB = 0 to 1
+        mrBX# = mrMid# - 50
+        if mrB = 1
+            mrBX# = mrMid# + 50
+        endif
+        mrBSpr = MARS_BOULDER(mrB)
+        show sprite mrBSpr
+        mrBXi = mrBX#
+        mrBYi = mrGround# + 4
+        position sprite mrBSpr, mrBXi, mrBYi
+        size sprite mrBSpr, 34, 34
+        color sprite mrBSpr, rgb(235, 165, 120)
+        set sprite all texcoord1 mrBSpr, 0, 0, 77 + mrB * 13, 34
+        set sprite all texcoord2 mrBSpr, 0, 0, 0, 0
+    next
+    ` between them: forward, a bump, back, a bump, slowly
+    mrSwing# = sin(mrTime# * MARS_ROVER_SPEED#)
+    mrX# = mrMid# + mrSwing# * 12
+    mrGoing# = cos(mrTime# * MARS_ROVER_SPEED#)
+    mrFrame = (game ms() / 160) mod 2
+    if mrFrame = 0
+        set sprite texture MARS_ROVER_SPRITE, TEX_MARS_ROVER0
+    else
+        set sprite texture MARS_ROVER_SPRITE, TEX_MARS_ROVER1
+    endif
+    ` it faces the way that it is going
+    if mrGoing# < 0
+        set sprite flip MARS_ROVER_SPRITE, 1, 0
+    else
+        set sprite flip MARS_ROVER_SPRITE, 0, 0
+    endif
+    mrBump = (game ms() / 260) mod 2
+    show sprite MARS_ROVER_SPRITE
+    mrXi = mrX#
+    mrYi = mrGround#
+    position sprite MARS_ROVER_SPRITE, mrXi, mrYi - mrBump
+    size sprite MARS_ROVER_SPRITE, 50, 30
+    ` dust, mostly where it turns around, against a boulder
+    mrDust = 9
+    if abs(mrSwing#) > .9 then mrDust = 2
+    if rnd(mrDust) = 0
+        marsDust(mrX# - mrGoing# * 22, mrGround# + 12)
+    endif
+    marsDustStep()
+endfunction
+
+
+
+` DUST, kicked up by the rover's wheels: little brown puffs that spread, sink a little, and fade, the way that dust does
+` in thin air (the bubbles of the sea rose, which was wrong here)
+function marsDust(mdX#, mdY#)
+    if MARS_DUST_MADE = 0
+        MARS_DUST_MADE = 1
+        for mdI = 0 to MARS_DUST_MAX - 1
+            reserve sprite id(MARS_DUST(mdI))
+            sprite MARS_DUST(mdI), 0, 0, TEX_PIXEL
+            order sprite MARS_DUST(mdI), 46
+            hide sprite MARS_DUST(mdI)
+            MARS_DUST_AT(mdI) = 0
+        next
+    endif
+    mdI = MARS_DUST_NEXT
+    MARS_DUST_NEXT = (MARS_DUST_NEXT + 1) mod MARS_DUST_MAX
+    MARS_DUST_AT(mdI) = game ms()
+    MARS_DUST_X#(mdI) = mdX# + rnd(7) - 3
+    MARS_DUST_Y#(mdI) = mdY# + rnd(3) - 1
+    MARS_DUST_VX#(mdI) = (rnd(21) - 10) * .02
+endfunction
+
+function marsDustStep()
+    if MARS_DUST_MADE = 0 then exitfunction
+    mdsNow = game ms()
+    for mdsI = 0 to MARS_DUST_MAX - 1
+        mdsSpr = MARS_DUST(mdsI)
+        if MARS_DUST_AT(mdsI) = 0
+            hide sprite mdsSpr
+        else
+            mdsAge# = mdsNow - MARS_DUST_AT(mdsI)
+            mdsAge# = mdsAge# / 900.0
+            if mdsAge# >= 1
+                MARS_DUST_AT(mdsI) = 0
+                hide sprite mdsSpr
+            else
+                mdsSize# = 2 + mdsAge# * 6
+                show sprite mdsSpr
+                position sprite mdsSpr, MARS_DUST_X#(mdsI) + MARS_DUST_VX#(mdsI) * mdsAge# * 40, MARS_DUST_Y#(mdsI) - mdsAge# * 3
+                size sprite mdsSpr, mdsSize#, mdsSize# * .7
+                color sprite mdsSpr, rgb(196, 132, 90, 150 * (1 - mdsAge#))
+            endif
+        endif
+    next
+endfunction
+
+
+` THE MAIN MENU REMEMBERS MARS (Chris, 2026-11-27: "when we have done the Mars ending, we need a momento on the menu, I
+` think that a ufo floating around in/out of the clouds would be fun"). frame_surface comes here on every frame.
+function marsMenuUfoStep(mmuHorizon#, mmuShift, mmuSink#)
+    if MENU_UFO_READ = 0
+        MENU_UFO_READ = 1
+        MENU_UFO_ON = get pref(PREF_ENDING_MARS, 0)
+        if is env set("FISH_MENU_MARS") then MENU_UFO_ON = 1
+    endif
+    mmuOn = MENU_UFO_ON
+    ` not while the trip to space goes up through the sky, or comes back down it: the UFOs are up in space then
+    if SPACE_TRANSIT > 0 then mmuOn = 0
+    if mmuOn = 0 or MENU_UFO_FX = 0
+        marsMenuUfoHide()
+        exitfunction
+    endif
+    if MENU_UFO_SPRITE = 0
+        mmuId = 0
+        reserve sprite id(mmuId)
+        sprite mmuId, 0, 0, TEX_SPACE_UFO_L
+        set sprite effect mmuId, MENU_UFO_FX
+        order sprite mmuId, ORDER_MENU_SURFACE
+        set sprite render target mmuId, TARGET_MENU
+        MENU_UFO_SPRITE = mmuId
+    endif
+
+    ` it wanders: slowly back and forth across the sky, up and down through the layer of the clouds (which is about
+    ` 78 pixels over the horizon), with a little wobble, and now and then it darts off a way and stops dead, the way
+    ` that a UFO does
+    mmuTime# = game ms() * .001
+    mmuDart# = mmuTime# / MENU_UFO_DART_EVERY#
+    mmuDartN = mmuDart#
+    mmuDartIn# = (mmuDart# - mmuDartN) * MENU_UFO_DART_EVERY#
+    mmuDartIn# = mmuDartIn# / .35
+    if mmuDartIn# > 1 then mmuDartIn# = 1
+    mmuDartIn# = mmuDartIn# * mmuDartIn# * (3 - 2 * mmuDartIn#)
+    ` (it is far off, so all of it is small: it goes slowly, and its darts are short)
+    mmuDartX# = (mmuDartN mod 3 - 1) * 18
+    mmuDartXPrev# = ((mmuDartN + 2) mod 3 - 1) * 18
+    mmuX# = WORLD_WIDTH * .5 + sin(mmuTime# * .037) * WORLD_WIDTH * .32 + sin(mmuTime# * 1.3) * .6
+    mmuX# = mmuX# + mmuDartXPrev# + (mmuDartX# - mmuDartXPrev#) * mmuDartIn#
+    mmuUp# = 82 + sin(mmuTime# * .13) * 20 + sin(mmuTime# * .53 + 1) * 3
+    mmuY# = mmuHorizon# - mmuUp#
+
+    ` it looks this way and that, the way that the ones in space do
+    mmuLook = (game ms() / SPACE_UFO_LOOK_MS) mod 2
+    if mmuLook = 0
+        set sprite texture MENU_UFO_SPRITE, TEX_SPACE_UFO_L
+    else
+        set sprite texture MENU_UFO_SPRITE, TEX_SPACE_UFO_R
+    endif
+
+    ` it fades away as the camera goes under, the same as the reef and the trident
+    mmuSeen# = 1 - mmuSink# * SURFACE_REEF_FADE#
+    if mmuSeen# < 0 then mmuSeen# = 0
+    mmuSize = MENU_UFO_SIZE
+    mmuLeft = mmuX# - mmuSize / 2
+    mmuTop = mmuY# - mmuSize / 2
+    mmuSick# = SURFACE_ANCIENT * OPTION_MENU_MONSTER
+    set effect param float4 MENU_UFO_FX, "Cloud", mmuTime#, SURFACE_DAY, mmuSick#, mmuSeen#
+    set effect param float4 MENU_UFO_FX, "Place", mmuLeft, mmuTop, mmuHorizon#, mmuSize
+    show sprite MENU_UFO_SPRITE
+    position sprite MENU_UFO_SPRITE, mmuLeft + mmuSize / 2, (mmuTop + mmuSize / 2) + mmuShift
+    size sprite MENU_UFO_SPRITE, mmuSize, mmuSize
+endfunction
+
+function marsMenuUfoHide()
+    if MENU_UFO_SPRITE > 0
+        hide sprite MENU_UFO_SPRITE
+    endif
+endfunction
+

@@ -102,6 +102,65 @@ setup_party:
         FW_ANIM_SPRITE(prtI) = prtSprite
         FW_ANIM_ON(prtI) = 0
     next
+    ` THE SEA PARTY: the jellyfish lanterns
+    reserve effect id(LANTERN_FX_ID)
+    effect LANTERN_FX_ID, "Fish/Shaders/JellyLanternEffect"
+    ` THE HAECKEL JELLIES
+    reserve effect id(HAECKEL_FX_ID)
+    effect HAECKEL_FX_ID, "Fish/Shaders/HaeckelJellyEffect"
+    ` THE REAL JELLIES, and their kinds: a moon jelly, a sea nettle, a crystal jelly, a comb jelly, a compass jelly
+    ` and a lion's mane
+    reserve effect id(REAL_FX_ID)
+    effect REAL_FX_ID, "Fish/Shaders/RealJellyEffect"
+    JELLY_KIND_SIZE#(0) = 1
+    JELLY_KIND_SIZE#(1) = 1.1
+    JELLY_KIND_SIZE#(2) = 1
+    JELLY_KIND_SIZE#(3) = .6
+    JELLY_KIND_SIZE#(4) = 1
+    JELLY_KIND_SIZE#(5) = 1.3
+    JELLY_KIND_ODDS(0) = 28
+    JELLY_KIND_ODDS(1) = 16
+    JELLY_KIND_ODDS(2) = 14
+    JELLY_KIND_ODDS(3) = 14
+    JELLY_KIND_ODDS(4) = 14
+    JELLY_KIND_ODDS(5) = 14
+    texture reserve texture id(TEX_HAECKEL(0)), "Fish/Textures/Jellies/hj_0"
+    HAECKEL_W(0) = 136
+    HAECKEL_H(0) = 160
+    HAECKEL_BELL(0) = 38
+    texture reserve texture id(TEX_HAECKEL(1)), "Fish/Textures/Jellies/hj_1"
+    HAECKEL_W(1) = 160
+    HAECKEL_H(1) = 123
+    HAECKEL_BELL(1) = 26
+    texture reserve texture id(TEX_HAECKEL(2)), "Fish/Textures/Jellies/hj_2"
+    HAECKEL_W(2) = 154
+    HAECKEL_H(2) = 160
+    HAECKEL_BELL(2) = 33
+    texture reserve texture id(TEX_HAECKEL(3)), "Fish/Textures/Jellies/hj_3"
+    HAECKEL_W(3) = 148
+    HAECKEL_H(3) = 160
+    HAECKEL_BELL(3) = 40
+    texture reserve texture id(TEX_HAECKEL(4)), "Fish/Textures/Jellies/hj_4"
+    HAECKEL_W(4) = 82
+    HAECKEL_H(4) = 160
+    HAECKEL_BELL(4) = 33
+    texture reserve texture id(TEX_HAECKEL(5)), "Fish/Textures/Jellies/hj_5"
+    HAECKEL_W(5) = 87
+    HAECKEL_H(5) = 160
+    HAECKEL_BELL(5) = 30
+    for prtI = 0 to LANTERN_MAX - 1
+        prtSprite = 0
+        reserve sprite id(prtSprite)
+        sprite prtSprite, 0, 0, TEX_PIXEL
+        set sprite offset prtSprite, .5, .2
+        size sprite prtSprite, 30, 60
+        set sprite effect prtSprite, LANTERN_FX_ID
+        ` straight onto the screen, not through the water's whole-pixel wobble, so that they are soft
+        order sprite prtSprite, ORDER_FIREWORKS
+        hide sprite prtSprite
+        LANTERN_SPRITE(prtI) = prtSprite
+        LANTERN_ON(prtI) = 0
+    next
     FW_ANIM_ROW_OF(0) = 2 `the star of rays
     FW_ANIM_ROW_OF(1) = 8 `a ring that opens up
     FW_ANIM_ROW_OF(2) = 13 `a star of sparkles
@@ -656,6 +715,7 @@ function partyStart(psWave)
     PARTY_OOMF = partyOomf()
     partyBuildTune()
     PARTY_TUNE_WANT = psWave
+    ` the party has no jellies of its own: THE COMBO JELLIES come with a good streak instead (Chris, 2026-11-26)
     PARTY_TUNE_HOLD_UNTIL = 0
     if psWave
         ` the upgrade screen waits for it to land. see THE TUNE FINISHES.
@@ -1674,10 +1734,18 @@ function fireworksStep()
                     fsRisePx = FW_WITH_RISE_PX
                 endif
                 fsQ# = fsQ# / fsRise#
+                fsTrail = 1
+                if PARTY_SEA then fsTrail = 0
                 if fsQ# >= 1
                     FW_SHOT_STATE(fsK) = 2
-                    fireworksBurst(FW_SHOT_X(fsK), FW_SHOT_Y(fsK), FW_SHOT_SMALL(fsK))
-                else
+                    fsTrail = 0
+                    if PARTY_SEA
+                        partySeaBurst(fsK)
+                    else
+                        fireworksBurst(FW_SHOT_X(fsK), FW_SHOT_Y(fsK), FW_SHOT_SMALL(fsK))
+                    endif
+                endif
+                if fsTrail
                     ` the trail goes up, slowing, with bubbles behind it
                     fsEase# = 1 - (1 - fsQ#) * (1 - fsQ#)
                     fsY# = FW_SHOT_Y(fsK) + fsRisePx * (1 - fsEase#)
@@ -1690,6 +1758,9 @@ function fireworksStep()
     endif
 
     fireworksBigStep(fsNow)
+    comboJellyStep(fsNow)
+    lanternsStep(fsNow)
+    partyLightStep(fsNow)
 
     if FW_LIVE <= 0 then exitfunction
     fsDt# = fsGone
@@ -1757,9 +1828,703 @@ function fireworksHide()
         FW_ANIM_ON(fhI) = 0
         hide sprite FW_ANIM_SPRITE(fhI)
     next
+    for fhI = 0 to LANTERN_MAX - 1
+        LANTERN_ON(fhI) = 0
+        hide sprite LANTERN_SPRITE(fhI)
+    next
+    LANTERN_UNTIL = 0
     for fhI = 0 to FW_SHOT_SLOTS - 1
         FW_SHOT_STATE(fhI) = 2
     next
+endfunction
+
+
+` THE JELLIES: all of them gone at once
+function lanternsStart()
+    for lsI = 0 to LANTERN_MAX - 1
+        LANTERN_ON(lsI) = 0
+        hide sprite LANTERN_SPRITE(lsI)
+    next
+    LANTERN_UNTIL = 0
+    LANTERN_LAST_MS = game ms()
+    LANTERN_AT = LANTERN_LAST_MS
+    CJ_NOW = -1
+endfunction
+
+
+` a jelly comes, in lantern jiI, as near as jiNear# (0 far off, 1 near), at jiX, jiY: it starts to fade in now, and
+` stays until LANTERN_OUT_AT is set
+function jellyInit(jiI, jiNear#, jiX, jiY)
+    jiNow = game ms()
+    if LANTERN_UNTIL = 0
+        LANTERN_AT = jiNow
+        LANTERN_LAST_MS = jiNow
+    endif
+    LANTERN_UNTIL = JELLY_NEVER
+    LANTERN_ON(jiI) = 1
+    LANTERN_SHOW_AT(jiI) = jiNow
+    LANTERN_OUT_AT(jiI) = JELLY_NEVER
+    LANTERN_RB#(jiI) = 0
+    LANTERN_RB_WANT(jiI) = 0
+    LANTERN_NEAR#(jiI) = jiNear#
+    LANTERN_W#(jiI) = 8 + 38 * jiNear#
+    LANTERN_X#(jiI) = jiX
+    LANTERN_Y#(jiI) = jiY
+    LANTERN_SEED#(jiI) = rnd(1000) * .001
+    LANTERN_FLARE#(jiI) = 0
+    ` of the sea's own colors, from its deep blue to the pale green of its light, and a far one faded into it
+    jiSea = rnd(100)
+    LANTERN_R(jiI) = 70 + jiSea * 60 / 100
+    LANTERN_G(jiI) = 140 + jiSea * 70 / 100
+    LANTERN_B(jiI) = 170 + jiSea * 50 / 100
+    jiFog# = (1 - jiNear#) * LANTERN_FOG#
+    LANTERN_R(jiI) = LANTERN_R(jiI) + (LANTERN_FOG_R - LANTERN_R(jiI)) * jiFog#
+    LANTERN_G(jiI) = LANTERN_G(jiI) + (LANTERN_FOG_G - LANTERN_G(jiI)) * jiFog#
+    LANTERN_B(jiI) = LANTERN_B(jiI) + (LANTERN_FOG_B - LANTERN_B(jiI)) * jiFog#
+    ` its swim, and THEY BUMP: it starts still, at a lean of its own
+    LANTERN_PERIOD(jiI) = 1500 + 1300 * jiNear#
+    LANTERN_PERIOD(jiI) = LANTERN_PERIOD(jiI) + rnd(500)
+    LANTERN_VX#(jiI) = (rnd(200) - 100) * .05
+    LANTERN_VY#(jiI) = 0
+    LANTERN_PH#(jiI) = LANTERN_SEED#(jiI)
+    LANTERN_LEAN#(jiI) = (rnd(100) - 50) * .006
+    LANTERN_SPIN#(jiI) = 0
+    LANTERN_HANG#(jiI) = LANTERN_LEAN#(jiI)
+    LANTERN_TRAIL#(jiI) = 0
+    LANTERN_RAD#(jiI) = LANTERN_W#(jiI) * .35
+    ` its look: a real one of a kind (THE REAL JELLIES), a picture of Haeckel's, or a drawn one
+    jiSprite = LANTERN_SPRITE(jiI)
+    if LANTERN_ART = 2
+        jiRoll = rnd(100)
+        jiKind = 0
+        for jiK = 0 to JELLY_KINDS - 1
+            if jiRoll >= 0
+                if jiRoll < JELLY_KIND_ODDS(jiK) then jiKind = jiK
+            endif
+            jiRoll = jiRoll - JELLY_KIND_ODDS(jiK)
+        next
+        LANTERN_KIND(jiI) = jiKind
+        LANTERN_RAD#(jiI) = LANTERN_W#(jiI) * REAL_SIZE# * JELLY_KIND_SIZE#(jiKind) * .29
+        set sprite texture jiSprite, TEX_PIXEL
+        set sprite effect jiSprite, REAL_FX_ID
+        set sprite offset jiSprite, .5, .2
+    endif
+    if LANTERN_ART = 1
+        LANTERN_KIND(jiI) = rnd(HAECKEL_COUNT)
+        LANTERN_RAD#(jiI) = LANTERN_W#(jiI) * HAECKEL_SIZE# * .3
+        set sprite texture jiSprite, TEX_HAECKEL(LANTERN_KIND(jiI))
+        set sprite effect jiSprite, HAECKEL_FX_ID
+        set sprite offset jiSprite, .5, .3
+    endif
+    if LANTERN_ART = 0
+        set sprite texture jiSprite, TEX_PIXEL
+        set sprite effect jiSprite, LANTERN_FX_ID
+        set sprite offset jiSprite, .5, .2
+    endif
+    color sprite jiSprite, rgb(255, 255, 255, 0)
+    show sprite jiSprite
+endfunction
+
+
+` THE COMBO JELLIES, on this frame: a good streak brings one, a great one makes it rainbow, and once the streak is
+` over it goes, after a while. see fish_headers_party.
+function comboJellyStep(cjNow)
+    if COMBO_JELLIES = 0 then exitfunction
+    ` is the streak over? none has landed for a while, or a new one has started
+    cjOver = 0
+    if cjNow - CL_LAST_LAND_MS > CL_STREAK_GAP_MS then cjOver = 1
+    if CL_STREAK < CJ_STREAK_WAS then cjOver = 1
+    CJ_STREAK_WAS = CL_STREAK
+    if cjOver
+        if CJ_NOW >= 0
+            LANTERN_OUT_AT(CJ_NOW) = cjNow + JELLY_STAY_MS
+            CJ_NOW = -1
+        endif
+        exitfunction
+    endif
+    ` a good streak brings one, in a lantern that is free, out in the open water to one side of the board
+    if CJ_NOW < 0
+        if CL_STREAK >= JELLY_COMBO_AT
+            cjFree = -1
+            for cjI = 0 to JELLY_COMBO_MAX - 1
+                if cjFree < 0
+                    if LANTERN_ON(cjI) = 0 then cjFree = cjI
+                endif
+            next
+            if cjFree >= 0
+                cjNear# = .6 + rnd(38) * .01
+                cjX = rnd(WORLD_WIDTH / 5) + 20
+                if rnd(2) then cjX = WORLD_WIDTH - cjX
+                cjY = WORLD_HEIGHT * (.3 + rnd(40) * .01)
+                jellyInit(cjFree, cjNear#, cjX, cjY)
+                CJ_NOW = cjFree
+            endif
+        endif
+    endif
+    ` and a great one makes it rainbow
+    if CJ_NOW >= 0
+        if CL_STREAK >= JELLY_RAINBOW_AT then LANTERN_RB_WANT(CJ_NOW) = 1
+    endif
+endfunction
+
+
+` THE HAECKEL JELLIES: how squeezed a bell is, in thousandths, at this many thousandths of the way through its swim:
+` in fast, and slowly out. the same as squeezeAt in HaeckelJellyEffect.fx.
+function lanternPulse(lpAt)
+    lpP# = lpAt
+    lpP# = lpP# / 1000.0
+    lpIn# = .28
+    if lpP# < lpIn#
+        lpS# = sin(lpP# / lpIn# * 1.5708)
+    else
+        lpX# = (lpP# - lpIn#) / (1 - lpIn#)
+        lpSs# = lpX# * lpX# * (3 - 2 * lpX#)
+        lpS# = (1 - lpSs#) * (1 - lpSs#)
+    endif
+    lpOut = lpS# * 1000
+endfunction lpOut
+
+
+` how far through its squeeze a bell is, in thousandths, from 0 up to 1000 and back, at this many ms into the
+` party: the bells squeeze at the start of every beat of the dance, and are still for the rest of it
+function lanternSqueeze(lqAge)
+    lqSqueeze = 0
+    lqBeat = PARTY_TUNE_BEAT_MS
+    lqT = lqAge - PARTY_TUNE_LEAD_MS
+    lqT = lqT - PARTY_DANCE_FIRST_MS
+    lqT = lqT + lqBeat * 64
+    lqOk = 1
+    if lqBeat <= 0 then lqOk = 0
+    if lqT < 0 then lqOk = 0
+    if lqOk
+        lqIn = lqT mod lqBeat
+        lqLen# = lqBeat * LANTERN_SQUEEZE#
+        if lqIn < lqLen#
+            lqQ# = lqIn
+            lqQ# = lqQ# / lqLen#
+            lqSqueeze = 1000 * sin(lqQ# * 3.14159)
+        endif
+    endif
+endfunction lqSqueeze
+
+
+` the lanterns, on this frame: they squeeze and rise, sway, flare and fade
+function lanternsStep(lnNow)
+    if LANTERN_UNTIL = 0 then exitfunction
+    lnGone# = lnNow - LANTERN_LAST_MS
+    LANTERN_LAST_MS = lnNow
+    if lnGone# < 0 then lnGone# = 0
+    if lnGone# > 100 then lnGone# = 100
+    lnDt# = lnGone# / 1000.0
+    lnAge = lnNow - LANTERN_AT
+    lnSqueeze# = lanternSqueeze(lnAge)
+    lnSqueeze# = lnSqueeze# / 1000.0
+    ` how much of them is there: each fades in over a beat, on its own beat (see LANTERN_SHOW_AT), and all of them
+    ` fade away a while after the last note
+    lnShow# = 1
+    lnBeat# = PARTY_TUNE_BEAT_MS
+    if lnBeat# < 200 then lnBeat# = 200
+    lnOut = lnNow - LANTERN_UNTIL
+    lnGoneAll = 0
+    if lnOut > 0
+        lnOut# = lnOut
+        lnOutMs# = LANTERN_FADE_OUT_MS
+        lnShow# = 1 - lnOut# / lnOutMs#
+        if lnShow# <= 0 then lnGoneAll = 1
+    endif
+    if lnGoneAll
+        for lnI = 0 to LANTERN_MAX - 1
+            LANTERN_ON(lnI) = 0
+            hide sprite LANTERN_SPRITE(lnI)
+        next
+        LANTERN_UNTIL = 0
+        exitfunction
+    endif
+    lnTime# = lnNow
+    lnTime# = lnTime# / 1000.0
+    set effect param float LANTERN_FX_ID, "Time", lnTime#
+    set effect param float HAECKEL_FX_ID, "Time", lnTime#
+    set effect param float REAL_FX_ID, "Time", lnTime#
+    lnKeep# = HUD_KEEP#
+    if JELLY_SANDBOX then lnKeep# = 1
+    if LANTERN_ART > 0
+        jelliesMove(lnDt#, lnTime#, lnNow)
+    endif
+    lnLeft = 0
+    for lnI = 0 to LANTERN_MAX - 1
+        ` THE COMBO JELLIES: one goes, a while after its streak, and goes rainbow when its streak is great
+        if LANTERN_ON(lnI)
+            lnOutI = lnNow - LANTERN_OUT_AT(lnI)
+            if lnOutI > JELLY_FADE_OUT_MS
+                LANTERN_ON(lnI) = 0
+                hide sprite LANTERN_SPRITE(lnI)
+            endif
+        endif
+        if LANTERN_ON(lnI)
+            lnLeft = lnLeft + 1
+            lnGo# = 1
+            if lnOutI > 0
+                lnOutF# = lnOutI
+                lnGo# = 1 - lnOutF# / JELLY_FADE_OUT_MS
+                lnGo# = lnGo# * lnGo# * (3 - 2 * lnGo#)
+            endif
+            lnRbGo# = JELLY_RAINBOW_IN# * lnDt#
+            if LANTERN_RB_WANT(lnI)
+                LANTERN_RB#(lnI) = LANTERN_RB#(lnI) + lnRbGo#
+                if LANTERN_RB#(lnI) > 1 then LANTERN_RB#(lnI) = 1
+            endif
+            lnNear# = LANTERN_NEAR#(lnI)
+            lnSpeed# = .35 + .65 * lnNear#
+            lnUp# = LANTERN_RISE# + LANTERN_THRUST# * lnSqueeze#
+            if LANTERN_ART
+                ` IT SWIMS, and bumps: see jelliesMove
+                lnPhase# = LANTERN_PH#(lnI)
+                lnUp# = 0
+            endif
+            LANTERN_Y#(lnI) = LANTERN_Y#(lnI) - lnUp# * lnSpeed# * lnDt#
+            LANTERN_FLARE#(lnI) = LANTERN_FLARE#(lnI) - LANTERN_FLARE_FALL# * lnDt#
+            if LANTERN_FLARE#(lnI) < 0 then LANTERN_FLARE#(lnI) = 0
+            lnSway# = sin(lnTime# * .7 + LANTERN_SEED#(lnI) * 6.28) * (2 + 5 * lnNear#)
+            lnW# = LANTERN_W#(lnI) * (1 + .15 * LANTERN_FLARE#(lnI))
+            lnSprite = LANTERN_SPRITE(lnI)
+            if LANTERN_ART = 2
+                lnW# = lnW# * REAL_SIZE# * JELLY_KIND_SIZE#(LANTERN_KIND(lnI))
+                lnH# = lnW# * REAL_ASPECT#
+                size sprite lnSprite, lnW# * JELLY_SPREAD#, lnH#
+            endif
+            if LANTERN_ART = 1
+                lnKind = LANTERN_KIND(lnI)
+                lnW# = lnW# * HAECKEL_SIZE#
+                lnH# = HAECKEL_H(lnKind)
+                lnH# = lnW# * lnH# / HAECKEL_W(lnKind)
+                size sprite lnSprite, lnW#, lnH#
+            endif
+            if LANTERN_ART = 0
+                size sprite lnSprite, lnW#, lnW# * 2
+            endif
+            lnLean# = 0
+            if LANTERN_ART
+                lnSway# = 0
+                lnLean# = LANTERN_LEAN#(lnI)
+            endif
+            position sprite lnSprite, LANTERN_X#(lnI) + lnSway#, LANTERN_Y#(lnI)
+            rotate sprite lnSprite, lnLean#
+            lnIn# = lnNow - LANTERN_SHOW_AT(lnI)
+            lnIn# = lnIn# / lnBeat#
+            if LANTERN_ART
+                ` slowly, and eased, so there is no moment that it arrives
+                lnIn# = lnNow - LANTERN_SHOW_AT(lnI)
+                lnIn# = lnIn# / JELLY_FADE_IN_MS
+                if lnIn# > 0
+                    if lnIn# < 1
+                        lnIn# = lnIn# * lnIn# * (3 - 2 * lnIn#)
+                    endif
+                endif
+            endif
+            if lnIn# < 0 then lnIn# = 0
+            if lnIn# > 1 then lnIn# = 1
+            lnA# = 255 * (.45 + .55 * lnNear#) * lnShow# * lnIn# * lnKeep# * lnGo#
+            color sprite lnSprite, rgb(LANTERN_R(lnI), LANTERN_G(lnI), LANTERN_B(lnI), lnA#)
+            if LANTERN_ART = 2
+                ` see RealJellyEffect.fx: its width and its trail, and the turn of its tentacles and its swim
+                lnPxW# = lnW# * RENDER_SCALE
+                lnPxWhole = lnPxW#
+                lnPxW# = lnPxWhole
+                lnPxW# = lnPxW# + (LANTERN_TRAIL#(lnI) + 1) * .5 * .99
+                lnBend# = LANTERN_HANG#(lnI) - LANTERN_LEAN#(lnI)
+                if lnBend# > 3 then lnBend# = 3
+                if lnBend# < -3 then lnBend# = -3
+                lnBendWhole = (lnBend# + 3.2) * 100
+                lnPhase# = lnBendWhole + lnPhase# * .99
+                lnZ# = LANTERN_KIND(lnI)
+                lnZ# = lnZ# + LANTERN_FLARE#(lnI) * .99
+                ` how rainbow it is, in hundredths, and its seed
+                lnRb = LANTERN_RB#(lnI) * 99
+                lnWw# = lnRb
+                lnWw# = lnWw# + LANTERN_SEED#(lnI) * .99
+                set sprite all texcoord1 lnSprite, lnPxW#, lnPhase#, lnZ#, lnWw#
+            endif
+            if LANTERN_ART = 1
+                ` see HaeckelJellyEffect.fx for how these are packed
+                lnPxW# = lnW# * RENDER_SCALE
+                lnPxH# = lnH# * RENDER_SCALE
+                lnPack = lnPhase# * 99
+                lnZ# = lnPack
+                lnZ# = lnZ# + LANTERN_FLARE#(lnI) * .99
+                lnWw# = HAECKEL_BELL(lnKind)
+                lnWw# = lnWw# + LANTERN_SEED#(lnI) * .99
+                set sprite all texcoord1 lnSprite, lnPxW#, lnPxH#, lnZ#, lnWw#
+            endif
+            if LANTERN_ART = 0
+                set sprite all texcoord1 lnSprite, lnW#, lnSqueeze#, LANTERN_FLARE#(lnI), LANTERN_SEED#(lnI)
+            endif
+        endif
+    next
+    ` none left: there is nothing to step until one comes again
+    if lnLeft = 0 then LANTERN_UNTIL = 0
+endfunction
+
+
+` THEY BUMP: the jellies swim, sink, drift, lean and bump into each other, on this frame. see THEY BUMP in
+` fish_headers_party.
+function jelliesMove(jmDt#, jmTime#, jmNow)
+    for jmI = 0 to LANTERN_MAX - 1
+        if LANTERN_ON(jmI)
+            jmSeed# = LANTERN_SEED#(jmI)
+            jmSpeed# = .35 + .65 * LANTERN_NEAR#(jmI)
+            ` its swim: a squeeze and a coast, on its own rhythm
+            jmPer# = LANTERN_PERIOD(jmI)
+            LANTERN_PH#(jmI) = LANTERN_PH#(jmI) + jmDt# * 1000.0 / jmPer#
+            if LANTERN_PH#(jmI) >= 1 then LANTERN_PH#(jmI) = LANTERN_PH#(jmI) - 1
+            jmPulse# = lanternPulse(LANTERN_PH#(jmI) * 1000)
+            jmPulse# = jmPulse# / 1000.0
+            ` the squeeze pushes it the way it leans, and it sinks
+            jmAcc# = JELLY_THRUST# * jmPulse# * jmSpeed#
+            jmLean# = LANTERN_LEAN#(jmI)
+            LANTERN_VX#(jmI) = LANTERN_VX#(jmI) + sin(jmLean#) * jmAcc# * jmDt#
+            LANTERN_VY#(jmI) = LANTERN_VY#(jmI) - cos(jmLean#) * jmAcc# * jmDt#
+            LANTERN_VY#(jmI) = LANTERN_VY#(jmI) + JELLY_SINK# * jmSpeed# * jmDt#
+            ` the current
+            jmCur# = sin(jmTime# * .17 + jmSeed# * 2) * JELLY_CURRENT# * jmSpeed#
+            LANTERN_VX#(jmI) = LANTERN_VX#(jmI) + jmCur# * jmDt#
+            ` the edges of the screen push it back, and the top and bottom of the water
+            jmR# = LANTERN_RAD#(jmI)
+            jmX# = LANTERN_X#(jmI)
+            jmY# = LANTERN_Y#(jmI)
+            jmPast# = 0
+            if jmX# < jmR# then jmPast# = jmR# - jmX#
+            jmEdge# = WORLD_WIDTH - jmR#
+            if jmX# > jmEdge# then jmPast# = jmEdge# - jmX#
+            LANTERN_VX#(jmI) = LANTERN_VX#(jmI) + jmPast# * JELLY_WALL# * jmDt#
+            jmPast# = 0
+            jmTop# = WORLD_HEIGHT * .12
+            if jmY# < jmTop# then jmPast# = jmTop# - jmY#
+            jmLow# = WORLD_HEIGHT * .85
+            if jmY# > jmLow# then jmPast# = jmLow# - jmY#
+            LANTERN_VY#(jmI) = LANTERN_VY#(jmI) + jmPast# * JELLY_WALL# * jmDt#
+            ` the water slows it
+            jmKeep# = 1 - JELLY_DRAG# * jmDt#
+            LANTERN_VX#(jmI) = LANTERN_VX#(jmI) * jmKeep#
+            LANTERN_VY#(jmI) = LANTERN_VY#(jmI) * jmKeep#
+            ` it leans: toward the lean it wants, which wanders, and spun by a bump
+            jmWant# = sin(jmTime# * (.2 + .2 * jmSeed#) + jmSeed# * 20) * JELLY_TILT#
+            LANTERN_SPIN#(jmI) = LANTERN_SPIN#(jmI) + (jmWant# - jmLean#) * JELLY_RIGHT# * jmDt#
+            LANTERN_SPIN#(jmI) = LANTERN_SPIN#(jmI) * (1 - JELLY_SPIN_DRAG# * jmDt#)
+            LANTERN_LEAN#(jmI) = jmLean# + LANTERN_SPIN#(jmI) * jmDt#
+            ` THE TENTACLES TRAIL: they keep only a little of its lean, and come round to it slowly, and they are swept
+            ` back behind the way it is going
+            jmHangWant# = LANTERN_LEAN#(jmI) * JELLY_HANG_KEEP#
+            jmFollow# = JELLY_HANG_FOLLOW# * jmDt#
+            if jmFollow# > 1 then jmFollow# = 1
+            LANTERN_HANG#(jmI) = LANTERN_HANG#(jmI) + (jmHangWant# - LANTERN_HANG#(jmI)) * jmFollow#
+            jmWide# = LANTERN_RAD#(jmI) * 3.4
+            if jmWide# < 4 then jmWide# = 4
+            jmTrailWant# = 0 - LANTERN_VX#(jmI) * JELLY_TRAIL# / jmWide#
+            if jmTrailWant# > .95 then jmTrailWant# = .95
+            if jmTrailWant# < -.95 then jmTrailWant# = -.95
+            jmFollow# = JELLY_TRAIL_FOLLOW# * jmDt#
+            if jmFollow# > 1 then jmFollow# = 1
+            LANTERN_TRAIL#(jmI) = LANTERN_TRAIL#(jmI) + (jmTrailWant# - LANTERN_TRAIL#(jmI)) * jmFollow#
+            LANTERN_X#(jmI) = jmX# + LANTERN_VX#(jmI) * jmDt#
+            LANTERN_Y#(jmI) = jmY# + LANTERN_VY#(jmI) * jmDt#
+        endif
+    next
+    ` A POP PUSHES THEM TOO: the rings of A POP SENDS A WAVE, in fish_headers_school, as they pass
+    jmWaveLife# = FLOCK_WAVE_REACH * 1000
+    jmWaveLife# = jmWaveLife# / FLOCK_WAVE_SPEED
+    for jmW = 0 to FLOCK_WAVE_MAX - 1
+        if FLOCK_WAVE_START(jmW) > 0
+            jmAge# = jmNow - FLOCK_WAVE_START(jmW)
+            if jmAge# >= 0
+                if jmAge# <= jmWaveLife#
+                    jmRing# = jmAge# * FLOCK_WAVE_SPEED * .001
+                    for jmI = 0 to LANTERN_MAX - 1
+                        if LANTERN_ON(jmI)
+                            jmPX# = LANTERN_X#(jmI) - FLOCK_WAVE_X#(jmW)
+                            jmPY# = LANTERN_Y#(jmI) - FLOCK_WAVE_Y#(jmW)
+                            jmP# = sqrt(jmPX# * jmPX# + jmPY# * jmPY#)
+                            ` a jelly is big: the ring is passing it while it is anywhere over its bell
+                            jmBand# = FLOCK_WAVE_BAND + LANTERN_RAD#(jmI)
+                            if abs(jmP# - jmRing#) <= jmBand#
+                                if jmP# > .5
+                                    jmNearness# = 1 - jmP# / FLOCK_WAVE_REACH
+                                    if jmNearness# > 0
+                                        jmFelt# = JELLY_WAVE_FELT# * (.4 + .6 * LANTERN_NEAR#(jmI))
+                                        jmPow# = FLOCK_WAVE_POWER#(jmW) * jmNearness#
+                                        jmShove# = FLOCK_WAVE_PUSH * jmPow# * jmFelt# * jmDt# / jmP#
+                                        LANTERN_VX#(jmI) = LANTERN_VX#(jmI) + jmPX# * jmShove#
+                                        LANTERN_VY#(jmI) = LANTERN_VY#(jmI) + jmPY# * jmShove#
+                                        if LANTERN_VX#(jmI) > JELLY_WAVE_FAST# then LANTERN_VX#(jmI) = JELLY_WAVE_FAST#
+                                        if LANTERN_VX#(jmI) < 0 - JELLY_WAVE_FAST# then LANTERN_VX#(jmI) = 0 - JELLY_WAVE_FAST#
+                                        if LANTERN_VY#(jmI) > JELLY_WAVE_FAST# then LANTERN_VY#(jmI) = JELLY_WAVE_FAST#
+                                        if LANTERN_VY#(jmI) < 0 - JELLY_WAVE_FAST# then LANTERN_VY#(jmI) = 0 - JELLY_WAVE_FAST#
+                                        ` it tumbles away from the pop
+                                        LANTERN_SPIN#(jmI) = LANTERN_SPIN#(jmI) + jmPX# / jmP# * JELLY_WAVE_SPIN# * jmPow# * jmDt#
+                                        ` flinches
+                                        if LANTERN_PH#(jmI) > .7 then LANTERN_PH#(jmI) = 0
+                                        ` and lights up
+                                        jmGlow# = JELLY_WAVE_GLOW# * jmPow#
+                                        if jmGlow# > 1 then jmGlow# = 1
+                                        if LANTERN_FLARE#(jmI) < jmGlow# then LANTERN_FLARE#(jmI) = jmGlow#
+                                    endif
+                                endif
+                            endif
+                        endif
+                    next
+                endif
+            endif
+        endif
+    next
+    ` THEY BUMP: two of about the same nearness (JELLY_LAYER#) that are both there
+    for jmI = 0 to LANTERN_MAX - 2
+        if LANTERN_ON(jmI)
+            for jmJ = jmI + 1 to LANTERN_MAX - 1
+                if LANTERN_ON(jmJ)
+                    if abs(LANTERN_NEAR#(jmJ) - LANTERN_NEAR#(jmI)) <= JELLY_LAYER#
+                        jellyBump(jmI, jmJ)
+                    endif
+                endif
+            next
+        endif
+    next
+endfunction
+
+
+` two jellies, if they touch: pushed apart, and if they are coming together, bounced apart, spun and made to flinch
+function jellyBump(jbA, jbB)
+    jbDx# = LANTERN_X#(jbB) - LANTERN_X#(jbA)
+    jbDy# = LANTERN_Y#(jbB) - LANTERN_Y#(jbA)
+    jbMin# = (LANTERN_RAD#(jbA) + LANTERN_RAD#(jbB)) * JELLY_TOUCH#
+    jbD2# = jbDx# * jbDx# + jbDy# * jbDy#
+    if jbD2# >= jbMin# * jbMin# then exitfunction
+    jbD# = sqrt(jbD2#)
+    if jbD# < .01
+        jbD# = .01
+        jbDx# = .01
+        jbDy# = 0
+    endif
+    jbNx# = jbDx# / jbD#
+    jbNy# = jbDy# / jbD#
+    ` pushed apart, gently
+    jbIn# = (jbMin# - jbD#) * .2
+    LANTERN_X#(jbA) = LANTERN_X#(jbA) - jbNx# * jbIn#
+    LANTERN_Y#(jbA) = LANTERN_Y#(jbA) - jbNy# * jbIn#
+    LANTERN_X#(jbB) = LANTERN_X#(jbB) + jbNx# * jbIn#
+    LANTERN_Y#(jbB) = LANTERN_Y#(jbB) + jbNy# * jbIn#
+    ` how fast they are coming together
+    jbVn# = (LANTERN_VX#(jbA) - LANTERN_VX#(jbB)) * jbNx#
+    jbVn# = jbVn# + (LANTERN_VY#(jbA) - LANTERN_VY#(jbB)) * jbNy#
+    if jbVn# <= 0 then exitfunction
+    jbKick# = jbVn# * (1 + JELLY_BOUNCE#) * .5
+    if jbKick# < JELLY_KICK# then jbKick# = JELLY_KICK#
+    LANTERN_VX#(jbA) = LANTERN_VX#(jbA) - jbNx# * jbKick#
+    LANTERN_VY#(jbA) = LANTERN_VY#(jbA) - jbNy# * jbKick#
+    LANTERN_VX#(jbB) = LANTERN_VX#(jbB) + jbNx# * jbKick#
+    LANTERN_VY#(jbB) = LANTERN_VY#(jbB) + jbNy# * jbKick#
+    ` they spin off, away from where they were hit
+    LANTERN_SPIN#(jbA) = LANTERN_SPIN#(jbA) - jbNx# * JELLY_BUMP_SPIN#
+    LANTERN_SPIN#(jbB) = LANTERN_SPIN#(jbB) + jbNx# * JELLY_BUMP_SPIN#
+    ` and flinch: an open bell squeezes at once
+    if LANTERN_PH#(jbA) > .7 then LANTERN_PH#(jbA) = 0
+    if LANTERN_PH#(jbB) > .7 then LANTERN_PH#(jbB) = 0
+endfunction
+
+
+` THE SEA PARTY, on a note where a firework would have burst: a big one flares the lantern nearest to it (the last
+` note, slot 0, all of them), sends a ring of plankton light out from it, a geyser up from the floor under it, a ring
+` through the water and its boom; one that goes with a big one flares another lantern; a little one is a puff of
+` bubbles from the floor and a little pop
+function partySeaBurst(pbSlot)
+    pbX = FW_SHOT_X(pbSlot)
+    pbSmall = FW_SHOT_SMALL(pbSlot)
+    if pbSmall = 1
+        partyGeyser(pbX, GEYSER_SMALL, 0)
+        pbSfx = FW_SFX(FW_SFX_NEXT)
+        if PARTY_GEYSERS = 0 then pbSfx = 0
+        ` a little note lights up a jelly, here or there
+        if LANTERN_ART = 2
+            for pbTry = 0 to 5
+                pbI = rnd(LANTERN_MAX)
+                if LANTERN_ON(pbI)
+                    if LANTERN_SHOW_AT(pbI) < game ms()
+                        if LANTERN_FLARE#(pbI) < .5 then LANTERN_FLARE#(pbI) = .55
+                    endif
+                endif
+            next
+        endif
+        FW_SFX_NEXT = 1 - FW_SFX_NEXT
+        if pbSfx > 0
+            pbPan# = pbX
+            pbPan# = (pbPan# / 285.0 - 1) * .6
+            set sfx volume pbSfx, FW_SMALL_LOUD#
+            set sfx pitch pbSfx, rnd(25) * .01 - .05
+            set sfx pan pbSfx, pbPan#
+            play sfx pbSfx
+        endif
+        exitfunction
+    endif
+    ` the lantern nearest to where it would have burst, that is not flaring already
+    pbBest = -1
+    pbBestD = 100000
+    for pbI = 0 to LANTERN_MAX - 1
+        if LANTERN_ON(pbI)
+            pbD = abs(LANTERN_X#(pbI) - pbX)
+            if LANTERN_SHOW_AT(pbI) > game ms() then pbD = pbD + 2000
+            if LANTERN_FLARE#(pbI) > .3 then pbD = pbD + 400
+            ` a near one, which can be seen to flare, before one far off
+            pbFar# = (1 - LANTERN_NEAR#(pbI)) * 220
+            pbD = pbD + pbFar#
+            if pbD < pbBestD
+                pbBestD = pbD
+                pbBest = pbI
+            endif
+        endif
+    next
+    if pbBest < 0 then exitfunction
+    ` THE REAL JELLIES light up on the notes: a big one lights the one nearest it, and the landing lights them all
+    ` and squeezes them all at once
+    if LANTERN_ART = 2
+        LANTERN_FLARE#(pbBest) = 1
+        if pbSmall = 2 then LANTERN_FLARE#(pbBest) = .6
+        if pbSlot = 0
+            for pbI = 0 to LANTERN_MAX - 1
+                if LANTERN_ON(pbI)
+                    LANTERN_FLARE#(pbI) = .8
+                    LANTERN_PH#(pbI) = 0
+                endif
+            next
+        endif
+        exitfunction
+    endif
+    ` THE HAECKEL JELLIES do not flare, or push the water: the note is only the geyser and the plankton's light
+    if LANTERN_ART
+        if pbSmall = 0
+            PARTY_RING_AT = game ms()
+            PARTY_RING_X# = LANTERN_X#(pbBest)
+            PARTY_RING_Y# = LANTERN_Y#(pbBest)
+            partyGeyser(LANTERN_X#(pbBest), GEYSER_BIG, 1)
+        endif
+        exitfunction
+    endif
+    LANTERN_FLARE#(pbBest) = 1
+    if pbSmall = 2
+        LANTERN_FLARE#(pbBest) = .7
+        exitfunction
+    endif
+    if pbSlot = 0
+        for pbI = 0 to LANTERN_MAX - 1
+            if LANTERN_ON(pbI)
+                LANTERN_FLARE#(pbI) = 1
+            endif
+        next
+    endif
+    pbLx = LANTERN_X#(pbBest)
+    pbLy = LANTERN_Y#(pbBest)
+    PARTY_RING_AT = game ms()
+    PARTY_RING_X# = pbLx
+    PARTY_RING_Y# = pbLy
+    PARTY_LIGHT_R = LANTERN_R(pbBest)
+    PARTY_LIGHT_G = LANTERN_G(pbBest)
+    PARTY_LIGHT_B = LANTERN_B(pbBest)
+    partyGeyser(pbLx, GEYSER_BIG, 1)
+    fireworksRingAt(pbLx, pbLy, FW_RING_POWER#, FW_RING_REACH)
+    pbBoom = FW_BOOM_SFX(FW_BOOM_NEXT)
+    FW_BOOM_NEXT = FW_BOOM_NEXT + 1
+    if FW_BOOM_NEXT >= FW_BOOM_COUNT then FW_BOOM_NEXT = 0
+    if pbBoom > 0
+        pbBoomPan# = pbLx
+        pbBoomPan# = (pbBoomPan# / 285.0 - 1) * .5
+        set sfx volume pbBoom, FW_BOOM_LOUD#
+        set sfx pitch pbBoom, rnd(11) * .01 - .05
+        set sfx pan pbBoom, pbBoomPan#
+        play sfx pbBoom
+    endif
+endfunction
+
+
+` a BUBBLE GEYSER: a jet of bubbles up from the sea floor at x
+function partyGeyser(pgX, pgCount, pgBig)
+    if PARTY_GEYSERS = 0 then exitfunction
+    pgRadius = 3
+    if pgBig then pgRadius = 7
+    pgJet = GEYSER_JET
+    if pgBig then pgJet = GEYSER_JET + 50
+    pgY = WORLD_HEIGHT + 2
+    spawnBubblesOnLayer(pgX, pgY, pgRadius, pgCount, 0, rgb(200, 235, 255), ORDER_FIREWORKS, CB_QUIET, 200, 1.0)
+    bubblesLastLive(pgCount, 2200, 1200, pgJet)
+endfunction
+
+
+` THE PLANKTON LIGHT WAVE, on this frame: where the band of light is on this beat, and the ring of the last flare,
+` handed to the sea floor's picture. it is set on every frame, all 0 when there is no party, since an effect that is
+` reloaded loses what it was set to.
+function partyLightStep(plNow)
+    plSweepX# = 0
+    plSweepDir# = 1
+    plSweep# = 0
+    plWake# = 0
+    plOn = 0
+    if PARTY_SEA
+        if LANTERN_UNTIL > 0 then plOn = 1
+    endif
+    if PARTY_PLANKTON = 0 then plOn = 0
+    if plOn
+        plAge = plNow - LANTERN_AT
+        plOut = plNow - LANTERN_UNTIL
+        plWake# = .08
+        if plOut > 0
+            plOut# = plOut
+            plOutMs# = LANTERN_FADE_OUT_MS
+            plWake# = .08 * (1 - plOut# / plOutMs#)
+            if plWake# < 0 then plWake# = 0
+        endif
+        plBeat = PARTY_TUNE_BEAT_MS
+        plT = plAge - PARTY_TUNE_LEAD_MS
+        plT = plT - PARTY_DANCE_FIRST_MS
+        plGo = 1
+        if plBeat <= 0 then plGo = 0
+        if plT < 0 then plGo = 0
+        if plGo
+            plCross = plBeat * PARTY_SWEEP_BEATS
+            plB = plT / plCross
+            plBeatNow = plT / plBeat
+            if plBeatNow < PARTY_DANCE_BEATS
+                plIn# = plT mod plCross
+                plBeat# = plCross
+                plIn# = plIn# / plBeat#
+                plSpan# = WORLD_WIDTH + PARTY_SWEEP_TAIL * 2
+                plSweepX# = plSpan# * plIn# - PARTY_SWEEP_TAIL
+                if plB mod 2 = 1
+                    plSweepDir# = -1
+                    plSweepX# = WORLD_WIDTH + PARTY_SWEEP_TAIL
+                    plSweepX# = plSweepX# - plSpan# * plIn#
+                endif
+                plSweep# = PARTY_SWEEP_LIGHT#
+                if PARTY_BEAT_NOTE(plBeatNow) then plSweep# = PARTY_SWEEP_LIGHT# * 1.5
+            endif
+        endif
+    endif
+    set effect param float4 SEABED_FX_ID, "PartySweep", plSweepX#, plSweepDir#, plSweep#, PARTY_SWEEP_TAIL
+    plRingAge = plNow - PARTY_RING_AT
+    if PARTY_PLANKTON = 0 then plRingAge = -1
+    plRingR# = 0
+    plRing# = 0
+    if plRingAge >= 0
+        if plRingAge < PARTY_RING_MS
+            plRingAge# = plRingAge
+            plRingR# = PARTY_RING_SPEED# * plRingAge# / 1000.0
+            plRingMs# = PARTY_RING_MS
+            plRing# = (1 - plRingAge# / plRingMs#) * PARTY_RING_LIGHT#
+        endif
+    endif
+    set effect param float4 SEABED_FX_ID, "PartyRing", PARTY_RING_X#, PARTY_RING_Y#, plRingR#, plRing#
+    plTr# = PARTY_LIGHT_R
+    plTg# = PARTY_LIGHT_G
+    plTb# = PARTY_LIGHT_B
+    plTr# = plTr# / 255.0
+    plTg# = plTg# / 255.0
+    plTb# = plTb# / 255.0
+    set effect param float4 SEABED_FX_ID, "PartyTint", plTr#, plTg#, plTb#, plWake#
 endfunction
 
 

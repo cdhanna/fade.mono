@@ -336,7 +336,7 @@ float4 MainPS(float2 uv : TEXCOORD0) : COLOR0
 	color += PlanktonColor * plankton * hintTwinkle * 0.55 * night;
 
 	// THE PLANKTON LIGHT WAVE of the party: more of it than the night's, and lit by the sweep and the ring
-	float partyGrain = step(0.972, hash(grain + 91.0));
+	float partyGrain = step(0.982, hash(grain + 91.0));
 	float sweepAt = (px.x + px.y * 0.25 - PartySweep.x) * PartySweep.y;
 	float sweepLit = step(sweepAt, 0.0) * saturate(1.0 + sweepAt / max(PartySweep.w, 1.0)) * PartySweep.z;
 	float ringD = length(px - PartyRing.xy) - PartyRing.z;
@@ -344,7 +344,7 @@ float4 MainPS(float2 uv : TEXCOORD0) : COLOR0
 	float partyLit = max(sweepLit, ringLit);
 	partyLit = floor(partyLit * 4.0 + 0.5) / 4.0;
 	float partyGlow = max(partyLit, PartyTint.w * (0.35 + 0.65 * twinkle));
-	color += lerp(PlanktonColor, PartyTint.rgb, 0.6) * partyGrain * partyGlow * 0.9;
+	color += lerp(PlanktonColor, PartyTint.rgb, 0.75) * partyGrain * partyGlow * 0.8;
 
 	// THE MOON, seen through the water, so it wobbles. it is faint in the day, and at night it is bright,
 	// with a glow around it, and a shaft of its light comes down under it.

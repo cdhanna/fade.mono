@@ -1,0 +1,408 @@
+remstart
+    THE TESTS OF THE TRIP TO SPACE. see fish_headers_space.
+remend
+
+` every room that the generator made can be won: its answer, replayed with the game's own rules, gets every one of
+` ours out of the hole, and each step of it moves something
+test space_rooms_can_all_be_solved from fishBoard
+    assert SPACE_ROOM_N > 0, "there are rooms"
+    for tSrR = 0 to SPACE_ROOM_N - 1
+        SPACE_TAKE_N = 0
+        spaceLay(tSrR)
+        tSrOurs = 0
+        for tSrP = 0 to SPACE_PIECES - 1
+            if SPACE_P_TYPE(tSrP) = 3 then tSrOurs = tSrOurs + 1
+        next
+        assert tSrOurs = SPACE_ROOM_SEATS(tSrR), "the room has as many of ours as it has seats"
+        tSrBad = 0
+        for tSrK = 0 to SPACE_ROOM_BEST(tSrR) - 1
+            tSrWord = SPACE_ROOM_SOL(tSrR * 20 + tSrK / 3)
+            tSrShift = tSrK mod 3
+            if tSrShift = 1 then tSrWord = tSrWord / 256
+            if tSrShift = 2 then tSrWord = tSrWord / 65536
+            tSrStep = tSrWord mod 256
+            tSrCell = tSrStep / 4
+            tSrWay = tSrStep mod 4
+            tSrAt = spacePieceAt(tSrCell mod 7, tSrCell / 7)
+            if tSrAt < 0
+                tSrBad = tSrBad + 1
+            else
+                tSrMoved = spacePushNow(tSrAt, tSrWay)
+                if tSrMoved = 0 then tSrBad = tSrBad + 1
+            endif
+        next
+        assert tSrBad = 0, "every step of the answer pushes a piece that is there, and it moves"
+        tSrLeft = 0
+        for tSrP = 0 to SPACE_PIECES - 1
+            if SPACE_P_TYPE(tSrP) = 3 and SPACE_P_GONE(tSrP) = 0 then tSrLeft = tSrLeft + 1
+        next
+        assert tSrLeft = 0, "and every one of ours is out"
+    next
+    end
+endtest
+
+` ZERO GRAVITY: a push drifts until it bumps into something, and only ours go out of the hole
+test space_pushes_drift_until_they_bump from fishBoard
+    SPACE_TAKE_N = 0
+    spaceLay(0)
+    for tSdC = 0 to 48
+        SPACE_ROCK(tSdC) = 0
+    next
+    SPACE_EXIT = 3
+    SPACE_PIECES = 2
+    SPACE_P_TYPE(0) = 3
+    SPACE_P_X(0) = 3
+    SPACE_P_Y(0) = 6
+    SPACE_P_GONE(0) = 0
+    SPACE_P_TYPE(1) = 2
+    SPACE_P_X(1) = 3
+    SPACE_P_Y(1) = 2
+    SPACE_P_GONE(1) = 0
+
+    tSdMoved = spacePushNow(0, 0)
+    assert SPACE_P_Y(0) = 3, "ours drifts up and stops under the alien"
+    tSdMoved = spacePushNow(1, 0)
+    assert SPACE_P_Y(1) = 0, "the alien drifts up to the wall"
+    assert SPACE_P_GONE(1) = 0, "and does not go out of the hole, though it is under it"
+    tSdMoved = spacePushNow(1, 0)
+    assert tSdMoved = 0, "pushed up again, it does not move"
+    tSdMoved = spacePushNow(1, 1)
+    assert SPACE_P_X(1) = 6, "pushed right, it drifts all the way across"
+    tSdMoved = spacePushNow(0, 3)
+    assert SPACE_P_X(0) = 0, "ours, pushed left, drifts to the wall"
+    tSdMoved = spacePushNow(0, 1)
+    assert SPACE_P_X(0) = 6, "and right, all the way back across, as nothing is in its row"
+    SPACE_P_X(0) = 3
+    tSdMoved = spacePushNow(0, 0)
+    assert SPACE_P_GONE(0) = 1, "under the hole with nothing over it, ours goes out"
+    end
+endtest
+
+` THE ROCKET comes with five bubbles, and goes with fewer, while the trip has never been taken
+test space_rocket_comes_with_five_bubbles from fishBoard
+    SPACE_HOLD_TRIP = 1
+    SPACE_TRIPPED = 0
+    bubbledReset()
+    BUBBLED_AT(testIndex(0, 0)) = 1
+    BUBBLED_AT(testIndex(2, 0)) = 1
+    BUBBLED_AT(testIndex(4, 0)) = 1
+    BUBBLED_AT(testIndex(0, 2)) = 1
+    runto _loop
+    runto _loop
+    assert SPACE_SLOT_ON = 0, "four is not enough"
+    BUBBLED_AT(testIndex(2, 2)) = 1
+    runto _loop
+    runto _loop
+    assert SPACE_BUBBLES = 5, "five bubbles"
+    assert SPACE_SLOT_ON = 1, "the rocket is there"
+    assert SPACE_SLOT_READY = 1, "and it can go"
+
+    ` the cursor steps out onto it from the top right cell, and a swap left does nothing out there
+    testCursor(CELL_COLUMN_COUNT - 1, 0)
+    testQueueMove(1, 0, 0, -1)
+    runto _loop
+    runto _loop
+    assert SPACE_OUT = 1, "the cursor is out on the rocket"
+    testQueueMove(-1, 0, 1, -1)
+    runto _loop
+    runto _loop
+    assert SPACE_ACCEPT_MS < 0, "a swap left does not launch it"
+    assert SPACE_OUT = 1, "and the cursor is still out on it"
+
+    ` THE SHIFT UP: a swap up shifts it onto the mark over it, and that launches it
+    testQueueMove(0, -1, 1, -1)
+    runto _loop
+    runto _loop
+    assert SPACE_ACCEPT_MS >= 0, "it is shifting up"
+    tSrkI = 0
+    while SPACE_LAUNCH_DUE = 0 and tSrkI < 200
+        runto _loop
+        tSrkI = tSrkI + 1
+    endwhile
+    assert SPACE_LAUNCH_DUE = 1, "once it is up on the mark, it is launched"
+    assert SPACE_OUT = 0, "and the cursor is back in"
+    SPACE_LAUNCH_DUE = 0
+
+    ` and with the trip never taken, it goes away when a bubble does
+    BUBBLED_AT(testIndex(2, 2)) = 0
+    runto _loop
+    runto _loop
+    assert SPACE_SLOT_ON = 0, "gone again"
+    SPACE_TRIPPED = 1
+    runto _loop
+    assert SPACE_SLOT_ON = 1, "but once the trip has been taken, it is always there"
+    assert SPACE_SLOT_READY = 0, "faint, with too few bubbles"
+    SPACE_TRIPPED = 0
+    SPACE_HOLD_TRIP = 0
+    end
+endtest
+
+` RETURN TO EARTH: the ones that come back blow up what is around them, and the ones that escaped just go
+test space_meteors_blow_up_what_is_around_them from fishBoard
+    SPACE_HOLD_TRIP = 1
+    bubbledReset()
+    spaceDebugOut(0)
+    SCORE_BAR.endVal = 100000000
+    BUBBLED_AT(testIndex(1, 1)) = 1
+    BUBBLED_AT(testIndex(5, 1)) = 1
+    BUBBLED_AT(testIndex(1, 5)) = 1
+    BUBBLED_AT(testIndex(5, 5)) = 1
+    BUBBLED_AT(testIndex(3, 7)) = 1
+    tSmOk = spaceBegin()
+    assert tSmOk = 1, "the trip starts"
+    assert SPACE_TAKE_N = 5, "all five go up"
+    assert BUBBLED_AT(testIndex(1, 1)) = 0, "their bubbles go up with them"
+
+    ` the one from (1, 1) escapes; the rest come back
+    tSmGone = -1
+    for tSmP = 0 to SPACE_PIECES - 1
+        if SPACE_P_CELL(tSmP) = testIndex(1, 1) then tSmGone = tSmP
+    next
+    assert tSmGone >= 0, "it was one of them"
+    spaceEscape(tSmGone)
+    tSmN = 0
+    for tSmP = 0 to SPACE_PIECES - 1
+        if SPACE_P_TYPE(tSmP) = 3
+            if SPACE_P_GONE(tSmP)
+                CELLS(SPACE_P_CELL(tSmP)).comboForce = FORCE_BUNCH
+            else
+                tSmN = tSmN + 1
+                spaceMeteorLands(tSmP, tSmN)
+            endif
+        endif
+    next
+    spaceHideAll()
+    assert tSmN = 4, "four come back"
+    assert BUBBLED_AT(testIndex(5, 5)) = 1, "back in their bubbles"
+    assert CELLS(testIndex(6, 6)).comboForce >= FORCE_METEOR, "the fish around one is part of its blast"
+    assert CELLS(testIndex(7, 7)).comboForce = 0, "but not two away"
+
+    REQUEST_COMBO_CHECK = 1
+    runto _combos_judged
+    assert testPops(5, 5) = 1, "the meteor pops"
+    assert testPops(4, 4) = 1, "and so do the fish around it"
+    assert testPops(6, 6) = 1, "on every side"
+    assert testPops(7, 7) = 0, "but not further out"
+    spaceDebugOut(0)
+    SPACE_HOLD_TRIP = 0
+    end
+endtest
+
+` MARS: the seventh kind escaping brings the ending, and one that had escaped before counts for nothing new
+test space_the_seventh_kind_brings_mars from fishBoard
+    spaceDebugOut(6)
+    MARS_ENDING_DUE = 0
+    MARS_HOLD = 0
+    SPACE_TAKE_N = 0
+    spaceLay(0)
+    SPACE_P_TYPE(0) = 3
+    SPACE_P_KIND(0) = 3
+    spaceEscape(0)
+    assert SPACE_OUT_N = 6, "a kind that is out already is not counted again"
+    assert MARS_ENDING_DUE = 0, "so no Mars"
+    SPACE_P_TYPE(1) = 3
+    SPACE_P_KIND(1) = 7
+    SPACE_P_GONE(1) = 0
+    spaceEscape(1)
+    assert SPACE_OUT_N = 7, "the seventh kind is out"
+    assert SPACE_ESCAPED(7) = 1, "and kept"
+    assert MARS_ENDING_DUE = 1, "Mars is on its way"
+    MARS_ENDING_DUE = 0
+    spaceDebugOut(0)
+    end
+endtest
+
+
+
+
+` A CLEAN SLATE: a new game has no rocket and no bar of Mars, and the saved game keeps them for Resume
+test space_a_new_game_is_a_clean_slate from fishBoard
+    ` the saved game, mocked into the undo tests' copy of the preferences (UNDO_TEST_VAL, fish_headers_undo)
+    mock get pref(tCsIndex, tCsElse)
+    endmock spaceTestPrefAt(tCsIndex, tCsElse)
+    mock set pref(tCsSetIndex, tCsSetValue)
+        spaceTestPrefSet(tCsSetIndex, tCsSetValue)
+    endmock
+    for tCsI = SPACE_SAVE_PREF to SPACE_SAVE_PREF + SPACE_KINDS
+        UNDO_TEST_HAS(tCsI) = 0
+    next
+    spaceDebugOut(3)
+    SPACE_TRIPPED = 1
+    spaceSave()
+    spaceReset()
+    assert SPACE_TRIPPED = 0, "a new game has not taken the trip"
+    assert SPACE_OUT_N = 0, "and no kind has escaped in it"
+    assert SPACE_ESCAPED(2) = 0, "none at all"
+    ` (before any frame: the autosave of a frame would write the new game over the saved one)
+    spaceLoad()
+    assert SPACE_TRIPPED = 1, "the saved game brings the trip back"
+    assert SPACE_OUT_N = 3, "and the kinds that escaped in it"
+    assert SPACE_ESCAPED(3) = 1, "the same ones"
+    spaceReset()
+    runto _loop
+    runto _loop
+    assert SPACE_SLOT_ON = 0, "a new game has no rocket"
+    end
+endtest
+
+function spaceTestPrefAt(stpaIndex, stpaElse)
+    stpaValue = stpaElse
+    if stpaIndex >= 0 and stpaIndex < UNDO_TEST_PREF_MAX
+        if UNDO_TEST_HAS(stpaIndex) then stpaValue = UNDO_TEST_VAL(stpaIndex)
+    endif
+endfunction stpaValue
+
+function spaceTestPrefSet(stpsIndex, stpsValue)
+    if stpsIndex >= 0 and stpsIndex < UNDO_TEST_PREF_MAX
+        UNDO_TEST_VAL(stpsIndex) = stpsValue
+        UNDO_TEST_HAS(stpsIndex) = 1
+    endif
+endfunction
+
+` UNDO AND REDO in space: an undo takes the last push back, even one that is still drifting, and a redo puts it back
+test space_undo_and_redo_take_pushes_back from fishBoard
+    SPACE_TAKE_N = 0
+    spaceLay(0)
+    tSuP = -1
+    tSuWay = -1
+    for tSuI = 0 to SPACE_PIECES - 1
+        for tSuW = 0 to 3
+            if tSuP < 0 and SPACE_P_GONE(tSuI) = 0
+                spaceSlide(tSuI, tSuW)
+                if SPACE_SLIDE_N > 0 and SPACE_SLIDE_OUT = 0
+                    tSuP = tSuI
+                    tSuWay = tSuW
+                endif
+            endif
+        next
+    next
+    assert tSuP >= 0, "something can be pushed"
+    tSuX = SPACE_P_X(tSuP)
+    tSuY = SPACE_P_Y(tSuP)
+    spacePush(tSuP, tSuWay)
+    tSuToX = SPACE_P_X(tSuP)
+    tSuToY = SPACE_P_Y(tSuP)
+    assert SPACE_HIST_N = 1, "the push is kept"
+    ` undo while it is still drifting
+    SPACE_MOVING = -1
+    spaceReplay(SPACE_HIST_N - 1)
+    assert SPACE_P_X(tSuP) = tSuX and SPACE_P_Y(tSuP) = tSuY, "an undo puts it back where it was"
+    assert SPACE_HIST_TOP = 1, "and it can be put back again"
+    spaceReplay(SPACE_HIST_N + 1)
+    assert SPACE_P_X(tSuP) = tSuToX and SPACE_P_Y(tSuP) = tSuToY, "a redo pushes it again"
+    spaceReplay(0)
+    spacePush(tSuP, tSuWay)
+    SPACE_MOVING = -1
+    assert SPACE_HIST_TOP = SPACE_HIST_N, "a new push forgets what could be put back"
+    end
+endtest
+
+
+` RETURN TO EARTH with every one of ours out: their cells pop, for points, and fill again, and the board goes on
+` (Chris: "the board had gaps where the bubble fish were, and they didn't go away, and no move I did caused a match")
+test space_cells_of_the_escaped_fill_again from fishBoard
+    SPACE_HOLD_TRIP = 1
+    bubbledReset()
+    spaceDebugOut(0)
+    SCORE_BAR.endVal = 100000000
+    BUBBLED_AT(testIndex(1, 1)) = 1
+    BUBBLED_AT(testIndex(5, 1)) = 1
+    BUBBLED_AT(testIndex(1, 5)) = 1
+    BUBBLED_AT(testIndex(5, 5)) = 1
+    BUBBLED_AT(testIndex(3, 7)) = 1
+    tSeOk = spaceBegin()
+    assert tSeOk = 1, "the trip starts"
+    for tSeP = 0 to SPACE_PIECES - 1
+        if SPACE_P_TYPE(tSeP) = 3
+            spaceEscape(tSeP)
+        endif
+    next
+    assert SPACE_OUT_N >= 1, "they escaped"
+    SPACE_BUNCHED = 0
+    tSeDone = spaceMeteorFrame(0)
+    tSeDone = spaceMeteorFrame(1000)
+    assert tSeDone = 1, "nothing comes back down, so it is over at once"
+    assert REQUEST_COMBO_CHECK = 1, "and the board is asked to pop what was let go"
+    runto _combos_judged
+    assert testPops(1, 1) = 1, "the cell of one that escaped pops"
+    assert testPops(5, 5) = 1, "and every one of them"
+    tSeI = 0
+    while tSeI < 30
+        runto _loop
+        tSeI = tSeI + 1
+    endwhile
+    assert REQUEST_COMBO_CHECK = 0, "the board has settled"
+    tSeEmpty = 0
+    for tSeC = 0 to CELL_COUNT - 1
+        if CELLS(tSeC).value <= 0 then tSeEmpty = tSeEmpty + 1
+    next
+    assert tSeEmpty = 0, "and every cell has a fish in it"
+    spaceDebugOut(0)
+    SPACE_HOLD_TRIP = 0
+    end
+endtest
+
+
+
+
+` THE ROOMS ARE DEALT: every room turned around, left for right, can be won by its answer turned around too
+test space_rooms_turned_around_can_all_be_solved from fishBoard
+    for tStR = 0 to SPACE_ROOM_N - 1
+        SPACE_TAKE_N = 0
+        SPACE_MIRROR = 1
+        spaceLay(tStR)
+        tStBad = 0
+        for tStK = 0 to SPACE_ROOM_BEST(tStR) - 1
+            tStStep = spaceAnswerAt(tStR, tStK)
+            tStCell = tStStep / 4
+            tStAt = spacePieceAt(tStCell mod 7, tStCell / 7)
+            if tStAt < 0
+                tStBad = tStBad + 1
+            else
+                tStMoved = spacePushNow(tStAt, tStStep mod 4)
+                if tStMoved = 0 then tStBad = tStBad + 1
+            endif
+        next
+        assert tStBad = 0, "every step of the turned answer moves a piece that is there"
+        tStLeft = 0
+        for tStP = 0 to SPACE_PIECES - 1
+            if SPACE_P_TYPE(tStP) = 3 and SPACE_P_GONE(tStP) = 0 then tStLeft = tStLeft + 1
+        next
+        assert tStLeft = 0, "and every one of ours is out"
+    next
+    SPACE_MIRROR = 0
+    end
+endtest
+
+` THE CLOCKS: each of ours has time for the room's answer and some to spare, every push takes one off, and one whose
+` clock runs out re-enters, and is gone from the room for good
+test space_clocks_run_down_and_fish_re_enter from fishBoard
+    SPACE_TAKE_N = 0
+    SPACE_MIRROR = 0
+    spaceLay(0)
+    tScP = -1
+    for tScI = 0 to SPACE_PIECES - 1
+        if SPACE_P_TYPE(tScI) = 3 and tScP < 0 then tScP = tScI
+    next
+    assert tScP >= 0, "one of ours"
+    assert SPACE_P_ESC(tScP) >= 1, "it gets out in the answer"
+    tScClock = spaceClock(tScP)
+    tScSpare = SPACE_CLOCK_SPARE_1
+    if SPACE_ROOM_TIER(SPACE_ROOM) = 2 then tScSpare = SPACE_CLOCK_SPARE_2
+    if SPACE_ROOM_TIER(SPACE_ROOM) = 3 then tScSpare = SPACE_CLOCK_SPARE_3
+    assert tScClock = SPACE_P_ESC(tScP) + tScSpare, "its clock is when it gets out, and some to spare for its tier"
+    ` pushes, one after another, until its clock is out
+    SPACE_HIST_N = tScClock - 1
+    spaceReentryCheck()
+    assert SPACE_P_GONE(tScP) = 0, "one push before the end, it is still here"
+    SPACE_HIST_N = tScClock
+    spaceReentryCheck()
+    assert SPACE_P_GONE(tScP) = 2, "at the end, it re-enters"
+    assert SPACE_HIST_N = 0, "and that is a wall, like an escape"
+    tScLeft = spaceClock(tScP)
+    assert tScLeft = 0, "and its clock stays run out"
+    end
+endtest
+
+
+

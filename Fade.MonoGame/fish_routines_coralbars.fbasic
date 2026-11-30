@@ -18,7 +18,7 @@ remend
 
 setup_coral_bars:
 
-    for barSetupI = 0 to 2
+    for barSetupI = 0 to 3
         barSetupId = 0
         reserve sprite id(barSetupId)
         sprite barSetupId, 0, 0, TEX_PIXEL
@@ -38,6 +38,7 @@ setup_coral_bars:
     color sprite CORAL_BAR_BACKS(0), rgb(32, 64, 128, 128)
     color sprite CORAL_BAR_BACKS(1), rgb(22, 52, 30, 170)
     color sprite CORAL_BAR_BACKS(2), rgb(60, 52, 24, 170)
+    color sprite CORAL_BAR_BACKS(3), rgb(70, 30, 22, 170) `Mars. see fish_headers_space.
 
     ` the slime, and the tentacles, of the bar of the ancient one. a tentacle is a few pixels, one on top of the other.
     for barSetupI = 0 to CORAL_BAR_DRIP_COUNT - 1
@@ -81,6 +82,8 @@ function coralBarFill(barWhich)
 
     ` bar 2 is the trident: a fifth at a time. see THE BAR in fish_headers_neptune.
     if barWhich = 2 then barFill = (TRIDENT_PARTS * 1000) / TRIDENT_PART_COUNT
+    ` bar 3 is Mars: a seventh for every main kind that has escaped to space. see fish_headers_space.
+    if barWhich = 3 then barFill = (SPACE_OUT_N * 1000) / SPACE_KINDS
     if barFill > 1000 then barFill = 1000
     if barFill < 0 then barFill = 0
 endfunction barFill
@@ -90,9 +93,14 @@ endfunction barFill
 function coralStepBars()
     barNow = game ms()
 
-    ` THE STACK, in fish_headers: they sit under the bar of the multiplier, one under the other, only the ones that show
+    ` THE STACK, in fish_headers: they sit under the bar of the multiplier, one under the other, only the ones that show,
+    ` each with what goes with it right under it: the songs under the bars of the coral, the album of what has escaped
+    ` under the bar of Mars, and the diver's album at the end
     barTop = MULT_POS.y + ENDING_STACK_DY
-    barSlot = 0
+    barAt = barTop
+    barSongRows = (CORAL_USED_COUNT + CORAL_RUNE_COLUMNS - 1) / CORAL_RUNE_COLUMNS
+    barCoralTop = -1
+    barCoralEnd = -1
 
     ` bubbles come off of a full bar every so often
     barFizzNow = 0
@@ -103,13 +111,29 @@ function coralStepBars()
 
     barSlimeWide = 0
     barSlimeY = 0
-    for barI = 0 to 2
+    for barI = 0 to 3
+        ` the songs go right under the bars of the coral, whatever comes after them
+        if barI = 2
+            barSongsAt = barAt + 2
+            if barSongsAt <> CORAL_RUNE_Y
+                CORAL_RUNE_Y = barSongsAt
+                ` and the songs that are drawn move with it. they are only laid out when one is cast, so without this they
+                ` stayed where the stack had left them (Chris, 2026-11-19: "the songs don't line up anymore")
+                coralRunesRefresh()
+            endif
+            if barSongRows > 0 then barAt = CORAL_RUNE_Y + barSongRows * CORAL_RUNE_HEIGHT + 5 `the spot of the songs ends 2 under them, and the next bar's spot starts 3 over it
+        endif
+
         barOn = 0
         if barI = 0 and CORAL_COUNT > 0 then barOn = 1
         if barI = 1 and CORAL_SICK_COUNT > 0 then barOn = 1
         if barI = 2 and TRIDENT_PARTS > 0 then barOn = 1
+        if barI = 3 and SPACE_OUT_N > 0 then barOn = 1
         if LESSON_ON then barOn = 0 `Ava's coral is for learning the song. no ending comes of it, so no bar.
 
+        if barOn = 0 and barI = 3
+            spaceAlbumDraw(-1, 0) `Mars is an album now. see THE ALBUM in fish_routines_space.
+        endif
         if barOn = 0
             CORAL_BAR_AT(barI) = -1
             hide sprite CORAL_BAR_BACKS(barI)
@@ -126,9 +150,23 @@ function coralStepBars()
         if abs(barWant# - barShown#) < .005 then barShown# = barWant#
         CORAL_BAR_SHOWN#(barI) = barShown#
 
-        barY = barTop + barSlot * CORAL_BAR_STEP
+        barY = barAt
         CORAL_BAR_AT(barI) = barY
-        barSlot = barSlot + 1
+        barAt = barAt + CORAL_BAR_STEP
+        if barI < 2
+            if barCoralTop < 0 then barCoralTop = barY
+            barCoralEnd = barY + 4
+        endif
+
+        ` Mars has its bar, and under it a row of the kinds, like the diver's album, which takes a place of its own.
+        ` see THE ALBUM in fish_routines_space.
+        if barI = 3
+            barMarsDue = 0
+            if MARS_ENDING_DUE then barMarsDue = 1
+            if CORAL_ENDING_DUE = CORAL_ENDING_MARS then barMarsDue = 1
+            spaceAlbumDraw(barY + 6, barMarsDue)
+            barAt = barAt + CORAL_BAR_STEP
+        endif
         barWide = (CORAL_BAR_WIDTH - 2) * barShown#
         position sprite CORAL_BAR_BACKS(barI), CORAL_BAR_X, barY
         show sprite CORAL_BAR_BACKS(barI)
@@ -139,15 +177,21 @@ function coralStepBars()
         barTint = rgb(255, 150, 150, 225)
         if barI = 1 then barTint = rgb(120, 190, 70, 225)
         if barI = 2 then barTint = rgb(255, 222, 130, 235)
+        if barI = 3 then barTint = rgb(240, 110, 80, 235)
 
         ` a bar that is full, with its ending on the way, fizzes. see CORAL_ENDING_DUE in fish_headers.
         ` the ending of the bar of the trident is the god's.
         barDue = 0
         if barI < 2
             if CORAL_ENDING_DUE = barI + 1 then barDue = 1
-        else
+        endif
+        if barI = 2
             if NEPTUNE_ENDING_DUE then barDue = 1
             if CORAL_ENDING_DUE = CORAL_ENDING_NEPTUNE then barDue = 1
+        endif
+        if barI = 3
+            if MARS_ENDING_DUE then barDue = 1
+            if CORAL_ENDING_DUE = CORAL_ENDING_MARS then barDue = 1
         endif
         if barDue
             if (barNow / 60) mod 2 = 0 then barTint = rgb(255, 255, 255, 255)
@@ -193,18 +237,30 @@ function coralStepBars()
             endif
         next
     next
-    ` the end of THE STACK: the diver's album goes there, and the songs come after it if it would reach them
-    ENDING_STACK_END = barTop + barSlot * CORAL_BAR_STEP
-    barSongsAt = ENDING_STACK_END + 2
-    if DIVER_SEEN then barSongsAt = barSongsAt + DIVER_STACK_TALL
-    if barSongsAt < CORAL_RUNE_Y_HOME then barSongsAt = CORAL_RUNE_Y_HOME
-    if barSongsAt <> CORAL_RUNE_Y
-        CORAL_RUNE_Y = barSongsAt
-        barSongsBlob = INFOS(INFO_INDEX_SONGS)
-        barSongsBlob.topLeft.y = CORAL_RUNE_Y - 4
+    ` the end of THE STACK: the diver's album goes there
+    ENDING_STACK_END = barAt
+
+    ` the spot that info mode has for the songs takes in the bars of the coral over them, so that the two are
+    ` explained together (Chris, 2026-11-28)
+    barSongsBlob = INFOS(INFO_INDEX_SONGS)
+    barSongsLeft = CORAL_RUNE_X - 4
+    barSongsWide = CORAL_RUNE_COLUMNS * CORAL_RUNE_WIDTH + 8
+    barSongsTop = CORAL_RUNE_Y - 4
+    barSongsRowsTall = barSongRows
+    if barSongsRowsTall < 1 then barSongsRowsTall = 1
+    barSongsBottom = CORAL_RUNE_Y + barSongsRowsTall * CORAL_RUNE_HEIGHT + 2
+    if barCoralTop >= 0
+        barSongsLeft = CORAL_BAR_X - 4
+        barSongsWide = CORAL_BAR_WIDTH + 8
+        barSongsTop = barCoralTop - 3
+        if barSongRows = 0 then barSongsBottom = barCoralEnd + 2
+    endif
+    barSongsTall = barSongsBottom - barSongsTop
+    if barSongsBlob.topLeft.y <> barSongsTop or barSongsBlob.topLeft.x <> barSongsLeft or barSongsBlob.size.x <> barSongsWide or barSongsBlob.size.y <> barSongsTall
+        barSongsBlob.topLeft.x = barSongsLeft
+        barSongsBlob.topLeft.y = barSongsTop
+        barSongsBlob.size.x = barSongsWide
+        barSongsBlob.size.y = barSongsTall
         INFOS(INFO_INDEX_SONGS) = barSongsBlob
-        ` and the songs that are drawn move with it. they are only laid out when one is cast, so without this they
-        ` stayed where the stack had left them (Chris, 2026-11-19: "the songs don't line up anymore")
-        coralRunesRefresh()
     endif
 endfunction

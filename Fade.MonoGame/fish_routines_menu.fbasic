@@ -250,6 +250,23 @@ setup_menu:
         ready = 1
     }
 
+    ` the page of the end of the Steam demo, and the page of THE REVIEW. see fish_headers_steamdemo.
+    MENU_ITEMS(MENU_ITEM_DEMO_STORE) = {
+        ready = 1
+    }
+    MENU_ITEMS(MENU_ITEM_DEMO_WISHLIST) = {
+        ready = 1
+    }
+    MENU_ITEMS(MENU_ITEM_DEMO_DONE) = {
+        ready = 1
+    }
+    MENU_ITEMS(MENU_ITEM_REVIEW_GO) = {
+        ready = 1
+    }
+    MENU_ITEMS(MENU_ITEM_REVIEW_LATER) = {
+        ready = 1
+    }
+
     ` the strings of the game, in the language the player picked, or else in Steam's or the computer's.
     ` the names and descriptions of the lines come from them. see loadMenuStrings.
     load strings "Fish/Lang"
@@ -599,6 +616,8 @@ frame_menu:
             ` there is no game to go back to once it is over
             if MENU_PAGE = MENU_PAGE_GAME_OVER then menuPicked = -1
             if MENU_PAGE = MENU_PAGE_DEMO_OVER then menuPicked = -1
+            ` and on the page of THE REVIEW it is "Not now"
+            if MENU_PAGE = MENU_PAGE_REVIEW then menuPicked = MENU_ITEM_REVIEW_LATER
         endif
     endif
 
@@ -799,6 +818,18 @@ menu_pick:
         endcase
         case MENU_ITEM_DEMO_DONE
             gosub menu_quit_to_title
+        endcase
+        case MENU_ITEM_DEMO_WISHLIST
+            steamDemoWishlist()
+        endcase
+
+        ` the page of THE REVIEW, after the first game that was won. review_ask runs it, until a line takes it
+        ` away. see fish_headers_steamdemo.
+        case MENU_ITEM_REVIEW_GO
+            reviewGo()
+        endcase
+        case MENU_ITEM_REVIEW_LATER
+            REVIEW_ASK_UP = 0
         endcase
 
         case MENU_ITEM_QUIT
@@ -1069,6 +1100,9 @@ handle_game_end:
     if CORAL_ENDING = CORAL_ENDING_NEPTUNE
         MENU_ITEMS(MENU_ITEM_OVER_DONE).desc$ = loc$("menu.over.done.favor", "moves", CURRENT_MOVE_COUNT)
     endif
+    if CORAL_ENDING = CORAL_ENDING_MARS
+        MENU_ITEMS(MENU_ITEM_OVER_DONE).desc$ = loc$("menu.over.done.mars", "moves", CURRENT_MOVE_COUNT)
+    endif
     setMenuPage(MENU_PAGE_GAME_OVER)
     selectMenuItem(0, 0)
 
@@ -1090,6 +1124,9 @@ handle_game_end:
     ` the player is asked for their initials, and shown the table of high scores. that takes the place
     ` of the list of the menu, and it fades the menu in. see fish_routines_highscores.
     gosub highscore_game_end
+
+    ` the first game that was won asks for a review on Steam, once, before it goes on. see THE REVIEW in fish_headers_steamdemo.
+    gosub review_ask
 
     ` a game that ended with one of the two endings of the hidden game is over for good. it is back to
     ` the title. the high scores fade out before they are put away.
@@ -1549,6 +1586,9 @@ frame_menu_render:
     updateBubbles()
     updateMusic()
 
+    ` the fish of the trip to space, on their way up past the boat, or back down. see THE WAY UP in fish_headers_space.
+    spaceTransitStep()
+
     ` the sound of the highlight moving
     set sfx volume SFX_SWAP, tweenVal(SWAP_TWEEN_SFX)
 
@@ -1684,6 +1724,7 @@ reset_game:
     schoolReset() `which way the fish face. see fish_headers_school.
     rainbowFishReset() `the rainbow fish. see fish_headers_rainbow.
     bubbledReset() `the bubbled fish. see fish_headers_bubbled.
+    spaceReset() `the trip to space. see fish_headers_space.
 
     ` any score that was still floating up off of the fish
     scoreTextsClear()
@@ -1799,6 +1840,22 @@ function setMenuPage(page)
         MENU_WIDTH = 220
     endif
 
+    ` the page that asks for a review, once, after the first game that was won. the demo's is built a line at a
+    ` time, further down. see THE REVIEW in fish_headers_steamdemo.
+    if page = MENU_PAGE_REVIEW
+        title$ = loc$("menu.title.review")
+        titleSize = 28
+        hint$ = loc$("menu.hint.main")
+        first = MENU_ITEM_REVIEW_GO
+        last = MENU_ITEM_REVIEW_LATER
+        if STEAM_DEMO
+            title$ = loc$("menu.title.review.demo")
+            first = MENU_ITEM_COUNT
+            last = -1
+        endif
+        MENU_WIDTH = 220
+    endif
+
     if page = MENU_PAGE_PAUSE
         title$ = loc$("menu.title.paused")
         titleSize = 36
@@ -1873,6 +1930,10 @@ function setMenuPage(page)
         if i = MENU_ITEM_OVER_CONTINUE
             if page = MENU_PAGE_GAME_OVER then skip
         endif
+        ` and the page of the end of the demo has "Wishlist" right under "See on Steam", further down
+        if i = MENU_ITEM_DEMO_WISHLIST
+            if page = MENU_PAGE_DEMO_OVER then skip
+        endif
 
         ` the reef, the monster, the photos and the temple of the main menu are on the page of mementos,
         ` and the options page has one line for that page. see MEMENTOS in fish_headers.
@@ -1904,6 +1965,15 @@ function setMenuPage(page)
             MENU_PAGE_ITEMS(MENU_PAGE_LENGTH) = i
             MENU_PAGE_LENGTH = MENU_PAGE_LENGTH + 1
             showMenuItemText(i)
+
+            ` the page of the end of the demo has "Wishlist" right under "See on Steam"
+            if page = MENU_PAGE_DEMO_OVER
+                if i = MENU_ITEM_DEMO_STORE
+                    MENU_PAGE_ITEMS(MENU_PAGE_LENGTH) = MENU_ITEM_DEMO_WISHLIST
+                    MENU_PAGE_LENGTH = MENU_PAGE_LENGTH + 1
+                    showMenuItemText(MENU_ITEM_DEMO_WISHLIST)
+                endif
+            endif
 
             if page = MENU_PAGE_NEW_GAME
                 if i = MENU_ITEM_GAME_INTRO
@@ -1995,6 +2065,21 @@ function setMenuPage(page)
         MENU_PAGE_ITEMS(MENU_PAGE_LENGTH) = MENU_ITEM_ENDINGS_BACK
         MENU_PAGE_LENGTH = MENU_PAGE_LENGTH + 1
         showMenuItemText(MENU_ITEM_ENDINGS_BACK)
+    endif
+
+    ` the demo's page of THE REVIEW: the store page, the wishlist, and "Done"
+    if page = MENU_PAGE_REVIEW
+        if STEAM_DEMO
+            MENU_PAGE_ITEMS(MENU_PAGE_LENGTH) = MENU_ITEM_DEMO_STORE
+            MENU_PAGE_LENGTH = MENU_PAGE_LENGTH + 1
+            showMenuItemText(MENU_ITEM_DEMO_STORE)
+            MENU_PAGE_ITEMS(MENU_PAGE_LENGTH) = MENU_ITEM_DEMO_WISHLIST
+            MENU_PAGE_LENGTH = MENU_PAGE_LENGTH + 1
+            showMenuItemText(MENU_ITEM_DEMO_WISHLIST)
+            MENU_PAGE_ITEMS(MENU_PAGE_LENGTH) = MENU_ITEM_REVIEW_LATER
+            MENU_PAGE_LENGTH = MENU_PAGE_LENGTH + 1
+            showMenuItemText(MENU_ITEM_REVIEW_LATER)
+        endif
     endif
 
     ` the page of accessibility: the water motion, the pop speed, the demo mode, and "Back"
@@ -2515,6 +2600,12 @@ function loadMenuStrings()
     MENU_ITEMS(MENU_ITEM_DEMO_STORE).desc$ = loc$("menu.demo.store.desc")
     MENU_ITEMS(MENU_ITEM_DEMO_DONE).name$ = loc$("menu.over.done")
     MENU_ITEMS(MENU_ITEM_DEMO_DONE).desc$ = loc$("menu.demo.done.desc")
+    MENU_ITEMS(MENU_ITEM_DEMO_WISHLIST).name$ = loc$("menu.demo.wishlist")
+    MENU_ITEMS(MENU_ITEM_DEMO_WISHLIST).desc$ = loc$("menu.demo.wishlist.desc")
+    MENU_ITEMS(MENU_ITEM_REVIEW_GO).name$ = loc$("menu.review")
+    MENU_ITEMS(MENU_ITEM_REVIEW_GO).desc$ = loc$("menu.review.desc")
+    MENU_ITEMS(MENU_ITEM_REVIEW_LATER).name$ = loc$("menu.review.later")
+    MENU_ITEMS(MENU_ITEM_REVIEW_LATER).desc$ = loc$("menu.review.later.desc")
 endfunction
 
 

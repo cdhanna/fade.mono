@@ -1,0 +1,124 @@
+` THE JELLY SANDBOX (Chris, 2026-11-25: "a sandboxed scene we can use to just test out how they look without needing
+` to worry about all of the scoring and fish"). the sea, with no board and no hud, and THE COMBO JELLIES coming and
+` going in it (see fish_headers_party): it plays streaks of the combo label over and over, of 6, 12, 4, 8, 14 and 5
+` landings, a landing every 250 ms, so a jelly comes with each streak of 5 or more, goes rainbow with a streak of 10
+` or more, and fades a while after its streak. every landing is a pop on the board, whose wave pushes them (A POP
+` PUSHES THEM TOO). it never ends: close the window.
+`
+` it only runs when FISH_JELLY_SANDBOX is set. from Fade.MonoGame\bin\Debug\net8.0 (or a scratch build):
+`     $env:FISH_JELLY_SANDBOX = "1"; .\Fade.MonoGame.exe --filter-uid fade::jelly_sandbox
+` FISH_JELLY_ART picks the jellies: "haeckel" (THE HAECKEL JELLIES), "drawn" (JellyLanternEffect), or, left out,
+` THE REAL JELLIES (RealJellyEffect).
+` the shaders reload while it runs, so RealJellyEffect.fx can be changed and seen at once. it is muted, like every test.
+` FISH_JELLY_SHOTS, when it is set, saves a picture every FISH_JELLY_EVERY frames (10 when it is left out) into
+` jelly-shots beside the exe, which has to be there, and ends after that many pictures.
+` FISH_JELLY_BOARD=1 leaves the board and the hud there, to see them beside it.
+` FISH_JELLY_LEAN, in hundredths of a radian, holds every bell at that lean, still, to see how the tentacles hang.
+
+test jelly_sandbox from fishBoard
+    if val(env$("FISH_JELLY_SANDBOX")) = 0 then end
+    JELLY_SANDBOX = 1
+    tJsArt$ = env$("FISH_JELLY_ART")
+    LANTERN_ART = 2
+    if tJsArt$ = "haeckel" then LANTERN_ART = 1
+    if tJsArt$ = "drawn" then LANTERN_ART = 0
+    tJsShots = val(env$("FISH_JELLY_SHOTS"))
+    tJsEvery = val(env$("FISH_JELLY_EVERY"))
+    if tJsEvery < 1 then tJsEvery = 10
+    tJsShot = 0
+    tJsFrame = 0
+    tJsBoard = val(env$("FISH_JELLY_BOARD"))
+    tJsLeanOn = 0
+    if env$("FISH_JELLY_LEAN") <> "" then tJsLeanOn = 1
+    tJsLean# = val(env$("FISH_JELLY_LEAN"))
+    tJsLean# = tJsLean# / 100.0
+    if tJsBoard = 0 then HUD_KEEP# = 0
+    lanternsStart()
+
+    ` the streaks it plays, over and over
+    dim tJsStreaks(6)
+    tJsStreaks(0) = 6
+    tJsStreaks(1) = 12
+    tJsStreaks(2) = 4
+    tJsStreaks(3) = 8
+    tJsStreaks(4) = 14
+    tJsStreaks(5) = 5
+    tJsWhich = 0
+    tJsLeft = 0
+    tJsNextLand = 0
+    tJsNextStreak = game ms() + 600
+
+    while 1
+        tJsNow = game ms()
+        ` a streak starts, and its landings come
+        if tJsLeft = 0
+            if tJsNow >= tJsNextStreak
+                tJsLeft = tJsStreaks(tJsWhich mod 6)
+                tJsWhich = tJsWhich + 1
+                CL_STREAK = 0
+                tJsNextLand = tJsNow
+                tJsNextStreak = tJsNow + tJsLeft * 250 + 2600
+            endif
+        endif
+        if tJsLeft > 0
+            if tJsNow >= tJsNextLand
+                CL_STREAK = CL_STREAK + 1
+                CL_LAST_LAND_MS = tJsNow
+                ` and a pop somewhere on the board, which sends its wave through the water
+                tJsPopX = WORLD_WIDTH / 2 - 110 + rnd(220)
+                tJsPopY = WORLD_HEIGHT / 2 - 100 + rnd(200)
+                flockWave(tJsPopX, tJsPopY, 3 + rnd(4), 0)
+                tJsLeft = tJsLeft - 1
+                tJsNextLand = tJsNow + 250
+            endif
+        endif
+
+        ` no board, no cursor and no hud
+        if tJsBoard = 0
+            HUD_KEEP# = 0
+            HUD_KEEP_BAR# = 0
+            HUD_KEEP_MULT# = 0
+            HUD_KEEP_CARDS# = 0
+            HUD_KEEP_SONGS# = 0
+            applyHudFade()
+            for tJsI = 0 to CELL_COUNT - 1
+                set sprite alpha CELLS(tJsI).spriteId, 0
+            next
+            hide sprite SELECTION_SPRITE
+            ` the moves, the multiplier and the key hints are not faded by the hud's fade, so they are put away
+            hide text MOVE_COUNT_TEXT_ID
+            hide text MOVES_LABEL_TEXT_ID
+            hide text MULT_LABEL_TEXT_ID
+            hide text MULT_TEXT_ID
+            hide text MULT_X_TEXT_ID
+            for tJsH = 0 to 6
+                if HINT_PART_TEXTS(tJsH) > 0
+                    hide text HINT_PART_TEXTS(tJsH)
+                endif
+            next
+        endif
+        if tJsLeanOn
+            for tJsI = 0 to LANTERN_MAX - 1
+                LANTERN_LEAN#(tJsI) = tJsLean#
+                LANTERN_SPIN#(tJsI) = 0
+                LANTERN_VX#(tJsI) = 0
+                LANTERN_VY#(tJsI) = 0
+            next
+        endif
+        runto update_frame
+
+        tJsFrame = tJsFrame + 1
+        if tJsShots > 0
+            if tJsFrame mod tJsEvery = 0
+                tJsShot = tJsShot + 1
+                tJsName$ = str$(tJsShot)
+                if tJsShot < 10 then tJsName$ = "0" + tJsName$
+                if tJsShot < 100 then tJsName$ = "0" + tJsName$
+                if tJsShot < 1000 then tJsName$ = "0" + tJsName$
+                screenshot "jelly-shots/jelly_" + tJsName$
+                if tJsShot >= tJsShots then end
+            endif
+        endif
+    endwhile
+    end
+endtest

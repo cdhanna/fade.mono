@@ -1,0 +1,438 @@
+remstart
+    THE TRIP TO SPACE (Chris, 2026-11-26). a PROTOTYPE. the routines are in fish_routines_space, the rooms in
+    fish_data_spacerooms (made by Tools/space_rooms_gen.py), and the tests in fish_tests_space.
+
+    THE ROCKET. whenever the board has SPACE_NEED (5) or more fish in bubbles at once, a rocket comes up at the
+    top of the stack of quests, beside the top row of the board. once this game has taken the trip, the rocket
+    is always there for the rest of it, but faint, with how many bubbles it still wants, until there are five.
+    a new game is a clean slate (Chris, 2026-11-27): no rocket and no bar of Mars until it earns them. the cursor steps out onto it the way that it steps out onto a quest, and a swap left onto it, or
+    confirm, launches.
+
+    THE LAUNCH. every fish in a bubble lifts out of the board and zooms up, and the camera chases them (the main
+    output gets a camera, SPACE_CAM, which is only attached for the trip), up out of the sea and into space,
+    where the room is, SPACE_RISE above the board. the bubble keeps them alive up there.
+
+    THE ROOM. a puzzle of zero gravity traffic: a 7 by 7 room, with walls, and one way out, a hole in the top
+    wall over SPACE_EXIT. rocks never move. alien fish and our bubbled fish can be pushed: the cursor goes onto
+    one, and a swap pushes it, and it drifts until it bumps into something. one of ours that drifts up through
+    the hole has escaped. an alien never goes through. the bubbles do not pop up here when they touch: they
+    bonk. every room is proven to have a way to get every fish out, and is made to be hard. undo, start over
+    (back to the last escape) and RETURN TO EARTH are on the keys, at any time.
+
+    ESCAPING. a fish that escapes is gone from the game, and its kind is kept as escaped for the rest of the game
+    (SPACE_SAVE_PREF + kind, in the saved game). escaped kinds circle the room, in orbit, on every trip. a kind that has escaped before counts for
+    nothing new. from the first escape on, the stack of the endings' bars has a red one for Mars, in sevenths.
+
+    RETURN TO EARTH. the camera comes back down, and every fish that did not escape falls back into its cell
+    as a meteor, and blows up the fish around it (a forced group of 3 by 3, FORCE_METEOR + its number, with its
+    bubble, which bursts for its points). the ones that escaped fade out of their cells, worth nothing.
+
+    MARS. when the seventh of the main kinds has escaped, the fish in orbit come together into one bubble, which
+    drifts off toward Mars. the camera follows it in, down to water on Mars, they land, and "You colonized
+    Mars!". it is an ending like the others, CORAL_ENDING_MARS, with a badge on the tables.
+
+    NOT YET (prototype): strings only in English, no codec entry, no achievement, no angler topic, not in the saved
+    game while the trip is on (it is a scene of its own, so the game is not saved during it), no undo wall.
+remend
+
+#constant CORAL_ENDING_MARS 5
+#constant PREF_ENDING_MARS 26
+
+global SPACE_ON = 1 `0 turns the rocket off, for the tests
+global SPACE_NEED = 5 `how many fish in bubbles the rocket wants
+global SPACE_KINDS = 7 `the main kinds, which every game starts with, 1 to 7. one of each escaping is Mars.
+` the saved game keeps the trip (A CLEAN SLATE, in fish_routines_space): +0 is 1 once this game has taken the trip,
+` and +kind is 1 once that kind has escaped in it. it is after the bubbles (BUBBLED_PREF, 5600 to 5800) and before
+` UNDO_STASH, inside UNDO_RANGE_C, so that undo goes back with it.
+global SPACE_SAVE_PREF = 5801
+global SPACE_TRIPPED = 0 `1 once the trip has ever been taken, in any game
+global dim SPACE_ESCAPED(8) `by kind, 1 once it has escaped, in any game
+global SPACE_OUT_N = 0 `how many of the main kinds have escaped
+global SPACE_TRIPS = 0 `how many trips this game has taken, for which room comes next
+global SPACE_HOLD_TRIP = 0 `1 keeps a launched trip from starting, for the tests
+
+` THE DEBUG WINDOW ("Space trip")
+global SPACE_ROOM_PICK = -1 `a room to use for the next trip, whatever its seats, or -1 to pick the usual way
+global SPACE_AUTO = 0 `1 while the room's own answer plays itself, from the start of the room
+global SPACE_AUTO_K = 0 `the next step of the answer
+global SPACE_AUTO_MS = 0 `when the last step was made
+global SPACE_AUTO_GAP = 350 `how long it waits between steps, in milliseconds
+
+` THE ROCKET, on the stack
+global SPACE_BUBBLES = 0 `how many fish are in bubbles, this frame
+global SPACE_SLOT_ON = 0 `1 while the rocket is there
+global SPACE_SLOT_READY = 0 `1 while it can be launched
+global SPACE_OUT = 0 `1 while the cursor is out on it
+global SPACE_SLOT_MADE = 0
+global SPACE_ROCKET_SPRITE = 0
+global SPACE_LABEL_TEXT = 0
+global SPACE_SLOT_SHOWN# = 0 `how much it shows, from 0 to 1. it chases SPACE_SLOT_ON.
+global SPACE_SLOT_ARRIVE_MS = -1 `when it came in from the sky, or -1 once it is in its place
+global SPACE_SLOT_ARRIVE_LEN = 1500 `how long that takes, the settling at the end too
+global SPACE_SLOT_NESTLED = 0
+global SPACE_LAUNCH_DUE = 0 `1 when the rocket has been launched, and the trip starts once the board has settled
+global TEX_Q_ROCKET
+
+` THE ROOM
+global SPACE_W = 7
+global SPACE_H = 7
+global SPACE_CELL = 30 `how big a cell of the room is, in pixels
+global SPACE_ART = 24 `and how big a fish in it is drawn
+global SPACE_RISE = 470 `how far over the board the room is, in pixels of the world
+global SPACE_ROOM_N = 0
+global dim SPACE_ROOM_SEATS(160)
+global dim SPACE_ROOM_EXIT(160)
+global dim SPACE_ROOM_BEST(160)
+global dim SPACE_ROOM_TIER(160) `1 easy, 2, 3 hard. 0 (a room from before) goes in any tier
+global dim SPACE_ROOM_ROW(1120)
+global dim SPACE_ROOM_SOL(3200) `20 words of answer for every room: three steps to a word, up to 60 steps
+global SPACE_ROOM = -1 `the room of this trip
+global SPACE_EXIT = 3 `the column under the way out
+global dim SPACE_ROCK(49) `1 for a rock, by cell (x + y * 7)
+
+` the things that move: aliens (2) and ours (3)
+global SPACE_PIECE_MAX = 16
+global SPACE_PIECES = 0
+global dim SPACE_P_TYPE(16)
+global dim SPACE_P_X(16)
+global dim SPACE_P_Y(16)
+global dim SPACE_P_GONE(16) `1 once it has escaped
+global dim SPACE_P_KIND(16) `the kind of fish, for ours
+global dim SPACE_P_CELL(16) `the cell of the game's board it came from, for ours
+global dim SPACE_P_SPR(16)
+global dim SPACE_P_BUB(16) `the bubble around one of ours
+global dim SPACE_P_DX#(16) `where it is drawn, in the room's pixels from its top left
+global dim SPACE_P_DY#(16)
+global dim SPACE_P_BONK#(16) `how much it is squashed from a bump, from 1 down to 0
+global dim SPACE_START_X(16) `where they were at the start, or at the last escape. starting over goes back here.
+global dim SPACE_START_Y(16)
+global dim SPACE_START_GONE(16)
+global SPACE_HIST_MAX = 400
+global dim SPACE_HIST(400) `the pushes since then: piece * 4 + way (0 up, 1 right, 2 down, 3 left)
+global SPACE_HIST_N = 0
+global SPACE_HIST_TOP = 0 `how many of SPACE_HIST there are, the ones that an undo took back too, which a redo puts back
+global SPACE_PUSHES = 0 `how many pushes this trip, for the tests
+global SPACE_ESCAPES_NOW = 0 `how many of ours have escaped this trip
+global SPACE_CX = 3 `the cursor in the room
+global SPACE_CY = 3
+
+` a push that is drifting
+global SPACE_MOVING = -1 `the piece, or -1
+global SPACE_MOVE_MS = 0
+global SPACE_MOVE_LEN# = 0 `how long it takes
+global SPACE_MOVE_FX# = 0
+global SPACE_MOVE_FY# = 0
+global SPACE_MOVE_TX# = 0
+global SPACE_MOVE_TY# = 0
+global SPACE_MOVE_ESCAPE = 0 `1 when this one goes out of the hole
+global SPACE_CELL_MS = 45 `how long a drift takes per cell
+global SPACE_MOVE_MIN_MS = 110
+
+` where the room is, in the world, and what it is drawn with
+global SPACE_LEFT# = 0
+global SPACE_TOP# = 0
+global SPACE_CAM = 0
+global SPACE_CAM_Y# = 0
+global SPACE_MADE = 0
+global SPACE_SHOWN = 0 `1 while anything of the trip is on the screen
+global SPACE_SKY_FX = 0
+global SPACE_SKY_SPRITE = 0
+global SPACE_FADE_SPRITE = 0 `the blue of the sea going to black, between the board and the room
+global SPACE_FLOOR_SPRITE = 0 `the dark of the room
+global dim SPACE_WALL_SPRITE(4)
+global dim SPACE_ROCK_SPR(49)
+global SPACE_EXIT_SPRITE = 0
+global SPACE_CURSOR_SPRITE = 0
+global SPACE_HINT_TEXT = 0
+global SPACE_TALLY_TEXT = 0
+global SPACE_ORBIT_MAX = 8
+global dim SPACE_ORBIT_SPR(8)
+global dim SPACE_ORBIT_BUB(8)
+global SPACE_MARS_FX = 0
+global SPACE_MARS_SPRITE = 0 `the planet, far off in the corner of space
+global SPACE_LAND_FX = 0
+global SPACE_LAND_SPRITE = 0 `the water on Mars
+global SPACE_ALIEN_TINT = 0
+global dim SPACE_WALLS(5) `the walls of the room. the top one is in two, either side of the way out.
+global dim SPACE_PIP_SPR(8) `the kinds, along the top: bright once they have escaped
+global dim SPACE_JOIN_MS(8) `by kind: when it escaped on this trip and is on its way into orbit, or 0
+global dim SPACE_P_GONE_MS(16) `when it went out of the hole
+global dim SPACE_TAKE(64) `the cells of the fish in bubbles that go up, the kinds that have not escaped first
+global SPACE_TAKE_N = 0
+global SPACE_BIG_BUB = 0 `the one bubble that they all come together in, for Mars
+global SPACE_FINISH_MS = 0 `when the last of ours escaped, or 0
+global SPACE_WANT_BACK = 0 `1 when the player asked to go back to Earth
+global SPACE_SLIDE_N = 0 `what spaceSlide found: how many cells it goes
+global SPACE_SLIDE_X = 0 `and where it stops
+global SPACE_SLIDE_Y = 0
+global SPACE_SLIDE_OUT = 0 `1 when it goes out of the hole
+global dim SPACE_LANDED(16) `1 once the meteor of each of ours has come down
+global SPACE_BUNCHED = 0 `1 once the cells of the ones that escaped have been let go
+global SPACE_TRAIL_MS = 0
+
+` THE TIMES, in milliseconds
+global SPACE_LIFT_MS = 520 `the bubbles lift out of their cells before they go
+global SPACE_PAN_MS = 1700 `the camera going up
+global SPACE_BACK_MS = 1300 `and coming back down
+global SPACE_FALL_EVERY = 170 `one meteor after another
+global SPACE_FALL_MS = 520
+
+` RETURN TO EARTH
+global FORCE_METEOR = 150 `a meteor and the fish around it. its number in the trip is added to this.
+global SPACE_BLAST_R = 1 `how far out from it the fish blow up: 1 is 3 by 3
+global SPACE_LAST_BLASTS = 0 `how many came down, for the tests
+
+` MARS
+global MARS_ENDING_DUE = 0 `1 once the seventh kind has escaped. handle_coral_ending takes it.
+global MARS_HOLD = 0 `1 keeps it from coming, for the tests
+global MARS_SHOWN = 0
+global TEX_BADGE_MARS
+
+` THE WAY OUT. one of ours glides into the middle of it, then turns, gets smaller and is gone, and only then does
+` a new kind come out into orbit
+global SPACE_SUCK_MS = 450 `how long it takes to go into the way out
+` OUT INTO ORBIT (Chris, 2026-11-27). one of ours shoots out of the way out at the speed that it drifted, slows, and
+` the pull of orbit takes it round to its place there
+global SPACE_MENU_CHROME_BACK = 0 `1 when space_menu_close is to bring the menu's chrome back: only at the end of the trip
+global SPACE_FLY_MS = 2600 `how long it takes to get to its place in orbit
+global SPACE_FLY_COAST_MS = 200 `how quickly it slows: it would go out this many ms of its speed, and no further
+global dim SPACE_P_ESC_V#(16) `how fast it went out, in pixels a ms
+global dim SPACE_P_TURN#(16) `which way round, and how far, it is being pulled to its place in orbit
+global dim SPACE_P_TURNSET(16)
+global dim SPACE_P_JOINS(16) `1 when it is the first of its kind out, and becomes the one of orbit
+global SPACE_DRAW_YAW# = 0 `how far a fish is turned, as spaceFishAt draws it
+
+` THE SHIFT UP. a swap up shifts the rocket onto the mark over it, and that launches it
+global SPACE_ACCEPT_MS = -1 `when the shift started, or -1
+global SPACE_MARK_SPRITE = 0
+global SPACE_CHECK_SPRITE = 0
+
+` THE WAY UP (Chris, 2026-11-26: "go up to the menu, without the menu, but with the boat and surface, then go up to the
+` sky, like the reverse of what happens normally"). the bubbles lift out of their cells; the wave takes the camera up
+` to the boat, the way that it goes back to the title, with none of the menu on it; the camera looks up into the
+` sky, the way that the splash screen comes down, only up, as the fish race off the top; and at the stars it is in
+` space, and they come up into the room from below. RETURN TO EARTH is the same, the other way: they drop out of the
+` room, the camera comes down from the stars as they fall into the sea, the wave takes it under, and they come down
+` into their cells as meteors.
+global SPACE_TRANSIT = 0 `which part the surface is in: 1 the wave up, 2 up into the sky, 3 down from the sky, or 0
+global SPACE_TRANSIT_T# = 0 `how far along part 2 or 3 is, from 0 to 1
+global SPACE_SKY_MS = 2600 `how long the camera takes to look up into the sky, and to come back down from it
+global SPACE_ARRIVE_MS = 1500 `how long they take to come up into the room
+global SPACE_MUSIC_DUCK# = .3 `how loud the music is in space (Chris: "the space ambient should be much quieter")
+
+` MARS (Chris, 2026-11-26: slower; the fish stay in their bubbles as they come together; real NASA photos; and it
+` mirrors the menu: down from space onto the ground of Mars, then across to a sea, where the bubble lands, and down
+` into the sea of Mars after it). the planet is Viking's photograph (PIA00407, NASA/JPL/USGS) and the ground is
+` Curiosity's, of the buttes at Mount Sharp (PIA19912, NASA/JPL-Caltech/MSSS), made smaller and warmer and with fewer
+` colors by ffmpeg. Mars is laid out off to the side of everything, from MARS_X0#, MARS_Y0#: the sky over the ground,
+` the photograph of the ground, two screens wide, and the sea, cut through like a fish tank, from the water line down,
+` with the ground of the shore under the photograph on its left.
+global TEX_MARS_GLOBE
+global TEX_MARS_GLOBE_SMALL
+global TEX_MARS_LAND
+global MARS_MADE = 0
+global MARS_SKY_SPRITE = 0
+global MARS_LAND_SPRITE = 0
+global MARS_SEA_SPRITE = 0
+global MARS_FLASH_SPRITE = 0
+global MARS_X0# = 3000
+global MARS_Y0# = 0
+global MARS_LAND_W = 1140 `the photograph, in pixels of the world
+global MARS_LAND_H = 564
+global MARS_HORIZON_Y = 200 `where the tops of the buttes are in it
+global MARS_WATER_Y = 330 `where the water line of the sea is, down the photograph
+global MARS_SEA_VIEW_UP = 10 `where the camera looks, over the sea: this far over the water line (the middle of the screen)
+global MARS_SHORE_X = 470 `and where the shore is, across it
+global MARS_SPLASH_X = 900 `where the bubble comes down on the water
+global MARS_SPLASH_DOWN = 72 `how far down from the far water line, on the face of the sea, it comes down (SPLASH_DOWN in MarsEffect.fx too)
+global MARS_SKY_H = 700 `how tall the sky over the photograph is
+global MARS_SEA_H = 704 `how deep the sea is drawn
+global MARS_CAM_X# = 0
+global MARS_CAM_Y# = 0
+global MARS_LAST_AGE = 0
+global MARS_FROZEN = 0
+global MARS_SPLASH_MS = 0
+global MARS_BURST_X# = 0
+global MARS_BURST_Y# = 0
+global dim MARS_POPPED(9)
+` THE TIMES of the ending, in milliseconds from its start
+global MARS_AT_TOGETHER = 3000 `the fish have come together, in one bubble
+global MARS_AT_CUT = 9000 `it has gone into Mars, and the camera is high over the ground
+global MARS_AT_LANDED = 13500 `the camera is down at the ground
+global MARS_AT_SEA = 17000 `it has gone across to the sea, and the bubble is on the water
+global MARS_AT_SINK = 18300 `it starts to sink
+global MARS_AT_BOTTOM = 22500 `and is deep in the sea
+global MARS_AT_BURST = 23000 `where the big bubble bursts
+
+
+` THE WALLS (Chris, 2026-11-27: "the border in space should be using an inky texture"). one sprite around the room,
+` drawn in the ink of the squid by SpaceWallEffect.fx, with a gap over the way out.
+global SPACE_WALL_FX = 0
+global SPACE_WALL_INK = 0
+global SPACE_WALL_MARGIN = 36 `how far the sprite reaches out past the room, for the glow
+global SPACE_WALL_THICK = 5 `how thick the stroke of ink is, in pixels
+
+global SPACE_SKY_HORIZON# = 0 `where the menu's horizon was at the cut up to space, which holds the stars of space still
+
+` THE ALIENS are little UFOs, each with its alien in it (Chris, 2026-11-27: "instead of squids in space, we should use
+` little ufo aliens"). the art is CC0, by bruhfrom2012 on OpenGameArt ("Unidentified Flying Object/UFO"), two frames
+` of its sheet: the alien looking left, and looking right. drawn at its own size, so that its pixels stay whole.
+global TEX_SPACE_UFO_L
+global TEX_SPACE_UFO_R
+global dim SPACE_P_UFO(16)
+global SPACE_UFO_SIZE = 24 `the art is 16; the screen is twice the world, so 24 is three screen pixels to each of its pixels, still whole
+global SPACE_UFO_LOOK_MS = 1700 `how long the alien looks one way before it looks the other
+
+` POINTS FOR ESCAPING. what one of ours is worth when it gets out of the way out, before the multiplier; a kind that
+` is new to the game is worth twice that. on the way back, its cell pops as a forced group of its own, FORCE_ESCAPED
+` and its number, and the fish that falls in fills it.
+global SPACE_ESCAPE_POINTS = 250
+global FORCE_ESCAPED = 190
+
+` THE MOVES. the room gives its shortest answer and some to spare: SPACE_MOVE_SPARE_PCT of it, and never fewer than
+` SPACE_MOVE_SPARE_MIN. undo gives a move back, and so does starting over; an escape keeps what was spent before it.
+` with none left, the trip waits SPACE_OUT_WAIT_MS for an undo, and then it is back to Earth.
+global SPACE_MOVES_MAX = 0
+global SPACE_USED_BANKED = 0 `the moves spent before the last escape
+global SPACE_MOVE_SPARE_PCT = 30
+global SPACE_MOVE_SPARE_MIN = 4
+global SPACE_OUT_OF_MS = 0 `when the moves ran out, or 0
+global SPACE_OUT_WAIT_MS = 1600
+global SPACE_MOVES_TEXT = 0
+
+` THE ALBUM of Mars, in the stack of the endings' bars (see spaceAlbumDraw)
+global SPACE_ALBUM_MADE = 0
+global dim SPACE_ALBUM_BOX(8)
+global dim SPACE_ALBUM_FISH(8)
+global SPACE_ALBUM_BOX_SIZE = 8
+global SPACE_ALBUM_STEP = 9
+global SPACE_ALBUM_FISH_SIZE = 8
+global INFO_INDEX_SPACE = -1
+global SPACE_INFO_SAID = -1
+
+
+` THE ROOMS ARE DEALT (see spaceRoomFor)
+global SPACE_MIRROR = 0 `1 when the room of this trip is turned around, left for right
+
+` THE CLOCKS (see spaceClocksSet). what is left to spare on top of the room's answer, by its tier.
+global dim SPACE_P_CLOCK0(16) `each one's clock at the last wall (the start, an escape or a re-entry)
+global dim SPACE_P_CLOCK_MAX(16) `and what it started at, for its bar
+global dim SPACE_P_ESC(16) `the push on which it got out in the answer
+global SPACE_CLOCK_SPARE_1 = 8
+global SPACE_CLOCK_SPARE_2 = 5
+global SPACE_CLOCK_SPARE_3 = 3
+global SPACE_CLOCK_MADE = 0
+global dim SPACE_P_CLK_BACK(16)
+global dim SPACE_P_CLK_FILL(16)
+global dim SPACE_ROW_ICON(8)
+global dim SPACE_ROW_BACK(8)
+global dim SPACE_ROW_FILL(8)
+global dim SPACE_ROW_TEXT(8)
+
+` THE SCORE IN SPACE (see spaceDrawScore)
+global SPACE_SB_MADE = 0
+global SPACE_SB_BACK = 0
+global SPACE_SB_FILL = 0
+global SPACE_SB_TEXT = 0
+global SPACE_SB_SHOW_MS = 0 `the last time that points were coming
+global SPACE_SB_HOLD_MS = 2600 `how long it stays after that
+global SPACE_SB_IN# = 0
+
+` THE ROUND IS WON IN SPACE (see space_round_break)
+global SPACE_ROUND_BREAK = 0
+global SPACE_TRIP_ABORT = 0 `1 when the game ended on the way, and the trip is over
+
+` THE MUSIC OF SPACE (see spaceMusicStep)
+global SPACE_SONG_N = 0
+global SPACE_SONG_LEN = 32000
+global SPACE_SONG_AT = 0
+global SPACE_SONG_NEXT = 0
+global dim SPACE_SONG_T(40)
+global dim SPACE_SONG_I(40)
+global dim SPACE_SONG_NOTE(40)
+global dim SPACE_SONG_V#(40)
+global MARS_UFO_N = 5 `how many little UFOs dance with the fish, deep in the sea of Mars
+
+global SPACE_TRAIL_N = 0 `counts the frames of a sparkle trail, which leaves one every other frame
+
+global SPACE_SPARK_MADE = 0
+global SPACE_SPARK_MAX = 96
+global SPACE_SPARK_MS = 650 `how long a sparkle of a trail lasts
+global SPACE_SPARK_NEXT = 0
+global dim SPACE_SPARK(96)
+global dim SPACE_SPARK_AT(96)
+global dim SPACE_SPARK_X#(96)
+global dim SPACE_SPARK_Y#(96)
+global dim SPACE_SPARK_SIZE(96)
+global dim SPACE_SPARK_VX#(96) `how fast a spark of a burst flies, in pixels a second (0 for the sparkles of a trail)
+global dim SPACE_SPARK_VY#(96)
+global dim SPACE_SPARK_HUE(96) `0 the twinkle of a trail, 1 the warm sparks of a bump, 2 the colors of an escape
+global dim SPACE_SPARK_LIFE(96) `how long it lasts, in ms (0: SPACE_SPARK_MS)
+
+` THE JUICE OF SPACE (Chris, 2026-11-27: "the space effects need some juicing"). a push kicks a puff out of the
+` back of the piece, and it stretches out as it drifts. where it hits, it squashes against what it hit, sparks fly
+` back off it, the screen shakes as much as the drift was long, the low pluck of the hit is lower the further it
+` came, and what it hit is knocked a little the same way (a piece, or a rock; the wall only sparks). an escape
+` bursts out of the way out in all the colors, with a flash of the room and a bigger shake. the cursor pops as it
+` moves. one of ours with 2 or fewer moves left before re-entry trembles, and on its last one it flickers red.
+` with the water motion option on "None", nothing shakes, stretches or is knocked; the sparks and sounds stay.
+global SPACE_STRETCH# = .26 `how much longer a piece is along its drift, at full speed (and SPACE_STRETCH# / 2 thinner)
+global SPACE_SQUASH# = .3 `how much flatter it is against what it hit, at the hit
+global SPACE_NUDGE = 3 `how far, in pixels, what it hits is knocked
+global SPACE_SHAKE_PER_CELL# = .35 `screen shake for a hit, for each cell that it drifted (and SPACE_SHAKE_MIN# more)
+global SPACE_SHAKE_MIN# = .5
+global SPACE_SHAKE_MAX# = 2.6
+global SPACE_SHAKE_ESCAPE# = 2.4
+global SPACE_SHAKE# = 0
+global SPACE_SHAKE_ON = 0
+global SPACE_FLASH# = 0 `the flash of the room at an escape, from 1 down to 0
+global SPACE_CURSOR_POP# = 0
+global SPACE_CURSOR_LX = -1
+global SPACE_CURSOR_LY = -1
+global SPACE_WAY_DX = 0 `spaceWayStep puts the step of a way here
+global SPACE_WAY_DY = 0
+global SPACE_MOVE_WAY = 0 `which way the drift that is going goes (0 up, 1 right, 2 down, 3 left)
+global SPACE_MOVE_CELLS = 0
+global SPACE_MOVE_HIT_P = -1 `the piece that the drift will hit, or -1
+global SPACE_MOVE_HIT_ROCK = -1 `the cell of the rock that it will hit, or -1
+global dim SPACE_P_SQUASH_WAY(16) `which way it last hit something
+global dim SPACE_P_NUDGE#(16) `how far it is knocked just now, in pixels, going back to 0
+global dim SPACE_P_NUDGE_WAY(16)
+global dim SPACE_ROCK_NUDGE#(49)
+global dim SPACE_ROCK_NUDGE_WAY(49)
+global SPACE_DRAW_SX# = 1 `how much spaceFishAt and spaceBubbleAt stretch what they draw, across and down
+global SPACE_DRAW_SY# = 1
+global SPACE_TRAIL_LAST_MS = 0 `when the last sparkles of a trail were left, and where, to fill the way between
+global SPACE_TRAIL_LX# = 0
+global SPACE_TRAIL_LY# = 0
+global TEX_SPACE_ARROW `the arrow over the UFO that says that a swap up launches it
+global SPACE_DRAW_BURST# = 0 `how far a bubble that spaceBubbleAt draws has burst, from 0 to 1
+global TEX_MARS_ROVER0
+global TEX_MARS_ROVER1
+global MARS_ROVER_SPRITE = 0
+global MARS_ROVER_LEAD_MS = 1600 `the rover sets off this long before the camera is down at the ground
+global MARS_ROVER_MS = 5200 `and takes this long to cross the screen
+
+global dim MARS_BOULDER(2) `the two boulders that the rover is stuck between
+global MARS_ROVER_SPEED# = .9 `how fast it rocks between them, as a turn of a sine in a second
+global dim MARS_MERGED(9) `1 once the bubble of each kind has popped into the big one
+global MARS_MERGE_LEAD_MS = 1300 `the first of them pops this long before they are all together
+global MARS_MERGE_EVERY_MS = 160 `and the next ones this far apart
+global MARS_DUST_MADE = 0
+global MARS_DUST_MAX = 16
+global MARS_DUST_NEXT = 0
+global dim MARS_DUST(16)
+global dim MARS_DUST_AT(16)
+global dim MARS_DUST_X#(16)
+global dim MARS_DUST_Y#(16)
+global dim MARS_DUST_VX#(16)
+
+` THE MAIN MENU REMEMBERS MARS. once a game has gone to Mars, one of the little UFOs of space hangs about in the sky of
+` the main menu, in and out of the clouds (UfoCloudEffect.fx draws the clouds over it where they are)
+global MENU_UFO_ON = 0
+global MENU_UFO_READ = 0
+global MENU_UFO_FX = 0
+global MENU_UFO_SPRITE = 0
+global MENU_UFO_SIZE = 16 `the size of its picture: far off (it was twice that, which was too much)
+global MENU_UFO_DART_EVERY# = 7.5 `how often it darts off a way, in seconds
+

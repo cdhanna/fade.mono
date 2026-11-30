@@ -143,3 +143,131 @@ test steam_demo_has_no_achievements from fishBoard
     STEAM_DEMO = 0
     end
 endtest
+
+
+` THE REVIEW. see fish_headers_steamdemo.
+
+` the page of THE REVIEW has "Leave a review" and "Not now" in the full game, and the store page, the wishlist and
+` "Done" in the demo. the page of the end of the demo has the wishlist too. every line of them can be picked.
+test review_pages_have_their_lines from fishBoard
+    STEAM_DEMO = 0
+    setMenuPage(MENU_PAGE_REVIEW)
+    assert MENU_PAGE_LENGTH = 2, "the full game asks with two lines"
+    assert MENU_PAGE_ITEMS(0) = MENU_ITEM_REVIEW_GO, "Leave a review comes first"
+    assert MENU_PAGE_ITEMS(1) = MENU_ITEM_REVIEW_LATER, "then Not now"
+
+    STEAM_DEMO = 1
+    setMenuPage(MENU_PAGE_REVIEW)
+    assert MENU_PAGE_LENGTH = 3, "the demo asks with three lines"
+    assert MENU_PAGE_ITEMS(0) = MENU_ITEM_DEMO_STORE, "the store page comes first"
+    assert MENU_PAGE_ITEMS(1) = MENU_ITEM_DEMO_WISHLIST, "then the wishlist"
+    assert MENU_PAGE_ITEMS(2) = MENU_ITEM_REVIEW_LATER, "then the way out"
+
+    setMenuPage(MENU_PAGE_DEMO_OVER)
+    assert MENU_PAGE_LENGTH = 3, "the end of the demo has three lines"
+    assert MENU_PAGE_ITEMS(0) = MENU_ITEM_DEMO_STORE, "See on Steam"
+    assert MENU_PAGE_ITEMS(1) = MENU_ITEM_DEMO_WISHLIST, "Wishlist, under it"
+    assert MENU_PAGE_ITEMS(2) = MENU_ITEM_DEMO_DONE, "and Done"
+    STEAM_DEMO = 0
+
+    assert MENU_ITEMS(MENU_ITEM_DEMO_STORE).ready = 1, "See on Steam can be picked"
+    assert MENU_ITEMS(MENU_ITEM_DEMO_WISHLIST).ready = 1, "Wishlist can be picked"
+    assert MENU_ITEMS(MENU_ITEM_DEMO_DONE).ready = 1, "Done can be picked"
+    assert MENU_ITEMS(MENU_ITEM_REVIEW_GO).ready = 1, "Leave a review can be picked"
+    assert MENU_ITEMS(MENU_ITEM_REVIEW_LATER).ready = 1, "Not now can be picked"
+    end
+endtest
+
+
+` it is asked once in the full game, and once in the demo, each with a mark of its own. the demo playing itself,
+` showcase mode and Ava's boards never ask.
+test review_is_asked_once from fishBoard
+    global tRvAsked = 0
+    global tRvAskedDemo = 0
+    function tRvPref(tRvIdx, tRvElse)
+        tRvOut = tRvElse
+        if tRvIdx = PREF_REVIEW_ASKED then tRvOut = tRvAsked
+        if tRvIdx = PREF_REVIEW_ASKED_DEMO then tRvOut = tRvAskedDemo
+    endfunction tRvOut
+    mock get pref(tRvIdx, tRvElse)
+    endmock tRvPref(tRvIdx, tRvElse)
+
+    STEAM_DEMO = 0
+    tRvWant = reviewAskWanted()
+    assert tRvWant = 1, "the first game won asks"
+    tRvAsked = 1
+    tRvWant = reviewAskWanted()
+    assert tRvWant = 0, "and the next one does not"
+
+    STEAM_DEMO = 1
+    tRvWant = reviewAskWanted()
+    assert tRvWant = 1, "the demo asks with a mark of its own"
+    tRvAskedDemo = 1
+    tRvWant = reviewAskWanted()
+    assert tRvWant = 0, "once"
+    STEAM_DEMO = 0
+
+    tRvAsked = 0
+    DEMO_MODE = 1
+    tRvWant = reviewAskWanted()
+    assert tRvWant = 0, "the demo that plays itself never asks"
+    DEMO_MODE = 0
+    SHOWCASE = 1
+    tRvWant = reviewAskWanted()
+    assert tRvWant = 0, "nor does showcase mode"
+    SHOWCASE = 0
+    end
+endtest
+
+
+` a game won goes through the high scores, and then the page of THE REVIEW comes up. the pause key backs out of
+` it, and it is marked as asked.
+test review_comes_after_the_high_scores from fishBoard
+    global tRvFlowAsked = 0
+    global tRvFlowKey = -1
+    function tRvFlowPref(tRvFIdx, tRvFElse)
+        tRvFOut = tRvFElse
+        if tRvFIdx = PREF_REVIEW_ASKED then tRvFOut = tRvFlowAsked
+    endfunction tRvFOut
+    function tRvFlowPressed(tRvFAct)
+        tRvFIs = 0
+        if tRvFAct = tRvFlowKey then tRvFIs = 1
+    endfunction tRvFIs
+    mock get pref(tRvFIdx, tRvFElse)
+    endmock tRvFlowPref(tRvFIdx, tRvFElse)
+    mock set pref(tRvFSetIdx, tRvFSetVal)
+        if tRvFSetIdx = PREF_REVIEW_ASKED then tRvFlowAsked = tRvFSetVal
+    endmock
+    mock new action down(tRvFAct)
+    endmock tRvFlowPressed(tRvFAct)
+
+    STEAM_DEMO = 0
+    GAME_ENDLESS = 0
+    CORAL_ENDING = 0
+    REQUEST_GAME_END = 1
+    tRvSeen = 0
+    tRvGone = 0
+    tRvFrame = 0
+    tRvUntil = wall ms() + 30000
+    while tRvGone = 0
+        runto frame_menu_render
+        tRvFrame = tRvFrame + 1
+        tRvFlowKey = -1
+        if REVIEW_ASK_UP
+            tRvSeen = 1
+            assert MENU_PAGE = MENU_PAGE_REVIEW, "the page of the review is up"
+            if tRvFrame mod 2 = 0 then tRvFlowKey = ACT_BACK
+        else
+            if tRvSeen
+                tRvGone = 1
+            else
+                ` the initials, and "are they right?"
+                if tRvFrame mod 2 = 0 then tRvFlowKey = ACT_CONFIRM
+            endif
+        endif
+        if wall ms() > tRvUntil then tRvGone = 1
+    endwhile
+    assert tRvSeen = 1, "the review was asked for"
+    assert tRvFlowAsked = 1, "and it will not be asked again"
+    end
+endtest
