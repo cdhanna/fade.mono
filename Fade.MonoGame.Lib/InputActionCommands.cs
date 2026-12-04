@@ -378,6 +378,30 @@ public partial class FadeMonoGameCommands
     }
 
     /// <summary>
+    /// <para>Presses an action, as if one of its keys or buttons had been pressed: for the whole of the next
+    /// frame, <see cref="IsActionDown">action down</see> and <see cref="IsNewActionDown">new action down</see>
+    /// say that it is down.</para>
+    /// <para>It is for things on the screen that do what a key does, like a hint that can be clicked.</para>
+    /// </summary>
+    /// <remarks>
+    /// It is down on the next frame, and not this one, so that everything that reads the action sees it the same
+    /// way, whether it reads the input before or after the press was asked for.
+    /// </remarks>
+    /// <example>
+    /// <code>
+    ///   IF new left click() THEN press action ACT_JUMP
+    /// </code>
+    /// </example>
+    /// <param name="actionId">The ID of the action.</param>
+    /// <seealso cref="IsActionDown">action down</seealso>
+    /// <seealso cref="IsNewActionDown">new action down</seealso>
+    [FadeBasicCommand("press action")]
+    public static void PressAction(int actionId)
+    {
+        ActionSystem.Press(actionId);
+    }
+
+    /// <summary>
     /// <para>Converts the name of a controller button to its integer code.</para>
     /// <para>Pass the result to <see cref="BindActionButton">bind action button</see>,
     /// <see cref="IsPadButtonPressed">pad button down</see>, or

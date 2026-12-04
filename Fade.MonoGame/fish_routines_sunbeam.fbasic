@@ -1,0 +1,212 @@
+` THE SUNBEAM. see fish_headers_sunbeam for what it is for, and when it comes.
+`
+` the main loop calls stepSunbeam() on every frame, menus and all, so that the light goes away under a menu, and the
+` time that the board has been left alone starts again after one.
+
+
+` the sprite and the effect, made the first time that the light is wanted
+function sunbeamMake()
+    if SUN_READY then exitfunction
+    SUN_READY = 1
+    reserve effect id(SUN_FX_ID)
+    effect SUN_FX_ID, "Fish/Shaders/SunbeamEffect"
+    reserve sprite id(SUN_SPRITE)
+    sprite SUN_SPRITE, 0, 0, TEX_PIXEL
+    set sprite offset SUN_SPRITE, 0, 0
+    set sprite effect SUN_SPRITE, SUN_FX_ID
+    order sprite SUN_SPRITE, SUN_ORDER
+    hide sprite SUN_SPRITE
+endfunction
+
+
+` 1 when the board is settled, the game is the usual one, and a swap there would do something. see fish_headers_sunbeam.
+function sunbeamCalm()
+    if OPTION_SUNBEAM = 0 then exitfunction 0
+    if MENU_MODE then exitfunction 0
+    if INFO_MODE then exitfunction 0
+    if DEMO_MODE then exitfunction 0
+    if TUTORIAL_STAGE > 0 then exitfunction 0
+    if TUTORIAL_BOARD then exitfunction 0
+    if PUZZLE_ON then exitfunction 0
+    if LESSON_ON then exitfunction 0
+    if QB_ON then exitfunction 0
+    if TIDE_NIGHT then exitfunction 0 `nothing pops at night. see fish_headers_tide.
+    if PARTY_ON then exitfunction 0
+    if SPACE_SHOWN then exitfunction 0
+    if REQUEST_ABILITY_SELECTION then exitfunction 0
+    if CURSOR_ARRIVE_ON then exitfunction 0
+    if REQUEST_COMBO_CHECK then exitfunction 0
+    if LIVE_MOVE_ACTIVE then exitfunction 0
+    if COMBO_PHASE > 0 then exitfunction 0
+    if QUEUED_MOVE_NUM > 0 then exitfunction 0
+endfunction 1
+
+
+` 1 if the fish in this cell can be swapped, and can be part of a group. the shuffle asks the same of a cell.
+function sunbeamCanSwap(scsCell)
+    scsOk = shuffleCanMove(scsCell)
+    if scsOk = 0 then exitfunction 0
+    if CELLS(scsCell).value >= QUEST_SOLID_FROM then exitfunction 0
+endfunction 1
+
+
+` which of the two fish of a swap makes a group by moving: sbmA if the fish in sbmA, moved to sbmB, does, or sbmB the
+` other way, or -1 when neither does. the two are put back as they were.
+function sunbeamMover(sbmA, sbmB, sbmNeed)
+    sbmMover = -1
+    if CELLS(sbmA).value = CELLS(sbmB).value then exitfunction -1
+    sbmKind = CELLS(sbmA).value
+    CELLS(sbmA).value = CELLS(sbmB).value
+    CELLS(sbmB).value = sbmKind
+    sbmAtB = countFishGroup(sbmB, CELLS(sbmB).value, sbmNeed)
+    sbmAtA = countFishGroup(sbmA, CELLS(sbmA).value, sbmNeed)
+    sbmKind = CELLS(sbmA).value
+    CELLS(sbmA).value = CELLS(sbmB).value
+    CELLS(sbmB).value = sbmKind
+    if sbmAtA >= sbmNeed then sbmMover = sbmB
+    if sbmAtB >= sbmNeed then sbmMover = sbmA
+endfunction sbmMover
+
+
+` the fish that the light goes to: of every fish that a swap with the one beside it would make a group of, the one that
+` is fewest steps from the cursor. -1 when there is none. the first one found wins a tie, so the same board always
+` lights the same fish.
+function sunbeamFind()
+    sbfBest = -1
+    sbfBestSteps = 100000
+    sbfNeed = getRequiredComboCount()
+    sbfCurX = SELECTION_POS.x
+    sbfCurY = SELECTION_POS.y
+    sbfLast = CELL_COUNT - 1
+    for sbfI = 0 to sbfLast
+        sbfOk = sunbeamCanSwap(sbfI)
+        if sbfOk
+            for sbfWay = 0 to 1
+                sbfJ = -1
+                if sbfWay = 0
+                    if CELLS(sbfI).coord.x < CELL_COLUMN_COUNT - 1 then sbfJ = sbfI + 1
+                endif
+                if sbfWay = 1
+                    if CELLS(sbfI).coord.y < CELL_ROW_COUNT - 1 then sbfJ = sbfI + CELL_COLUMN_COUNT
+                endif
+                if sbfJ >= 0
+                    sbfOkJ = sunbeamCanSwap(sbfJ)
+                    if sbfOkJ
+                        sbfMover = sunbeamMover(sbfI, sbfJ, sbfNeed)
+                        if sbfMover >= 0
+                            sbfSteps = abs(CELLS(sbfMover).coord.x - sbfCurX) + abs(CELLS(sbfMover).coord.y - sbfCurY)
+                            if sbfSteps < sbfBestSteps
+                                sbfBest = sbfMover
+                                sbfBestSteps = sbfSteps
+                            endif
+                        endif
+                    endif
+                endif
+            next
+        endif
+    next
+endfunction sbfBest
+
+
+goto routines_sunbeam_exit
+
+` the main loop comes here once a frame. it can not call stepSunbeam itself: the board that it looks at is declared after
+` the main loop is.
+frame_sunbeam:
+    stepSunbeam()
+return
+
+routines_sunbeam_exit:
+
+
+` once a frame. the light comes once the board has been left alone for SUN_IDLE_MS, and goes as soon as anything is pressed.
+function stepSunbeam()
+    sbNow = game ms()
+
+    ` a screen that held the game up, like the upgrade screen or the angler, counts as being busy
+    sbCalm = sunbeamCalm()
+    sbAny = new any input()
+    if sbAny then sbCalm = 0
+    if sbNow - SUN_LAST_MS > 500 then sbCalm = 0
+    SUN_LAST_MS = sbNow
+
+    if sbCalm = 0
+        SUN_CALM_FROM = sbNow
+        SUN_LOOKED = 0
+    endif
+
+    ` the fish under the light has changed, without a key: look again
+    if SUN_CELL >= 0
+        if SUN_CELL >= CELL_COUNT
+            SUN_CELL = -1
+        else
+            if CELLS(SUN_CELL).value <> SUN_KIND then SUN_CELL = -1
+        endif
+    endif
+
+    sbWant = 0
+    if sbCalm
+        if sbNow - SUN_CALM_FROM >= SUN_IDLE_MS
+            ` it looks once a calm spell. a board with no swap that makes a group gets no light.
+            if SUN_LOOKED = 0
+                SUN_LOOKED = 1
+                SUN_CELL = sunbeamFind()
+                if SUN_CELL >= 0 then SUN_KIND = CELLS(SUN_CELL).value
+            endif
+            if SUN_CELL >= 0 then sbWant = 1
+        endif
+    endif
+
+    ` it fades in slowly, and away quickly
+    sbStep# = sbNow - SUN_LAST_DRAW_MS
+    SUN_LAST_DRAW_MS = sbNow
+    if sbStep# > 100 then sbStep# = 100
+    if sbWant
+        SUN_SHOWN# = SUN_SHOWN# + sbStep# / SUN_FADE_IN_MS#
+        if SUN_SHOWN# > 1 then SUN_SHOWN# = 1
+    else
+        SUN_SHOWN# = SUN_SHOWN# - sbStep# / SUN_FADE_OUT_MS#
+        if SUN_SHOWN# < 0 then SUN_SHOWN# = 0
+    endif
+
+    if SUN_SHOWN# <= 0
+        if SUN_READY then hide sprite SUN_SPRITE
+        if sbWant = 0 then SUN_CELL = -1
+        exitfunction
+    endif
+    if SUN_CELL < 0
+        if SUN_READY then hide sprite SUN_SPRITE
+        exitfunction
+    endif
+
+    sunbeamMake()
+    sunbeamDraw(SUN_CELL, SUN_SHOWN#, sbNow)
+endfunction
+
+
+` the beam, from above the top of the board down onto the fish in sbdCell. the sprite is a box from the top of the
+` beam to just under the fish, as wide as the lean of the beam and the pool, and the effect draws inside it.
+function sunbeamDraw(sbdCell, sbdShown#, sbdNow)
+    sbdFishX# = sprite x(CELLS(sbdCell).spriteId)
+    sbdFishY# = sprite y(CELLS(sbdCell).spriteId)
+    sbdCellSize# = CELL_SIZE
+    sbdTop# = getCellY(0) - sbdCellSize# * (0.5 + SUN_TOP_ABOVE#)
+    sbdDown# = sbdFishY# - sbdTop#
+    sbdLean# = sbdDown# * SUN_SLANT#
+    ` the box goes from whichever end of the beam is further left to whichever is further right
+    sbdLeft# = sbdFishX# - sbdCellSize# * 1.5
+    sbdRight# = sbdFishX# + sbdCellSize# * 1.5
+    if sbdLean# < 0 then sbdLeft# = sbdLeft# + sbdLean#
+    if sbdLean# > 0 then sbdRight# = sbdRight# + sbdLean#
+    sbdBottom# = sbdFishY# + sbdCellSize# * 1.5
+    sbdW# = sbdRight# - sbdLeft#
+    sbdH# = sbdBottom# - sbdTop#
+
+    position sprite SUN_SPRITE, sbdLeft#, sbdTop#
+    size sprite SUN_SPRITE, sbdW#, sbdH#
+    ` the effect is told where the fish is, and where the beam starts, in pixels from the corner of the sprite
+    set effect param float4 SUN_FX_ID, "Beam", sbdShown#, sbdNow * .001, sbdCellSize#, 0
+    set effect param float4 SUN_FX_ID, "Ends", sbdFishX# + sbdLean# - sbdLeft#, 0, sbdFishX# - sbdLeft#, sbdFishY# - sbdTop#
+    set effect param float2 SUN_FX_ID, "Size", sbdW#, sbdH#
+    show sprite SUN_SPRITE
+endfunction

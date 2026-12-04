@@ -1,0 +1,1332 @@
+remstart
+    THE TESTS OF PLAYING WITH THE MOUSE. see fish_headers_mouseplay. fishBoard puts the mouse at TEST_MOUSE_X and
+    TEST_MOUSE_Y, and holds its button down while TEST_MOUSE_CLICK is 1.
+remend
+
+global TMP_WHEEL = 0 `what the wheel turned, as far as the game can tell
+global TMP_NEW_CLICK = 0 `the button going down, on its own, for the hand
+global TMP_CLICK_FRAME = -1 `the frame that the button goes down on, for the tests that need it to be one frame only
+
+function tmpNewClick()
+    tmpNcIs = 0
+    if frame number() = TMP_CLICK_FRAME then tmpNcIs = 1
+endfunction tmpNcIs
+
+
+` the mouse goes over a cell, and the button goes down, and up again on the next frame
+function tmpClickCell(tmpCX, tmpCY)
+    TEST_MOUSE_X = getCellX(tmpCX)
+    TEST_MOUSE_Y = getCellY(tmpCY)
+endfunction
+
+
+test mouse_click_walks_the_cursor_there from fishBoard
+    testCursor(0, 0)
+    tmpClickCell(4, 3)
+    runto _loop
+    TEST_MOUSE_CLICK = 1
+    runto _loop
+    TEST_MOUSE_CLICK = 0
+    assert MP_RUSH = 0, "a click does not rush: the cursor is seen going along its way"
+    tmpStart = game ms()
+    tmpF = 0
+    while (SELECTION_POS.x <> 4 or SELECTION_POS.y <> 3) and tmpF < 300
+        runto _loop
+        tmpF = tmpF + 1
+    endwhile
+    tmpTook = game ms() - tmpStart
+    assert SELECTION_POS.x = 4, "the cursor walks to the column that was clicked"
+    assert SELECTION_POS.y = 3, "and the row"
+    tmpPaced = 0
+    if tmpTook >= 7 * MP_CLICK_MS - 60 then tmpPaced = 1
+    assert tmpPaced = 1, "at its pace, a step at a time"
+    tmpSwapped = CELLS(testIndex(4, 3)).value
+    assert tmpSwapped = ((4 + 3 * 2) mod 5) + 1, "and a click swaps nothing"
+    end
+endtest
+
+
+` the way goes around a fish that would pop, when there is a way around, even a longer one. a walk is one walk.
+test mouse_walk_goes_around_a_belly_up_fish from fishBoard
+    testCursor(0, 0)
+    CELLS(testIndex(2, 0)).bellyUp = 1
+    tmpGo = mpPlanGo(4, 0)
+    assert tmpGo = 1, "there is a way"
+    assert MP_PLAN_STOPPED = 0, "and it does not stop"
+    assert MP_PLAN_CLEAN = 1, "so a drag could rush it"
+    tmpX = 0
+    tmpY = 0
+    tmpOnIt = 0
+    for tmpK = 0 to MP_PLAN_N - 1
+        tmpX = tmpX + MP_PLAN_DX(tmpK)
+        tmpY = tmpY + MP_PLAN_DY(tmpK)
+        if tmpX = 2 and tmpY = 0 then tmpOnIt = 1
+    next
+    assert tmpOnIt = 0, "it never steps on the belly up fish"
+    assert tmpX = 4, "and it gets to the column"
+    assert tmpY = 0, "and the row"
+    assert MP_PLAN_N = 6, "the shortest way around is two steps longer"
+
+    ` the straight line, when nothing is on it
+    CELLS(testIndex(2, 0)).bellyUp = 0
+    tmpGo = mpPlanGo(4, 0)
+    assert MP_PLAN_N = 4, "straight there, when nothing is in the way"
+
+    ` one that can not be gone around: the corner, with belly up fish on both sides of it
+    testCursor(3, 3)
+    CELLS(testIndex(1, 0)).bellyUp = 1
+    CELLS(testIndex(0, 1)).bellyUp = 1
+    tmpGo = mpPlanGo(0, 0)
+    assert MP_PLAN_STOPPED = 1, "the walk stops on the fish that it can not go around"
+    assert MP_PLAN_CLEAN = 0, "and a drag does not rush it, so that it can be seen"
+    tmpX = 3
+    tmpY = 3
+    for tmpK = 0 to MP_PLAN_N - 1
+        tmpX = tmpX + MP_PLAN_DX(tmpK)
+        tmpY = tmpY + MP_PLAN_DY(tmpK)
+    next
+    tmpEnd = tmpX + tmpY * CELL_COLUMN_COUNT
+    assert CELLS(tmpEnd).bellyUp = 1, "its last step is onto the belly up fish"
+    CELLS(testIndex(1, 0)).bellyUp = 0
+    CELLS(testIndex(0, 1)).bellyUp = 0
+    mpPlanClear()
+    end
+endtest
+
+
+` a drag from a fish to the one beside it swaps them. the cursor walks to the first fish, and carries it.
+test mouse_drag_swaps_from_where_it_went_down from fishBoard
+    testCursor(0, 0)
+    tmpA = testIndex(4, 4)
+    tmpB = testIndex(5, 4)
+    tmpWasA = CELLS(tmpA).value
+    tmpWasB = CELLS(tmpB).value
+    tmpClickCell(4, 4)
+    runto _loop
+    TEST_MOUSE_CLICK = 1
+    runto _loop
+    ` held, and dragged onto the fish to the right
+    TEST_MOUSE_X = getCellX(5)
+    runto _loop
+    assert MP_RUSH = 1, "a drag rushes the rest of the walk"
+    tmpF = 0
+    while CELLS(tmpA).value = tmpWasA and tmpF < 200
+        runto _loop
+        tmpF = tmpF + 1
+    endwhile
+    TEST_MOUSE_CLICK = 0
+    runto _loop
+    assert CELLS(tmpA).value = tmpWasB, "the two fish swapped"
+    assert CELLS(tmpB).value = tmpWasA, "both ways"
+    assert SELECTION_POS.x = 5, "and the cursor carried the fish"
+    assert SELECTION_POS.y = 4, "on its row"
+    end
+endtest
+
+
+` a drag that is not far enough into the next cell is no swap
+test mouse_small_drag_is_only_a_click from fishBoard
+    testCursor(4, 4)
+    tmpWas = CELLS(testIndex(4, 4)).value
+    tmpClickCell(4, 4)
+    runto _loop
+    TEST_MOUSE_CLICK = 1
+    runto _loop
+    TEST_MOUSE_X = getCellX(4) + CELL_SIZE / 3
+    for tmpF = 1 to 20
+        runto _loop
+    next
+    TEST_MOUSE_CLICK = 0
+    runto _loop
+    assert MP_DRAGGED = 0, "a third of a cell is not a drag"
+    assert CELLS(testIndex(4, 4)).value = tmpWas, "nothing swapped"
+    end
+endtest
+
+
+
+
+
+
+` the wheel toward the player is undo, and away is redo, a notch at a time with a moment between
+test mouse_wheel_is_undo_and_redo from fishBoard
+    mock mouse wheel
+    endmock TMP_WHEEL
+    TMP_WHEEL = -1
+    runto _loop
+    tmpSay = mouseWheelSay()
+    assert tmpSay = 1, "toward the player is undo"
+    runto _loop
+    tmpSay = mouseWheelSay()
+    assert tmpSay = 0, "and the wheel waits a moment before the next"
+    MP_WHEEL_NEXT = 0
+    TMP_WHEEL = 1
+    runto _loop
+    tmpSay = mouseWheelSay()
+    assert tmpSay = -1, "away is redo"
+    TMP_WHEEL = 0
+    end
+endtest
+
+
+` a key takes over from the mouse: the walk that the mouse started stops
+test mouse_walk_stops_for_a_key from fishBoard
+    testCursor(0, 0)
+    tmpGo = mpPlanGo(8, 8)
+    assert MP_PLAN_N = 16, "a long walk"
+    MP_PLAN_AT = 3
+    testCursor(5, 5)
+    tmpFed = mpFeed()
+    assert tmpFed = 0, "the cursor is not where the walk left it, so it stops"
+    assert MP_PLAN_N = 0, "and forgets the rest"
+    end
+endtest
+
+
+
+` THE GRAB: the fish that the button goes down on swells and is pulled a little way after the mouse, and the fish that it
+` would swap with leans in. let go before the drag is far enough, and they spring back.
+test mouse_grab_swells_leans_and_springs_back from fishBoard
+    testCursor(4, 4)
+    tmpClickCell(4, 4)
+    runto _loop
+    TEST_MOUSE_CLICK = 1
+    runto _loop
+    assert MP_GRAB_CELL = testIndex(4, 4), "the fish under it is held"
+    TEST_MOUSE_X = getCellX(4) + CELL_SIZE / 3
+    for tmpF = 1 to 30
+        runto _loop
+    next
+    assert MP_DRAGGED = 0, "not far enough for a swap"
+    tmpOk = 0
+    if MP_SPR_X#(4) > .1 then tmpOk = 1
+    assert tmpOk = 1, "it swells"
+    tmpOk = 0
+    if MP_SPR_X#(2) > 1 then tmpOk = 1
+    assert tmpOk = 1, "and is pulled after the mouse"
+    tmpOk = 0
+    tmpMax# = MP_GRAB_REACH# * CELL_SIZE + 1
+    if MP_SPR_X#(2) < tmpMax# then tmpOk = 1
+    assert tmpOk = 1, "but only so far"
+    assert MP_LEAN_CELL = testIndex(5, 4), "the fish that it would swap with leans"
+    tmpOk = 0
+    if MP_SPR_X#(5) < 0 then tmpOk = 1
+    assert tmpOk = 1, "toward it"
+
+    TEST_MOUSE_CLICK = 0
+    tmpF = 0
+    while MP_GRAB_CELL >= 0 and tmpF < 300
+        runto _loop
+        tmpF = tmpF + 1
+    endwhile
+    assert MP_GRAB_CELL = -1, "let go, it springs back, and is let go of"
+    assert MP_LEAN_CELL = -1, "and so does the one that leaned"
+    end
+endtest
+
+
+` the outline of the cell under the mouse is pulled there by a spring: it does not jump, and it gets there
+test mouse_outline_springs_to_the_cell from fishBoard
+    TEST_MOUSE_X = getCellX(1)
+    TEST_MOUSE_Y = getCellY(1)
+    for tmpF = 1 to 4
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    assert MP_HOVER_ON = 1, "the outline shows"
+    TEST_MOUSE_X = getCellX(5)
+    runto _loop
+    tmpOk = 0
+    if MP_SPR_X#(0) < getCellX(5) - 2 then tmpOk = 1
+    assert tmpOk = 1, "it does not jump to the new cell"
+    for tmpF = 1 to 60
+        runto _loop
+    next
+    tmpOk = 0
+    if abs(MP_SPR_X#(0) - getCellX(5)) < 1 then tmpOk = 1
+    assert tmpOk = 1, "and settles on it"
+    end
+endtest
+
+
+` the outline follows the mouse while a combo plays out, when the main loop is waiting on it
+test mouse_outline_follows_during_a_combo from fishBoard
+    testPut(0, 8, 6)
+    testPut(1, 8, 6)
+    testPut(2, 8, 6)
+    TEST_MOUSE_X = getCellX(6)
+    TEST_MOUSE_Y = getCellY(2)
+    for tmpF = 1 to 4
+        TEST_MOUSE_Y = TEST_MOUSE_Y + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    REQUEST_COMBO_CHECK = 1
+    runto _combos_judged
+    TEST_MOUSE_X = getCellX(2)
+    TEST_MOUSE_Y = getCellY(5)
+    ` the mouse moved in the middle of a frame that had read it already, so it is seen on the next one, and that one's
+    ` look runs before the label comes round again
+    runto frame_combo_input
+    runto frame_combo_input
+    runto frame_combo_input
+    assert COMBO_PHASE > 0, "the combo is still playing out"
+    tmpOk = 0
+    if MP_SPR_T#(0) = getCellX(2) then tmpOk = 1
+    assert tmpOk = 1, "and the outline is headed for the cell under the mouse"
+    end
+endtest
+
+
+
+global TMP_RIGHT = 0 `the right button, as far as the game can tell
+
+` THE DRAG GOES ON: a drag that swapped, still held, swaps again into the next cell, carrying the same fish
+test mouse_drag_goes_on_for_another_swap from fishBoard
+    testCursor(4, 4)
+    testPut(4, 4, 6)
+    tmpClickCell(4, 4)
+    runto _loop
+    TEST_MOUSE_CLICK = 1
+    runto _loop
+    TEST_MOUSE_X = getCellX(5)
+    tmpF = 0
+    while CELLS(testIndex(5, 4)).value <> 6 and tmpF < 200
+        runto _loop
+        tmpF = tmpF + 1
+    endwhile
+    assert CELLS(testIndex(5, 4)).value = 6, "the first drag swaps"
+    TEST_MOUSE_X = getCellX(6)
+    tmpF = 0
+    while CELLS(testIndex(6, 4)).value <> 6 and tmpF < 200
+        runto _loop
+        tmpF = tmpF + 1
+    endwhile
+    TEST_MOUSE_CLICK = 0
+    runto _loop
+    assert CELLS(testIndex(6, 4)).value = 6, "dragged on, without letting go, it swaps again"
+    assert SELECTION_POS.x = 6, "and the cursor carried it there"
+    end
+endtest
+
+
+` THE STREAK, SEEN BEFORE THE CLICK: the outline is dark over a cell that a walk to would halve the streak bonus
+test mouse_outline_says_when_a_walk_breaks_the_streak from fishBoard
+    testCursor(1, 1)
+    HOT_BONUS = 15
+    HOT_WALKED = 0
+    TEST_MOUSE_X = getCellX(6)
+    TEST_MOUSE_Y = getCellY(1)
+    for tmpF = 1 to 4
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    assert MP_HOVER_BREAKS = 1, "a walk there breaks the streak"
+
+    ` over coral all the way, it does not
+    for tmpC = 2 to 6
+        CORAL_CELLS(testIndex(tmpC, 1)) = 1
+    next
+    MP_HOVER_BREAK_CELL = -1
+    runto _loop
+    runto _loop
+    assert MP_HOVER_BREAKS = 0, "a way over coral keeps it"
+    for tmpC = 2 to 6
+        CORAL_CELLS(testIndex(tmpC, 1)) = 0
+    next
+
+    ` nor with no streak to lose
+    HOT_BONUS = 0
+    MP_HOVER_BREAK_CELL = -1
+    runto _loop
+    runto _loop
+    assert MP_HOVER_BREAKS = 0, "nothing to lose"
+    end
+endtest
+
+
+
+
+
+
+
+
+` the right button away from the fish is the pause menu, and opens no bubbles
+test mouse_right_button_off_the_board_opens_no_bubbles from fishBoard
+    mock new right click
+    endmock TMP_RIGHT
+    grantMoveToSlot(ABILITY_INDEX_MOVE_FREE, 0)
+    TEST_MOUSE_X = 8
+    TEST_MOUSE_Y = 8
+    for tmpF = 1 to 4
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    TMP_RIGHT = 1
+    runto _loop
+    TMP_RIGHT = 0
+    runto _loop
+    assert MP_RAD_ON = 0, "no bubbles"
+    end
+endtest
+
+
+` the button of the pause menu is at the end of the hints, only while the mouse is in use
+test mouse_menu_hint_only_with_the_mouse from fishBoard
+    tmpWant = hintPartWant(7)
+    assert tmpWant = 0, "not with the keys"
+    MOUSE_ON = 1
+    tmpWant = hintPartWant(7)
+    assert tmpWant > 0, "but with the mouse"
+    MOUSE_ON = 0
+    end
+endtest
+
+
+
+
+
+` THE HAND: the pointer points, clicks as the button goes down, and holds what it drags
+test mouse_hand_points_clicks_and_holds from fishBoard
+    mock new left click
+    endmock TMP_NEW_CLICK
+    tmpClickCell(4, 4)
+    runto _loop
+    runto _loop
+    assert MP_HAND_POSE = 0, "it points"
+    tmpW = texture width(TEX_HAND_POINT)
+    assert tmpW = 48, "the picture of the hand is there"
+    TEST_MOUSE_CLICK = 1
+    TMP_NEW_CLICK = 1
+    runto _loop
+    TMP_NEW_CLICK = 0
+    assert MP_HAND_POSE = 1, "the button goes down, and it clicks"
+    tmpStart = game ms()
+    tmpF = 0
+    while game ms() - tmpStart < MP_HAND_CLICK_MS + 50 and tmpF < 300
+        runto _loop
+        tmpF = tmpF + 1
+    endwhile
+    assert MP_HAND_POSE = 2, "held on a fish, it holds it"
+    TEST_MOUSE_CLICK = 0
+    runto _loop
+    runto _loop
+    assert MP_HAND_POSE = 0, "let go, it points again"
+    end
+endtest
+
+test mouse_hand_holds_with_the_right_button_too from fishBoard
+    mock new left click
+    endmock TMP_NEW_CLICK
+    mock new right click
+    endmock TMP_RIGHT
+    mock right click
+    endmock TMP_RIGHT_HELD
+    grantMoveToSlot(ABILITY_INDEX_MOVE_BOMB3x3, 0)
+    tmpRightPress()
+    for tmpF = 1 to 4
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    TEST_MOUSE_X = getCellX(4)
+    runto _loop
+    assert MP_HAND_POSE = 0, "it points"
+    TMP_RIGHT = 1
+    TMP_RIGHT_HELD = 1
+    runto _loop
+    TMP_RIGHT = 0
+    assert MP_HAND_POSE = 1, "the right button goes down, and it clicks"
+    tmpStart = game ms()
+    tmpF = 0
+    while game ms() - tmpStart < MP_HAND_CLICK_MS + 50 and tmpF < 300
+        runto _loop
+        tmpF = tmpF + 1
+    endwhile
+    assert MP_HAND_POSE = 2, "held on a fish, it holds it"
+    TMP_RIGHT_HELD = 0
+    runto _loop
+    runto _loop
+    assert MP_HAND_POSE = 0, "let go, it points again"
+    end
+endtest
+
+
+
+` THE COLUMNS BESIDE THE BOARD: a click a little way out, on the left, is on the nearest rung of the ladder that has a kind
+` on it, and on the right, on the nearest quest of the stack. where there is none, it is nothing.
+test mouse_beside_the_board_finds_the_rung_and_the_quest from fishBoard
+    tmpWasRung = EXTINCT_RUNG(1)
+    EXTINCT_RUNG(1) = 6
+    tmpOn = mpCellAt(getCellX(0) - CELL_SIZE * 2, getCellY(extinctRungRow(1)) + 6)
+    assert tmpOn = 1, "two cells out, on the left, is the ladder"
+    assert MP_AT_CX = -1, "the column of the ladder"
+    assert MP_AT_CY = extinctRungRow(1), "on the row of its rung"
+    tmpOn = mpCellAt(getCellX(0) - CELL_SIZE, getCellY(0))
+    assert tmpOn = 0, "far from any rung that has a kind, nothing"
+    EXTINCT_RUNG(1) = tmpWasRung
+
+    tmpWasN = QS_N
+    QS_N = 2
+    tmpOn = mpCellAt(getCellX(CELL_COLUMN_COUNT - 1) + CELL_SIZE * 2, getCellY(qsRow(1)) - 5)
+    assert tmpOn = 1, "two cells out, on the right, is the stack"
+    assert MP_AT_CX = CELL_COLUMN_COUNT, "the column of the stack"
+    assert MP_AT_CY = qsRow(1), "on the row of its second quest"
+    QS_N = tmpWasN
+    end
+endtest
+
+
+` the ring glows only while there is a streak to lose: once a walk has halved it, it does not glow anywhere
+test mouse_ring_does_not_glow_after_a_walk from fishBoard
+    testCursor(1, 1)
+    HOT_BONUS = 15
+    HOT_WALKED = 1
+    TEST_MOUSE_X = getCellX(6)
+    TEST_MOUSE_Y = getCellY(6)
+    for tmpF = 1 to 30
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    tmpDark = 0
+    if MP_RING_GLOW# < .05 then tmpDark = 1
+    assert tmpDark = 1, "no glow after the walk"
+    HOT_WALKED = 0
+    TEST_MOUSE_X = getCellX(1)
+    TEST_MOUSE_Y = getCellY(1)
+    for tmpF = 1 to 30
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    tmpLit = 0
+    if MP_RING_GLOW# > .9 then tmpLit = 1
+    assert tmpLit = 1, "and a glow on the cursor's own cell while there is a streak to lose"
+    end
+endtest
+
+
+` the hint of the upgrade screen says what the mouse does, while the mouse is in use
+test mouse_upgrade_hint_has_the_mouse_words from fishBoard
+    MOUSE_ON = 1
+    upgradeHintSet(0, 1)
+    assert MP_UP_SAID = 2, "the click, and the wheel for undo"
+    upgradeHintSet(1, 0)
+    assert MP_UP_SAID = 1, "the click, and asking is a button"
+    MOUSE_ON = 0
+    upgradeHintSet(0, 1)
+    assert MP_UP_SAID = 0, "and the keys, without the mouse"
+    end
+endtest
+
+
+` THE HAND stretches a little the way that it moves, and is its own size again when it stops
+test mouse_hand_stretches_as_it_moves from fishBoard
+    TEST_MOUSE_X = 100
+    TEST_MOUSE_Y = 150
+    for tmpF = 1 to 10
+        TEST_MOUSE_X = TEST_MOUSE_X + 8
+        runto _loop
+    next
+    tmpW# = sprite width(MP_HAND_SPRITE) * sprite scale x(MP_HAND_SPRITE)
+    tmpH# = sprite height(MP_HAND_SPRITE) * sprite scale y(MP_HAND_SPRITE)
+    tmpWide = 0
+    if tmpW# > tmpH# + 1 then tmpWide = 1
+    assert tmpWide = 1, "going across, it is wider than it is tall"
+    for tmpF = 1 to 40
+        runto _loop
+    next
+    tmpW# = sprite width(MP_HAND_SPRITE) * sprite scale x(MP_HAND_SPRITE)
+    tmpSame = 0
+    if abs(tmpW# - MP_HAND_SIZE) < .5 then tmpSame = 1
+    assert tmpSame = 1, "and its own size again when it stops"
+    end
+endtest
+
+
+` NOT A QUEUE: a second click, while the cursor is still walking to the first, sends it to the second straight away, and
+` drops the moves of the keys that were waiting
+test mouse_click_replaces_the_walk_before_it from fishBoard
+    testCursor(0, 0)
+    testQueueMove(1, 0, 0, -1)
+    testQueueMove(1, 0, 0, -1)
+    testQueueMove(1, 0, 0, -1)
+    tmpClickCell(8, 0)
+    runto _loop
+    TEST_MOUSE_CLICK = 1
+    runto _loop
+    TEST_MOUSE_CLICK = 0
+    for tmpF = 1 to 4
+        runto _loop
+    next
+    ` a second click, the other way, while it walks
+    tmpClickCell(0, 6)
+    runto _loop
+    TEST_MOUSE_CLICK = 1
+    runto _loop
+    TEST_MOUSE_CLICK = 0
+    tmpF = 0
+    while (SELECTION_POS.x <> 0 or SELECTION_POS.y <> 6) and tmpF < 400
+        runto _loop
+        tmpF = tmpF + 1
+    endwhile
+    assert SELECTION_POS.x = 0, "it goes to the second click"
+    assert SELECTION_POS.y = 6, "all the way"
+    for tmpF = 1 to 30
+        runto _loop
+    next
+    assert SELECTION_POS.x = 0, "and does not go on to the first afterwards"
+    assert SELECTION_POS.y = 6, "nor anywhere else"
+    end
+endtest
+
+
+
+
+
+
+` in a quest's talk, a click is the confirm key: it goes on through the lines; and on its list, the mouse picks the line
+` that it is over, and a click takes it
+test mouse_clicks_through_a_quest_talk from fishBoard
+    mock new left click
+    endmock tmpNewClick()
+    QTALK_ENABLED = 1
+    GAME_SEED = 77
+    qsReset()
+    for tmpI = 1 to 3
+        QUEST_EVER_DONE(qsReady(tmpI)) = 0
+    next
+    tmpOk = qsAdd(QUEST_HATCH)
+    testCursor(CELL_COLUMN_COUNT - 1, qsRow(0))
+    testQueueMove(1, 0, 0, -1)
+    for tmpF = 1 to 20
+        runto update_frame
+    next
+    testQueueMove(-1, 0, 1, -1)
+    tmpF = 0
+    while QD_ON = 0 and tmpF < 200
+        runto update_frame
+        tmpF = tmpF + 1
+    endwhile
+    assert QD_ON = 1, "the talk is open"
+    TEST_MOUSE_X = 300
+    TEST_MOUSE_Y = 150
+    for tmpF = 1 to 4
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+
+    ` click until the list comes
+    tmpN = 0
+    while QD_STAGE = 0 and tmpN < 40 and QD_ON
+        runto _loop
+        TMP_CLICK_FRAME = frame number() + 1
+        TEST_MOUSE_CLICK = 1
+        runto _loop
+        runto _loop
+        TEST_MOUSE_CLICK = 0
+        tmpN = tmpN + 1
+    endwhile
+    assert QD_STAGE = 1, "clicks go on through the lines, to the list"
+    assert QD_ON = 1, "and the talk is still up"
+
+    ` the mouse over the last line picks it
+    tmpLast = QD_CHOICE_N - 1
+    tmpListY = QD_BOX_Y + QD_BOX_H - 6 - QD_CHOICE_N * 12
+    TEST_MOUSE_X = QTALK_BOX_X + 90
+    TEST_MOUSE_Y = tmpListY + tmpLast * 12 + 5
+    for tmpF = 1 to 4
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    assert QD_PICK = tmpLast, "the mouse picks the line that it is over"
+    end
+endtest
+
+
+
+
+
+
+` the mouse fades while the fish dance at the end of a round
+test mouse_fades_in_the_dance from fishBoard
+    TEST_MOUSE_X = getCellX(4)
+    TEST_MOUSE_Y = getCellY(4)
+    for tmpF = 1 to 4
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    ` held on, since there is no real party for the game to keep it going
+    for tmpF = 1 to 40
+        PARTY_WAVE = 1
+        runto _loop
+    next
+    tmpFaded = 0
+    if MP_HAND_A# < .5 then tmpFaded = 1
+    assert tmpFaded = 1, "the hand fades while the fish dance"
+    PARTY_WAVE = 0
+    for tmpF = 1 to 40
+        runto _loop
+    next
+    tmpBack = 0
+    if MP_HAND_A# > .95 then tmpBack = 1
+    assert tmpBack = 1, "and comes back after"
+    end
+endtest
+
+
+
+
+
+` THE SCHOOLS ARE GONE AROUND: a walk goes around a fish whose school is out in the background, where it can, rather than
+` step off of it and send the school away
+test mouse_walk_goes_around_a_fish_with_a_school from fishBoard
+    tmsKind = CELLS(testIndex(2, 0)).value
+    tmsWasOn = FLOCK_ON(0)
+    tmsWasKind = FLOCK_KIND(0)
+    FLOCK_ON(0) = 1
+    FLOCK_KIND(0) = tmsKind
+    FLOCK_FLY(0) = 0
+    FLOCK_FLUSH(0) = 0
+    FLOCK_LEAVE(0) = 0
+    FLOCK_BORN(0) = 0
+    testCursor(0, 0)
+    tmsGo = mpPlanGo(4, 0)
+    tmsX = 0
+    tmsY = 0
+    tmsOff = 0
+    for tmsK = 0 to MP_PLAN_N - 1
+        tmsWasX = tmsX
+        tmsWasY = tmsY
+        tmsX = tmsX + MP_PLAN_DX(tmsK)
+        tmsY = tmsY + MP_PLAN_DY(tmsK)
+        ` a step off of a fish of the school's kind, onto another kind
+        tmsFrom = CELLS(testIndex(tmsWasX, tmsWasY)).value
+        tmsTo = CELLS(testIndex(tmsX, tmsY)).value
+        if tmsFrom = tmsKind and tmsTo <> tmsKind then tmsOff = 1
+    next
+    assert tmsX = 4 and tmsY = 0, "it gets there"
+    assert tmsOff = 0, "without stepping off of a fish of the school's kind"
+    assert MP_PLAN_N > 4, "the long way round"
+
+    ` with no school out there, it goes straight
+    FLOCK_ON(0) = 0
+    tmsGo = mpPlanGo(4, 0)
+    assert MP_PLAN_N = 4, "straight there, with no school to lose"
+    FLOCK_ON(0) = tmsWasOn
+    FLOCK_KIND(0) = tmsWasKind
+    mpPlanClear()
+    end
+endtest
+
+
+` a click on a quest in the stack walks the cursor to the edge, and out onto the quest, which the board tilts back from
+test mouse_click_on_a_quest_steps_out_onto_it from fishBoard
+    mock new left click
+    endmock tmpNewClick()
+    QTALK_ENABLED = 1
+    GAME_SEED = 77
+    qsReset()
+    for tmpI = 1 to 3
+        QUEST_EVER_DONE(qsReady(tmpI)) = 0
+    next
+    tmpOk = qsAdd(QUEST_HATCH)
+    assert QS_N = 1, "a quest is waiting"
+    testCursor(3, 3)
+    TEST_MOUSE_X = getCellX(CELL_COLUMN_COUNT) + 4
+    TEST_MOUSE_Y = getCellY(qsRow(0))
+    for tmpF = 1 to 4
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    runto _loop
+    TMP_CLICK_FRAME = frame number() + 1
+    TEST_MOUSE_CLICK = 1
+    runto _loop
+    runto _loop
+    TEST_MOUSE_CLICK = 0
+    tmpF = 0
+    while QUEST_CURSOR_OUT = 0 and tmpF < 200
+        runto _loop
+        tmpF = tmpF + 1
+    endwhile
+    assert QUEST_CURSOR_OUT = 1, "the cursor is out on the quest"
+    assert QS_FOCUS = 0, "the quest that was clicked"
+    end
+endtest
+
+
+
+` with "seamless", the way can go around an edge of the board, and comes on at the other side
+test mouse_walk_goes_around_the_edge_with_seamless from fishBoard
+    testCursor(0, 4)
+    tmsGo = mpPlanGo(CELL_COLUMN_COUNT - 1, 4)
+    assert MP_PLAN_N = CELL_COLUMN_COUNT - 1, "without it, all the way across"
+    CARDS(ABILITY_INDEX_WRAP).obtained = 1
+    tmsGo = mpPlanGo(CELL_COLUMN_COUNT - 1, 4)
+    assert MP_PLAN_N = 1, "with it, one step"
+    assert MP_PLAN_DX(0) = -1, "to the left, off of the edge and on at the other side"
+    CARDS(ABILITY_INDEX_WRAP).obtained = 0
+    mpPlanClear()
+    end
+endtest
+
+
+
+
+test mouse_moves_hint_shows_while_there_is_a_move from fishBoard
+    MOUSE_ON = 1
+    assert hintPartWant(8) = 0, "no move, no hint"
+    grantMoveToSlot(ABILITY_INDEX_MOVE_BOMB3x3, 0)
+    tmpW = hintPartWant(8)
+    tmpShown = 0
+    if tmpW > 0 then tmpShown = 1
+    assert tmpShown = 1, "a move and the mouse: the hint"
+    MOUSE_ON = 0
+    assert hintPartWant(8) = 0, "no mouse, no hint"
+endtest
+
+
+
+global TMP_RIGHT_HELD = 0 `the right button, held
+
+` THE RIGHT DRAG: the right button dragged off of a fish, and let go, opens the bubbles with that way, and a move picked
+` from them goes off that way at once
+
+
+
+test mouse_right_drag_bubble_not_ready_shakes from fishBoard
+    mock new left click
+    endmock tmpNewClick()
+    mock new right click
+    endmock TMP_RIGHT
+    mock right click
+    endmock TMP_RIGHT_HELD
+    grantMoveToSlot(ABILITY_INDEX_MOVE_BOMB3x3, 0)
+    MOVE_ABILITY_BINDINGS(0).movesLeft = 3
+    testCursor(4, 4)
+    TEST_MOUSE_X = getCellX(4)
+    TEST_MOUSE_Y = getCellY(4)
+    for tmpF = 1 to 4
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    TEST_MOUSE_X = getCellX(4)
+    runto _loop
+    ` a right click with no drag is nothing now: the drag is the only way (Chris, 2026-12-04)
+    TMP_RIGHT = 1
+    TMP_RIGHT_HELD = 1
+    runto _loop
+    TMP_RIGHT = 0
+    TMP_RIGHT_HELD = 0
+    for tmpF = 1 to 25
+        runto _loop
+    next
+    assert MP_RAD_ON = 0, "a right click with no drag opens nothing"
+    ` dragged to the bomb, which is not ready, and let go there: it shakes, and they go
+    TMP_RIGHT = 1
+    TMP_RIGHT_HELD = 1
+    runto _loop
+    TMP_RIGHT = 0
+    TEST_MOUSE_X = getCellX(5) + 2
+    for tmpF = 1 to 30
+        runto _loop
+    next
+    TEST_MOUSE_X = MP_RAD_X#(0)
+    TEST_MOUSE_Y = MP_RAD_Y#(0)
+    runto _loop
+    runto _loop
+    assert MP_RAD_HOVER = 0, "on the bomb"
+    TMP_RIGHT_HELD = 0
+    runto _loop
+    tmpShook = 0
+    if MP_RAD_SHAKE_MS(0) > 0 then tmpShook = 1
+    assert tmpShook = 1, "its bubble shakes"
+    runto _loop
+    assert MP_RAD_ON = 0, "and they go"
+    assert CELLS(testIndex(5, 4)).value > 0, "nothing went off"
+    end
+endtest
+
+
+` THE RIGHT DRAG IS A MENU: the button held on a fish, dragged a cell to the right, brings the bubbles out round the fish
+` there, to the right; the mouse goes out to one, still held, and lets go on it
+function tmpRightPress()
+    TEST_MOUSE_X = getCellX(4)
+    TEST_MOUSE_Y = getCellY(4)
+endfunction
+
+test mouse_right_drag_swaps_with_the_free_move from fishBoard
+    mock new left click
+    endmock tmpNewClick()
+    mock new right click
+    endmock TMP_RIGHT
+    mock right click
+    endmock TMP_RIGHT_HELD
+    grantMoveToSlot(ABILITY_INDEX_MOVE_FREE, 0)
+    testCursor(0, 0)
+    testPut(4, 4, 6)
+    tmpRightPress()
+    for tmpF = 1 to 4
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    TEST_MOUSE_X = getCellX(4)
+    runto _loop
+    TMP_RIGHT = 1
+    TMP_RIGHT_HELD = 1
+    runto _loop
+    TMP_RIGHT = 0
+    assert MP_RAD_ON = 0, "held, nothing yet"
+    ` halfway: some of the way out
+    TEST_MOUSE_X = getCellX(4) + (getCellX(5) - getCellX(4)) / 2 + 2
+    runto _loop
+    runto _loop
+    assert MP_RAD_ON = 1, "they start to come out"
+    assert MP_RAD_DRAG = 1, "with the drag"
+    ` and come all the way out on their own, however far the drag has gone (Chris, 2026-12-03)
+    for tmpF = 1 to 40
+        runto _loop
+    next
+    tmpOut = 0
+    if MP_RAD_SHOWN#(0) >= 1 then tmpOut = 1
+    assert tmpOut = 1, "all the way out, with the drag still halfway"
+    ` the length of a swap: all out, and the way is held
+    TEST_MOUSE_X = getCellX(5) + 2
+    runto _loop
+    runto _loop
+    assert MP_RAD_LOCK = 1, "all out"
+    assert MP_RAD_WDX = 1, "to the right"
+    assert MP_RAD_CX# = getCellX(5), "round the fish it goes to"
+    tmpRight = 0
+    if MP_RAD_X#(0) > getCellX(5) + 20 then tmpRight = 1
+    assert tmpRight = 1, "fanned out to the right"
+    assert MP_RAD_N = 1, "and no cancel: letting go anywhere else is that"
+    ` out to the bubble, still held
+    for tmpF = 1 to 8
+        TEST_MOUSE_X = getCellX(5) + (MP_RAD_X#(0) - getCellX(5)) * tmpF / 8
+        TEST_MOUSE_Y = getCellY(4) + (MP_RAD_Y#(0) - getCellY(4)) * tmpF / 8
+        runto _loop
+    next
+    assert MP_RAD_LOCK = 1, "the way holds while the mouse goes out to it"
+    assert MP_RAD_HOVER = 0, "over it"
+    TMP_RIGHT_HELD = 0
+    runto _loop
+    assert MP_RAD_ON = 0, "let go on it: picked"
+    assert MOUSE_PRIMED = -1, "nothing primed"
+    for tmpF = 1 to 90
+        runto _loop
+    next
+    assert CELLS(testIndex(5, 4)).value = 6, "the fish went right, with the free move"
+    end
+endtest
+
+
+test mouse_right_drag_sets_off_a_bomb_at_once from fishBoard
+    mock new left click
+    endmock tmpNewClick()
+    mock new right click
+    endmock TMP_RIGHT
+    mock right click
+    endmock TMP_RIGHT_HELD
+    grantMoveToSlot(ABILITY_INDEX_MOVE_BOMB3x3, 0)
+    testCursor(0, 0)
+    tmpRightPress()
+    for tmpF = 1 to 4
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    TEST_MOUSE_X = getCellX(4)
+    runto _loop
+    TMP_RIGHT = 1
+    TMP_RIGHT_HELD = 1
+    runto _loop
+    TMP_RIGHT = 0
+    for tmpF = 1 to 6
+        TEST_MOUSE_Y = getCellY(4) + (getCellY(5) - getCellY(4) + 3) * tmpF / 6
+        runto _loop
+    next
+    assert MP_RAD_LOCK = 1, "all out, down"
+    assert MP_RAD_WDY = 1, "down"
+    for tmpF = 1 to 8
+        TEST_MOUSE_X = getCellX(4) + (MP_RAD_X#(0) - getCellX(4)) * tmpF / 8
+        TEST_MOUSE_Y = getCellY(5) + (MP_RAD_Y#(0) - getCellY(5)) * tmpF / 8
+        runto _loop
+    next
+    TMP_RIGHT_HELD = 0
+    runto _loop
+    for tmpF = 1 to 90
+        runto _loop
+    next
+    tmpUsed = 0
+    if MOVE_ABILITY_BINDINGS(0).movesLeft > 0 then tmpUsed = 1
+    assert tmpUsed = 1, "the bomb went off, with no priming"
+    assert MOUSE_PRIMED = -1, "and nothing is primed"
+    end
+endtest
+
+
+test mouse_right_drag_back_to_the_fish_puts_them_away from fishBoard
+    mock new right click
+    endmock TMP_RIGHT
+    mock right click
+    endmock TMP_RIGHT_HELD
+    grantMoveToSlot(ABILITY_INDEX_MOVE_BOMB3x3, 0)
+    testCursor(0, 0)
+    tmpRightPress()
+    for tmpF = 1 to 4
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    TEST_MOUSE_X = getCellX(4)
+    runto _loop
+    TMP_RIGHT = 1
+    TMP_RIGHT_HELD = 1
+    runto _loop
+    TMP_RIGHT = 0
+    TEST_MOUSE_X = getCellX(3) - 2
+    runto _loop
+    runto _loop
+    assert MP_RAD_LOCK = 1, "all out, to the left"
+    TEST_MOUSE_X = getCellX(4)
+    runto _loop
+    runto _loop
+    assert MP_RAD_ON = 0, "back on the fish, they are gone"
+    TMP_RIGHT_HELD = 0
+    for tmpF = 1 to 20
+        runto _loop
+    next
+    assert MP_RAD_ON = 0, "and letting go there is nothing: not a right click"
+    assert MOVE_ABILITY_BINDINGS(0).movesLeft = 0, "nothing went off"
+    end
+endtest
+
+
+test mouse_right_drag_let_go_on_nothing_is_nothing from fishBoard
+    mock new right click
+    endmock TMP_RIGHT
+    mock right click
+    endmock TMP_RIGHT_HELD
+    grantMoveToSlot(ABILITY_INDEX_MOVE_BOMB3x3, 0)
+    testCursor(0, 0)
+    tmpRightPress()
+    for tmpF = 1 to 4
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    TEST_MOUSE_X = getCellX(4)
+    runto _loop
+    TMP_RIGHT = 1
+    TMP_RIGHT_HELD = 1
+    runto _loop
+    TMP_RIGHT = 0
+    TEST_MOUSE_Y = getCellY(3) - 2
+    runto _loop
+    runto _loop
+    assert MP_RAD_LOCK = 1, "all out, up"
+    TMP_RIGHT_HELD = 0
+    runto _loop
+    assert MP_RAD_ON = 0, "let go on no bubble: they go"
+    for tmpF = 1 to 30
+        runto _loop
+    next
+    assert MOVE_ABILITY_BINDINGS(0).movesLeft = 0, "and nothing went off"
+    assert SELECTION_POS.x = 0, "and the cursor did not go"
+    end
+endtest
+
+
+` THE DIAGONAL, TWICE: a drag to the right has the "diagonal" at both ends of the fan, up and right at the top, down and
+` right at the bottom, and letting go on the top one swaps with the fish up and to the right
+
+
+test mouse_right_drag_fan_has_the_wheel_sign_behind from fishBoard
+    mock new left click
+    endmock tmpNewClick()
+    mock new right click
+    endmock TMP_RIGHT
+    mock right click
+    endmock TMP_RIGHT_HELD
+    grantMoveToSlot(ABILITY_INDEX_MOVE_DIAGONAL, 0)
+    grantMoveToSlot(ABILITY_INDEX_MOVE_BOMB3x3, 1)
+    grantMoveToSlot(ABILITY_INDEX_MOVE_ROTATE, 2)
+    grantMoveToSlot(ABILITY_INDEX_MOVE_FREE, 3)
+    testCursor(0, 0)
+    tmpRightPress()
+    for tmpF = 1 to 4
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    TEST_MOUSE_X = getCellX(4)
+    runto _loop
+    TMP_RIGHT = 1
+    TMP_RIGHT_HELD = 1
+    runto _loop
+    TMP_RIGHT = 0
+    TEST_MOUSE_X = getCellX(5) + 2
+    for tmpF = 1 to 30
+        runto _loop
+    next
+    assert MP_RAD_N = 2, "a bubble for each move but the diagonal and the rotate"
+    tmpSides = 0
+    if MP_RAD_Y#(0) < getCellY(4) and MP_RAD_Y#(1) > getCellY(4) then tmpSides = 1
+    assert tmpSides = 1, "one to each side of straight on"
+    tmpC = 0
+    for tmpI = 0 to MP_ARW_N - 1
+        if MP_ARW_KIND(tmpI) = MP_ARW_DIAG then tmpC = tmpC + 1
+    next
+    assert tmpC = 2, "an arrow on each corner"
+    assert MP_ROT_LABEL = 1, "the wheel's sign"
+    tmpBehind = 0
+    if MP_ROT_LABEL_X# < getCellX(4) and MP_ROT_LABEL_Y# = getCellY(4) then tmpBehind = 1
+    assert tmpBehind = 1, "behind the fish, away from the way that the drag goes"
+    TMP_RIGHT_HELD = 0
+    runto _loop
+    end
+endtest
+
+test mouse_right_drag_diagonal_is_a_corner from fishBoard
+    mock new left click
+    endmock tmpNewClick()
+    mock new right click
+    endmock TMP_RIGHT
+    mock right click
+    endmock TMP_RIGHT_HELD
+    grantMoveToSlot(ABILITY_INDEX_MOVE_DIAGONAL, 0)
+    grantMoveToSlot(ABILITY_INDEX_MOVE_BOMB3x3, 1)
+    testCursor(0, 0)
+    testPut(4, 4, 6)
+    tmpRightPress()
+    for tmpF = 1 to 4
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    TEST_MOUSE_X = getCellX(4)
+    runto _loop
+    TMP_RIGHT = 1
+    TMP_RIGHT_HELD = 1
+    runto _loop
+    TMP_RIGHT = 0
+    TEST_MOUSE_X = getCellX(5) + 2
+    for tmpF = 1 to 30
+        runto _loop
+    next
+    for tmpF = 1 to 6
+        TEST_MOUSE_X = getCellX(5) + 2 + (getCellX(5) - getCellX(5) - 2) * tmpF / 6
+        TEST_MOUSE_Y = getCellY(4) + (getCellY(3) - getCellY(4)) * tmpF / 6
+        runto _loop
+    next
+    assert MP_DIAG_SIDE = -1, "the corner up"
+    TMP_RIGHT_HELD = 0
+    runto _loop
+    for tmpF = 1 to 120
+        runto _loop
+    next
+    assert CELLS(testIndex(5, 3)).value = 6, "the fish went up and to the right"
+    end
+endtest
+
+test mouse_right_drag_rotate_is_a_notch_of_the_wheel from fishBoard
+    mock new left click
+    endmock tmpNewClick()
+    mock new right click
+    endmock TMP_RIGHT
+    mock right click
+    endmock TMP_RIGHT_HELD
+    mock mouse wheel
+    endmock TMP_WHEEL
+    grantMoveToSlot(ABILITY_INDEX_MOVE_ROTATE, 0)
+    grantMoveToSlot(ABILITY_INDEX_MOVE_BOMB3x3, 1)
+    testCursor(0, 0)
+    tmpRightPress()
+    for tmpF = 1 to 4
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    TEST_MOUSE_X = getCellX(4)
+    runto _loop
+    TMP_RIGHT = 1
+    TMP_RIGHT_HELD = 1
+    runto _loop
+    TMP_RIGHT = 0
+    TEST_MOUSE_X = getCellX(5) + 2
+    for tmpF = 1 to 30
+        runto _loop
+    next
+    ` to the fish at 6, 5, and a notch toward the player
+    TEST_MOUSE_X = getCellX(6)
+    TEST_MOUSE_Y = getCellY(5)
+    runto _loop
+    MP_WHEEL_NEXT = 0
+    TMP_WHEEL = -1
+    runto _loop
+    TMP_WHEEL = 0
+    runto _loop
+    assert MP_SHAPE_ON = 1, "the box"
+    assert MP_WHEEL_SAY = 0, "and not an undo"
+    assert MP_SHAPE_SPIN_DIR = 1, "toward the player is clockwise"
+    assert MP_SHAPE_A = 2, "two across"
+    assert MP_SHAPE_B = 1, "one down"
+    for tmpF = 1 to 10
+        runto _loop
+    next
+    TMP_RIGHT_HELD = 0
+    runto _loop
+    for tmpF = 1 to 120
+        runto _loop
+    next
+    assert ROTATE_LAST_COUNT = 6, "the six fish of a box of three by two went round"
+    assert ROTATE_LAST_CLOCKWISE = 1, "clockwise"
+    assert SELECTION_POS.x = 6 and SELECTION_POS.y = 5, "and the cursor is on the far corner, with no walk there"
+    end
+endtest
+
+test mouse_right_press_and_scroll_is_a_rotate_at_once from fishBoard
+    mock new left click
+    endmock tmpNewClick()
+    mock new right click
+    endmock TMP_RIGHT
+    mock right click
+    endmock TMP_RIGHT_HELD
+    mock mouse wheel
+    endmock TMP_WHEEL
+    grantMoveToSlot(ABILITY_INDEX_MOVE_ROTATE, 0)
+    grantMoveToSlot(ABILITY_INDEX_MOVE_BOMB3x3, 1)
+    testCursor(0, 0)
+    tmpRightPress()
+    for tmpF = 1 to 4
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    ` a little up and to the left of the middle of the fish
+    TEST_MOUSE_X = getCellX(4) - 3
+    TEST_MOUSE_Y = getCellY(4) - 3
+    runto _loop
+    TMP_RIGHT = 1
+    TMP_RIGHT_HELD = 1
+    runto _loop
+    TMP_RIGHT = 0
+    runto _loop
+    assert MP_RAD_LOCK = 0, "no drag yet"
+    assert HINT_PART_ALPHA#(5) >= 0, "the undo hint is there to go"
+    MP_WHEEL_NEXT = 0
+    TMP_WHEEL = 1
+    runto _loop
+    TMP_WHEEL = 0
+    runto _loop
+    assert MP_SHAPE_ON = 1, "the box, at once"
+    assert MP_SHAPE_A = 1, "two by two"
+    assert MP_SHAPE_B = -1, "up, the side the mouse is on"
+    assert MP_SHAPE_D1X = -1, "and to the left"
+    for tmpF = 1 to 30
+        runto _loop
+    next
+    assert HINT_PART_ALPHA#(5) = 0, "no undo hint while the wheel turns a box"
+    TMP_RIGHT_HELD = 0
+    runto _loop
+    for tmpF = 1 to 60
+        runto _loop
+    next
+    assert ROTATE_LAST_COUNT = 4, "the four fish went round"
+    assert ROTATE_LAST_CLOCKWISE = 0, "away from the player is the other way"
+    assert SELECTION_POS.x = 3 and SELECTION_POS.y = 3, "the cursor is on the far corner"
+    end
+endtest
+
+test mouse_right_drag_wheel_the_other_way_turns_it_the_other_way from fishBoard
+    mock new left click
+    endmock tmpNewClick()
+    mock new right click
+    endmock TMP_RIGHT
+    mock right click
+    endmock TMP_RIGHT_HELD
+    mock mouse wheel
+    endmock TMP_WHEEL
+    grantMoveToSlot(ABILITY_INDEX_MOVE_ROTATE, 0)
+    grantMoveToSlot(ABILITY_INDEX_MOVE_BOMB3x3, 1)
+    testCursor(0, 0)
+    tmpRightPress()
+    for tmpF = 1 to 4
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    TEST_MOUSE_X = getCellX(4)
+    runto _loop
+    TMP_RIGHT = 1
+    TMP_RIGHT_HELD = 1
+    runto _loop
+    TMP_RIGHT = 0
+    TEST_MOUSE_X = getCellX(5) + 2
+    for tmpF = 1 to 30
+        runto _loop
+    next
+    ` back over to the fish at 2, 3: a box up and to the left
+    TEST_MOUSE_X = getCellX(2)
+    TEST_MOUSE_Y = getCellY(3)
+    runto _loop
+    MP_WHEEL_NEXT = 0
+    TMP_WHEEL = -1
+    runto _loop
+    TMP_WHEEL = 0
+    runto _loop
+    MP_WHEEL_NEXT = 0
+    TMP_WHEEL = 1
+    runto _loop
+    TMP_WHEEL = 0
+    runto _loop
+    assert MP_SHAPE_ON = 1, "the box"
+    assert MP_SHAPE_SPIN_DIR = -1, "away from the player is the other way"
+    TMP_RIGHT_HELD = 0
+    runto _loop
+    for tmpF = 1 to 120
+        runto _loop
+    next
+    assert ROTATE_LAST_COUNT = 6, "the six fish of a box of three by two went round"
+    assert ROTATE_LAST_CLOCKWISE = 0, "the other way"
+    end
+endtest
+
+test mouse_right_drag_box_back_on_the_fish_is_the_fan from fishBoard
+    mock new left click
+    endmock tmpNewClick()
+    mock new right click
+    endmock TMP_RIGHT
+    mock right click
+    endmock TMP_RIGHT_HELD
+    mock mouse wheel
+    endmock TMP_WHEEL
+    grantMoveToSlot(ABILITY_INDEX_MOVE_ROTATE, 0)
+    grantMoveToSlot(ABILITY_INDEX_MOVE_BOMB3x3, 1)
+    testCursor(0, 0)
+    tmpRightPress()
+    for tmpF = 1 to 4
+        TEST_MOUSE_X = TEST_MOUSE_X + 1 - (tmpF mod 2) * 2
+        runto _loop
+    next
+    TEST_MOUSE_X = getCellX(4)
+    runto _loop
+    TMP_RIGHT = 1
+    TMP_RIGHT_HELD = 1
+    runto _loop
+    TMP_RIGHT = 0
+    TEST_MOUSE_X = getCellX(5) + 2
+    for tmpF = 1 to 30
+        runto _loop
+    next
+    MP_WHEEL_NEXT = 0
+    TMP_WHEEL = -1
+    runto _loop
+    TMP_WHEEL = 0
+    runto _loop
+    assert MP_SHAPE_ON = 1, "the box"
+    TEST_MOUSE_X = getCellX(4)
+    TEST_MOUSE_Y = getCellY(4)
+    for tmpF = 1 to 4
+        runto _loop
+    next
+    assert MP_SHAPE_ON = 0, "no box"
+    for tmpF = 1 to 20
+        runto _loop
+    next
+    assert MP_RAD_GONE# < .1, "the fan again"
+    TMP_RIGHT_HELD = 0
+    runto _loop
+    end
+endtest

@@ -671,6 +671,17 @@ assign_ability_selection:
         return
     endif
 
+    ` THE CARDS GO ROUND: how many of the cards that can be dealt have not been shown. when there are none, the round is
+    ` over, and every card can be dealt again. see fish_headers.
+    shownLeft = cardsUnshown()
+    if shownLeft = 0
+        for shownI = 0 to CARD_LENGTH - 1
+            CARD_SHOWN(shownI) = 0
+        next
+        shownLeft = cardsUnshown()
+    endif
+    shownTaken = 0 `how many of this screen's cards are ones that had not been shown
+
     for i = 0 to choiceCount
         
         ` need to fill up this index.
@@ -745,9 +756,15 @@ assign_ability_selection:
                         next
                     endif
                 endif
+                ` one that was shown and skipped waits while there is one that has not been shown. after enough tries
+                ` that is given up on, because the ones that have not been shown may not be dealt here for other reasons.
+                if valid and CARD_SHOWN(candidate) and maxIter > 20
+                    if shownLeft - shownTaken > 0 then valid = 0
+                endif
                 if valid
                     found = 1
                     CARD_CHOICE_INDEXES(i) = candidate
+                    if CARD_SHOWN(candidate) = 0 then shownTaken = shownTaken + 1
                 endif
             endif
         
@@ -756,6 +773,11 @@ assign_ability_selection:
             CARD_CHOICE_INDEXES(i) = ABILITY_INDEX_MOVE_BUNDLE
         endif
 
+    next
+
+    ` these have been shown now. a card that is taken from them is cleared again (logUpgrade's caller).
+    for i = 0 to choiceCount
+        CARD_SHOWN(CARD_CHOICE_INDEXES(i)) = 1
     next
 
 
@@ -822,7 +844,7 @@ bind_ability_choices:
         cardTakesLeft = CARDS(a.abilityIndex).maxUses - CARDS(a.abilityIndex).uses
         cardHasPips = 0
         if CARDS(a.abilityIndex).maxUses > 0 then cardHasPips = 1
-        cardDesc$ = CARDS(a.abilityIndex).desc$
+        cardDesc$ = upgradeCardDesc(a.abilityIndex)
         ` the card is still dealt once Ava has gone, so that the seed deals the same, and it says that it does nothing.
         ` see SHE HAS GONE in fish_headers_ava.
         if a.abilityIndex = ABILITY_INDEX_ANGLER
@@ -1400,6 +1422,7 @@ handle_ability_selection:
 
                 ` write down what was picked, and on which move, for the table of high scores
                 logUpgrade(selectedAbilityIndex)
+                CARD_SHOWN(selectedAbilityIndex) = 0 `taken, so not skipped. see THE CARDS GO ROUND in fish_headers.
 
                 ` the bubble that the pick uses pops, on the card, before anything else. see THE PIPS. not after a page
                 ` that made room: the cards went away for it.
@@ -1684,6 +1707,8 @@ return
 frame_ability_selection:
     ` the main loop does not run while the upgrade screen is up, so this has to keep the input icons right itself
     gosub frame_input_icons
+    ` and the words of its hint, and the button that asks the angler, with the mouse. see fish_headers_mouseplay.
+    mpUpgradeStep()
 
     ` and it has to keep the bubbles and the music going, too
     updateBubbles()
@@ -1845,6 +1870,11 @@ frame_move_ability_render:
     if moveHoldMs > 100 then moveHoldMs = 100
     moveHoldMs# = moveHoldMs
 
+    ` where each row is, for a click of the mouse. see THE SPECIAL MOVES in fish_headers_mouseplay.
+    for n = 0 to MOVE_SLOT_COUNT - 1
+        MOUSE_SLOT_TOP(n) = -1
+    next
+
     if MOVE_ABILITY_COUNT > 0
         ` the moves are listed in the order of their slots, packed together, so a slot that is
         ` empty does not leave a gap. moveRow is the row that the move is on, counted from the bottom.
@@ -1872,6 +1902,8 @@ frame_move_ability_render:
 
             ` it swells while the button is held, if the move is ready, and eases back when it is not
             moveHoldWant = action down(moveAbility.actionId)
+            if MOUSE_PRIMED = n then moveHoldWant = 1 `primed by a click, for the next drag. see fish_headers_mouseplay.
+            if MOUSE_LIT_SLOT = n then moveHoldWant = 1 `the bubble, corner or box of a right drag that the mouse is on
             if moveAbility.movesLeft > 0 then moveHoldWant = 0
             if movePunching then moveHoldWant = 0
             if moveHoldWant
@@ -1921,11 +1953,14 @@ frame_move_ability_render:
 
             ` the key is always there. while the move recharges, the key is faint, and the number
             ` of moves left to wait shows up on top of it.
+            ` while the mouse is in use, the keys are not shown: a click on the row primes the move.
+            moveKeyA# = 1
+            if MOUSE_ON then moveKeyA# = 0
             if moveAbility.movesLeft > 0
-                set text alpha moveAbility.keyTextId, moveFade# * 40
+                set text alpha moveAbility.keyTextId, moveFade# * 40 * moveKeyA#
                 set text alpha moveAbility.timerTextId, moveFade# * 240
             else
-                set text alpha moveAbility.keyTextId, moveFade# * 255
+                set text alpha moveAbility.keyTextId, moveFade# * 255 * moveKeyA#
                 set text alpha moveAbility.timerTextId, 0
             endif
 
@@ -1938,6 +1973,7 @@ frame_move_ability_render:
             rowShake# = sin(game ms() * .045) * 4 * tweenVal(moveAbility.useShakeTweenId)
             set text position moveAbility.titleTextId, MOVE_LIST_NAME_X + .5 + rowShake#, ABILITY_ROWS_Y - (moveRow*18 + moveTitleLift#)
             set text position moveAbility.keyTextId, MOVE_LIST_KEY_X + .5 + rowShake#, ABILITY_ROWS_Y + 10 - moveRow*18
+            MOUSE_SLOT_TOP(n) = ABILITY_ROWS_Y - moveRow*18
 
             ` and only the number shakes when the move gets used before it is ready
             moveShake# = sin(game ms() * .045) * 4 * tweenVal(moveAbility.shakeTweenId)
@@ -2094,6 +2130,33 @@ endfunction
 ` the names and descriptions of the cards, in the language of the game. setup_abilities calls this
 ` once the cards are made, and it can be called again after the language changes. it only writes
 ` name$ and desc$, so the cards that have been taken stay taken. the strings are in ability.csv.
+` the words of the "jellies" card, with the chance that `jdCopies` of it give: how many new fish in a hundred are jellyfish,
+` before any "rays" cards water it down. the upgrade screen asks for one more than are owned, so a card that is offered says
+` what taking it would make; everywhere else, it is what is owned (Chris, 2026-12-03). see JELLIES in fish_headers.
+function jelliesDesc(jdCopies)
+    if jdCopies < 1 then jdCopies = 1
+    if jdCopies > JELLY_MAX then jdCopies = JELLY_MAX
+    jdChance = JELLY_SPAWN_CHANCE + (jdCopies - 1) * JELLY_SPAWN_STEP
+    jdDesc$ = loc$("ability.jellies.desc", "percent", jdChance)
+endfunction jdDesc$
+
+` what a card says on the upgrade screen, where a card that can be taken again tells what one more would do
+function upgradeCardDesc(ucdIndex)
+    ucdDesc$ = CARDS(ucdIndex).desc$
+    if ucdIndex = ABILITY_INDEX_JELLIES then ucdDesc$ = jelliesDesc(CARDS(ucdIndex).uses + 1)
+endfunction ucdDesc$
+
+` THE CARDS GO ROUND: how many cards could be dealt now, and have not been shown this time round. see fish_headers.
+function cardsUnshown()
+    cuN = 0
+    for cuI = 0 to CARD_LENGTH - 1
+        if CARD_SHOWN(cuI) = 0
+            cuOk = cardCanBeDealt(cuI)
+            if cuOk then cuN = cuN + 1
+        endif
+    next
+endfunction cuN
+
 function loadCardStrings()
     ` instants
     CARDS(ABILITY_INDEX_MOVE_BUNDLE).name$ = loc$("ability.negativemoves.name")
@@ -2128,7 +2191,7 @@ function loadCardStrings()
     CARDS(ABILITY_INDEX_BOTTOMS_UP).name$ = loc$("ability.bottomsup.name")
     CARDS(ABILITY_INDEX_BOTTOMS_UP).desc$ = loc$("ability.bottomsup.desc", "percent", BOTTOMS_UP_CHANCE)
     CARDS(ABILITY_INDEX_JELLIES).name$ = loc$("ability.jellies.name")
-    CARDS(ABILITY_INDEX_JELLIES).desc$ = loc$("ability.jellies.desc", "first", JELLY_SPAWN_CHANCE, "second", JELLY_SPAWN_CHANCE + JELLY_SPAWN_STEP, "third", JELLY_SPAWN_CHANCE + JELLY_SPAWN_STEP * 2)
+    CARDS(ABILITY_INDEX_JELLIES).desc$ = jelliesDesc(CARDS(ABILITY_INDEX_JELLIES).uses)
     CARDS(ABILITY_INDEX_RAYS).name$ = loc$("ability.rays.name")
     CARDS(ABILITY_INDEX_RAYS).desc$ = loc$("ability.rays.desc", "first", RAY_SPAWN_CHANCE, "second", RAY_SPAWN_CHANCE + RAY_SPAWN_STEP, "third", RAY_SPAWN_CHANCE + RAY_SPAWN_STEP * 2)
     CARDS(ABILITY_INDEX_LISTEN).name$ = loc$("ability.listen.name")

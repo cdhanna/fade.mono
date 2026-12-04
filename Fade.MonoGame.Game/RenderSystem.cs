@@ -450,6 +450,7 @@ public static class RenderSystem
         mainBufferScale = default;
         mainBufferSize = default;
         renderWidth = renderHeight = 0;
+        pointerSpriteId = 0;
         renderScale = 1;
         screenPadLeft = screenPadRight = screenPadTop = screenPadBottom = 0;
         screenShakeOffset = default;
@@ -952,6 +953,16 @@ public static class RenderSystem
         for (var i = 0; i < n; i++) items[i] = _sortItems[i];
     }
 
+    /// <summary>
+    /// The sprite that is put where the mouse is, every frame that is drawn, or 0 for none. See `pointer sprite`.
+    /// </summary>
+    public static int pointerSpriteId;
+
+    /// <summary>
+    /// True while the mouse is over an ImGui window: the pointer sprite is not drawn then, since the computer's pointer is.
+    /// </summary>
+    public static bool pointerOverDebug;
+
     public static void RenderAll2(SpriteBatch sb)
     {
         var localOutputs = SortedOutputs();
@@ -995,6 +1006,25 @@ public static class RenderSystem
             var cameraTargetWidth = output.targets == null ? mainBuffer.Width : output.targets[0].Width;
             var cameraTargetHeight = output.targets == null ? mainBuffer.Height : output.targets[0].Height;
             var outputMatrix = GetOutputMatrix(output.cameraId, cameraTargetWidth, cameraTargetHeight, OutputScale(output));
+
+            // the pointer: a sprite that the game wants where the mouse is, put there now, on every frame that is drawn,
+            // even the frames of a loop of the game's that does not move it. through the camera of this output, so that it
+            // is where the mouse is on the screen whatever the camera looks at. see `pointer sprite`.
+            if (pointerSpriteId > 0)
+            {
+                SpriteSystem.GetSpriteIndex(pointerSpriteId, out var pointerIndex, out var pointer);
+                if (!pointer.hidden && SpriteSystem.DoesFlagContainId(output.id, pointer.outputIdFlags))
+                {
+                    var outputScale = OutputScale(output);
+                    var view = CameraSystem.GetTranslation(output.cameraId, cameraTargetWidth / outputScale, cameraTargetHeight / outputScale);
+                    var mouseX = (InputSystem.mouseState.X - mainBufferPosition.X) / mainBufferSize.X * renderWidth;
+                    var mouseY = (InputSystem.mouseState.Y - mainBufferPosition.Y) / mainBufferSize.Y * renderHeight;
+                    pointer.position = new Vector2((int)mouseX - view.X, (int)mouseY - view.Y);
+                    // over an ImGui window, it is out of the way: the computer's own pointer is there
+                    if (pointerOverDebug) pointer.position = new Vector2(-10000, -10000);
+                    SpriteSystem.sprites[pointerIndex] = pointer;
+                }
+            }
 
             // Resolved once here for the same reason as the matrix above: the item loop
             // re-Begins on every effect change, and each of those batches needs the same

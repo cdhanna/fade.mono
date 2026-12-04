@@ -1,0 +1,3325 @@
+` PLAYING WITH THE MOUSE. see fish_headers_mouseplay for what it does, and why it goes through the queue of moves.
+`
+` the rest of the game does these things for it:
+` - the main loop comes to frame_mouse_play once a frame, menus and all: the right button, the hints, the special
+`   moves, the angler's skip, and the outline of the cell under the mouse
+` - collectInput calls mousePlayStep(), where the keys are read, so the presses and drags on the board are read behind
+`   the same doors as the keys (a round that is over, a lesson that holds the input)
+` - process_input calls mousePlayChain() when a step of THE RUSH is done, so that the next one starts on the same frame
+` - startLiveMove takes how long a step of a plan lasts from MP_STEP_MS
+` - undoKeysRead and the tutorial's undo board take the wheel from mouseWheelSay()
+` - frame_move_ability_render keeps MOUSE_SLOT_TOP, swells a primed move, and puts the keys away while the mouse is in use
+` - rotateWalkOver and diagonalWaitOver take MOUSE_SLOT_HELD as the key of the move being held
+` - spacePlayFrame reads its own drags. see spaceMouse.
+
+goto routines_mouseplay_exit
+
+frame_mouse_play:
+    mousePlayFrame()
+return
+
+routines_mouseplay_exit:
+
+
+` the whole number at or under a number. one that is cut to a whole number goes toward 0, which is not that for one under 0.
+function mpFloor(mflX#)
+    mflI = mflX#
+    if mflI > mflX# then mflI = mflI - 1
+endfunction mflI
+
+
+` once a frame, from the main loop
+function mousePlayFrame()
+    mouseStep()
+
+    ` a menu has the mouse to itself
+    if MENU_MODE
+        mpHoverHide()
+        MP_DOWN = 0
+        MOUSE_SLOT_HELD = 0
+        exitfunction
+    endif
+
+    ` the words of the hints say what the mouse does, while it is the mouse that is in use
+    if MP_HINTS_MOUSE <> MOUSE_ON
+        MP_HINTS_MOUSE = MOUSE_ON
+        mpHintWords()
+    endif
+
+    ` the right button, and the bubble of moves that it opens. see THE BUBBLE OF MOVES in fish_headers_mouseplay.
+    mpMenuStep()
+
+    if MOUSE_CLICKED
+        ` the hints along the bottom do what their keys do
+        mpHintClicks()
+    endif
+    ` (a click on a move's row primed it, once: the right drag is the only way now. Chris, 2026-12-04)
+    ` the angler is hurried along by a click, wherever the confirm key would. see THE SKIP HINT in fish_headers_guide.
+    if MOUSE_CLICKED
+        if GUIDE_SKIP_CAN
+            MOUSE_CLICKED = 0
+            press action ACT_CONFIRM
+        endif
+    endif
+
+    mpHoverStep()
+    mpButtonsStep()
+endfunction
+
+
+` the words of the hints for moving, swapping and info mode: the keys' (a picture of a key, and a word), or, while the
+` mouse is in use, a picture of a click and of a drag, and info mode as a button with only its word on it. the angler puts
+` the hint of info mode back after it has had the row, and comes here to do it.
+function mpHintWords()
+    if HINT_PART_TEXTS(0) = 0 then exitfunction
+    if MOUSE_ON
+        set text loc HINT_PART_TEXTS(0), "intro.hint.mouse.move"
+        set text loc HINT_PART_TEXTS(1), "intro.hint.mouse.swap"
+    else
+        set text loc HINT_PART_TEXTS(0), "intro.hint.move"
+        set text loc HINT_PART_TEXTS(1), "intro.hint.swap"
+    endif
+    for mhwP = 2 to 4
+        hintPartWords(mhwP)
+    next
+endfunction
+
+
+` a hint along the bottom says this one (HW_INFO and the rest): its words now, and again whenever the mouse or the keys
+` take over. the ones that are buttons for the mouse are only their word then, with no picture of a key.
+function hintPartSay(hpsPart, hpsWhich)
+    HINT_PART_WHICH(hpsPart) = hpsWhich
+    hintPartWords(hpsPart)
+endfunction
+
+function hintPartWords(hpwPart)
+    hpwId = HINT_PART_TEXTS(hpwPart)
+    if hpwId = 0 then exitfunction
+    hpwWhich = HINT_PART_WHICH(hpwPart)
+    if MOUSE_ON
+        if hpwWhich = HW_INFO then set text loc hpwId, "intro.hint.mouse.info"
+        if hpwWhich = HW_START_OVER then set text loc hpwId, "angler.puzzle.hint.mouse"
+        if hpwWhich = HW_UNDO then set text loc hpwId, "angler.puzzle.hint.undo.mouse"
+        if hpwWhich = HW_SHOW_ME then set text loc hpwId, "angler.lesson.hint.showme.mouse"
+        if hpwWhich = HW_LEAVE then set text loc hpwId, "quest.q2.hint.leave.mouse"
+        if hpwWhich = HW_RETEACH then set text loc hpwId, "angler.lesson.hint.reteach.mouse"
+    else
+        if hpwWhich = HW_INFO then set text loc hpwId, "intro.hint.info"
+        if hpwWhich = HW_START_OVER then set text loc hpwId, "angler.puzzle.hint"
+        if hpwWhich = HW_UNDO then set text loc hpwId, "angler.puzzle.hint.undo"
+        if hpwWhich = HW_SHOW_ME then set text loc hpwId, "angler.lesson.hint.showme"
+        if hpwWhich = HW_LEAVE then set text loc hpwId, "quest.q2.hint.leave"
+        if hpwWhich = HW_RETEACH then set text loc hpwId, "angler.lesson.hint.reteach"
+    endif
+endfunction
+
+
+` the hint of a talk (TH_GO_ON and the rest): the confirm key, or a click while the mouse is in use. a click is the
+` confirm key in a talk. see THE MOUSE in fish_headers_mouse.
+function talkHintSay(thsId, thsWhich)
+    if MOUSE_ON
+        if thsWhich = TH_GO_ON then set text loc thsId, "angler.hint.goon.mouse"
+        if thsWhich = TH_SKIP then set text loc thsId, "intro.hint.skip.mouse"
+        if thsWhich = TH_PICK then set text loc thsId, "angler.hint.pick.mouse"
+        if thsWhich = TH_ASK then set text loc thsId, "angler.hint.ask.mouse"
+    else
+        if thsWhich = TH_GO_ON then set text loc thsId, "angler.hint.goon"
+        if thsWhich = TH_SKIP then set text loc thsId, "intro.hint.skip"
+        if thsWhich = TH_PICK then set text loc thsId, "angler.hint.pick"
+        if thsWhich = TH_ASK then set text loc thsId, "angler.hint.ask"
+    endif
+endfunction
+
+
+` the box of a hint along the bottom, as a button: MP_BOX_X and the rest. 0 when it is not there to be clicked.
+function mpBtnPart(mbpI)
+    mbpPart = mbpI + 2
+    if mbpI = 3 then mbpPart = 7
+endfunction mbpPart
+
+function mpHintBox(mhbPart)
+    if MOUSE_ON = 0 then exitfunction 0
+    if HINT_VISIBLE = 0 then exitfunction 0
+    if HINT_GAME_ON = 0 then exitfunction 0
+    if HINT_PART_ALPHA#(mhbPart) <= 10 then exitfunction 0
+    mhbId = HINT_PART_TEXTS(mhbPart)
+    mhbW# = get text size x(mhbId)
+    mhbX# = text x(mhbId)
+    if mhbPart = 5 or mhbPart = 6 then mhbX# = mhbX# - mhbW# / 2
+    MP_BOX_X = mhbX# - 4
+    MP_BOX_Y = WORLD_HEIGHT - HINT_PART_SIZE - 3
+    MP_BOX_W = mhbW# + 8
+    MP_BOX_H = HINT_PART_SIZE + 3
+endfunction 1
+
+` the box of a special move's row, as a button
+function mpSlotBox(msbN)
+    if MOUSE_ON = 0 then exitfunction 0
+    if INFO_MODE then exitfunction 0
+    if MOUSE_SLOT_TOP(msbN) < 0 then exitfunction 0
+    ` around the name: the key is not shown while the mouse is in use. a name that swells, while it is primed, still fits.
+    msbW# = get text size x(MOVE_ABILITY_BINDINGS(msbN).titleTextId)
+    if msbW# < MOVE_LIST_NAME_WIDTH then msbW# = MOVE_LIST_NAME_WIDTH
+    MP_BOX_X = MOVE_LIST_NAME_X - 5
+    MP_BOX_Y = MOUSE_SLOT_TOP(msbN) - 1
+    MP_BOX_W = msbW# + 10
+    MP_BOX_H = 16
+endfunction 1
+
+
+` THE BUTTONS: a panel and an outline behind each thing that can be clicked, lit while the mouse is over it. once a frame,
+` from the main loop and from the moves of a combo, so that they light up while fish are popping too.
+function mpButtonsStep()
+    mbsFrame = frame number()
+    if mbsFrame = MP_BTN_FRAME then exitfunction
+    MP_BTN_FRAME = mbsFrame
+    if MP_BTN_MADE = 0
+        if MOUSE_ON = 0 then exitfunction
+        MP_BTN_MADE = 1
+        for mbsI = 0 to MP_BTN_COUNT - 1
+            reserve sprite id(mbsSpr)
+            sprite mbsSpr, 0, 0, TEX_PIXEL
+            set sprite offset mbsSpr, 0, 0
+            order sprite mbsSpr, ORDER_HUD_TEXT - 8
+            hide sprite mbsSpr
+            MP_BTN_SPRITE(mbsI) = mbsSpr
+            MP_BTN_BORDER(mbsI) = createInfoBorder(ORDER_HUD_TEXT - 7)
+            showInfoBorder(MP_BTN_BORDER(mbsI), 0)
+        next
+    endif
+    for mbsI = 0 to MP_BTN_COUNT - 1
+        mbsOn = 0
+        mbsFade# = 1
+        mbsLit = 0
+        if mbsI < MP_BTN_HINTS
+            mbsPart = mpBtnPart(mbsI)
+            mbsOn = mpHintBox(mbsPart)
+            if mbsOn
+                mbsFade# = HINT_PART_ALPHA#(mbsPart) / HINT_PART_SHOWN_ALPHA
+                if mbsFade# > 1 then mbsFade# = 1
+            endif
+        else
+            ` the rows of the special moves are not buttons any more: the right drag is the way to them (Chris, 2026-12-04)
+            mbsOn = 0
+        endif
+        if MENU_MODE then mbsOn = 0
+        mbsHot = 0
+        if mbsOn then mbsHot = mouseOver(MP_BOX_X, MP_BOX_Y, MP_BOX_W, MP_BOX_H)
+        if mbsHot
+            MP_BTN_HOT#(mbsI) = MP_BTN_HOT#(mbsI) + .25
+            if MP_BTN_HOT#(mbsI) > 1 then MP_BTN_HOT#(mbsI) = 1
+        else
+            MP_BTN_HOT#(mbsI) = MP_BTN_HOT#(mbsI) - .12
+            if MP_BTN_HOT#(mbsI) < 0 then MP_BTN_HOT#(mbsI) = 0
+        endif
+        if mbsOn
+            mbsHot# = MP_BTN_HOT#(mbsI)
+            position sprite MP_BTN_SPRITE(mbsI), MP_BOX_X, MP_BOX_Y
+            size sprite MP_BTN_SPRITE(mbsI), MP_BOX_W, MP_BOX_H
+            mbsFillA = (110 + 70 * mbsHot#) * mbsFade#
+            if mbsLit
+                color sprite MP_BTN_SPRITE(mbsI), rgb(40, 34, 18, mbsFillA)
+            else
+                color sprite MP_BTN_SPRITE(mbsI), rgb(10, 14, 30 + 20 * mbsHot#, mbsFillA)
+            endif
+            show sprite MP_BTN_SPRITE(mbsI)
+            mpLayoutBorder(MP_BTN_BORDER(mbsI), MP_BOX_X, MP_BOX_Y, MP_BOX_W, MP_BOX_H)
+            mbsLineA = (70 + 185 * mbsHot#) * mbsFade#
+            if mbsLit
+                colorInfoBorder(MP_BTN_BORDER(mbsI), rgb(255, 210, 120, (190 + 65 * mbsHot#) * mbsFade#))
+            else
+                colorInfoBorder(MP_BTN_BORDER(mbsI), rgb(96 + 120 * mbsHot#, 150 + 80 * mbsHot#, 255, mbsLineA))
+            endif
+            showInfoBorder(MP_BTN_BORDER(mbsI), 1)
+            ` the words of a hint brighten with it. undo and redo color their own, to say whether there is anything to undo.
+            if mbsI < MP_BTN_HINTS
+                mbsTextId = HINT_PART_TEXTS(mpBtnPart(mbsI))
+                color text mbsTextId, rgb(64 + 191 * mbsHot#, 128 + 127 * mbsHot#, 255)
+            endif
+        else
+            hide sprite MP_BTN_SPRITE(mbsI)
+            showInfoBorder(MP_BTN_BORDER(mbsI), 0)
+        endif
+    next
+endfunction
+
+
+` the hints along the bottom, clicked: the one for info mode (which starts a puzzle over), a puzzle's undo, the way off of a
+` quest's board, and undo and redo. the ones for moving and swapping are only words.
+function mpHintClicks()
+    if HINT_VISIBLE = 0 then exitfunction
+    if HINT_GAME_ON = 0 then exitfunction
+    for mhcK = 0 to MP_BTN_HINTS - 1
+        mhcI = mpBtnPart(mhcK)
+        if MOUSE_CLICKED
+            mhcOn = mpHintBox(mhcI)
+            if mhcOn
+                mhcHit = mouseClick(MP_BOX_X, MP_BOX_Y, MP_BOX_W, MP_BOX_H)
+                if mhcHit
+                    if mhcI = 2 then press action ACT_INFO
+                    if mhcI = 3
+                        if LESSON_ON
+                            press action ACT_ABILITY(2)
+                        else
+                            press action ACT_ABILITY(0)
+                        endif
+                    endif
+                    if mhcI = 4 then press action ACT_ABILITY(1)
+                    if mhcI = 7 then press action ACT_PAUSE
+                endif
+            endif
+        endif
+    next
+endfunction
+
+
+
+
+` the cell under the mouse: MP_AT_CX and MP_AT_CY, and 1 if it is on the board or in a column beside it. the column of -1
+` is left of the board, and CELL_COLUMN_COUNT right of it. MP_AT_FX# and MP_AT_FY# are where it is, in cells, from the
+` middle of the first cell.
+function mpCellAt(mcaX, mcaY)
+    mcaSize# = CELL_SIZE
+    mcaFX# = mcaX - getCellX(0)
+    mcaFY# = mcaY - getCellY(0)
+    MP_AT_FX# = mcaFX# / mcaSize#
+    MP_AT_FY# = mcaFY# / mcaSize#
+    MP_AT_CX = mpFloor(MP_AT_FX# + .5)
+    MP_AT_CY = mpFloor(MP_AT_FY# + .5)
+    if MP_AT_CY < 0 or MP_AT_CY >= CELL_ROW_COUNT then exitfunction 0
+    if MP_AT_CX >= 0 and MP_AT_CX < CELL_COLUMN_COUNT then exitfunction 1
+    ` beside the board: the ladder of the kinds that are extinct on the left, and the stack of quests on the right. a
+    ` little way out counts, and the row goes to the nearest rung, or quest, that is there. see THE COLUMNS BESIDE THE BOARD.
+    if MP_AT_CX < -MP_SIDE_REACH or MP_AT_CX > CELL_COLUMN_COUNT - 1 + MP_SIDE_REACH then exitfunction 0
+    mcaAway = tideAwayBlocks()
+    if mcaAway then exitfunction 0 `at night the sides have fallen away
+    mcaBest = -1
+    mcaBestGap = 100
+    if MP_AT_CX < 0
+        MP_AT_CX = -1
+        for mcaR = 0 to EXTINCT_RUNGS - 1
+            if EXTINCT_RUNG(mcaR) > 0
+                mcaRow = extinctRungRow(mcaR)
+                mcaGap = abs(mcaRow - MP_AT_CY)
+                if mcaGap < mcaBestGap
+                    mcaBest = mcaRow
+                    mcaBestGap = mcaGap
+                endif
+            endif
+        next
+    else
+        MP_AT_CX = CELL_COLUMN_COUNT
+        if QB_PHASE = 0 and QS_N > 0
+            for mcaS = 0 to QS_N - 1
+                mcaRow = qsRow(mcaS)
+                mcaGap = abs(mcaRow - MP_AT_CY)
+                if mcaGap < mcaBestGap
+                    mcaBest = mcaRow
+                    mcaBestGap = mcaGap
+                endif
+            next
+        endif
+    endif
+    if mcaBest < 0 or mcaBestGap > 1 then exitfunction 0
+    MP_AT_CY = mcaBest
+endfunction 1
+
+
+` the outline of the cell under the mouse, so that it is clear where a click goes. it is under the fish, like the cursor.
+` it is pulled to the cell by a spring, so that it slides to each new cell and settles there. once a frame, from the main
+` loop and from the moves of a combo, so that it follows the mouse while fish are popping too.
+function mpHoverStep()
+    mhsFrame = frame number()
+    if mhsFrame = MP_HOVER_FRAME then exitfunction
+    MP_HOVER_FRAME = mhsFrame
+    mhsShow = MOUSE_ON
+    if INFO_MODE then mhsShow = 0
+    if MENU_MODE then mhsShow = 0
+    if DEMO_MODE then mhsShow = 0
+    if SPACE_SHOWN then mhsShow = 0
+    if ENTRANCE_ON then mhsShow = 0
+    if MP_RAD_ON and MP_SHAPE_ON = 0 then mhsShow = 0 `the bubbles around a fish are what the mouse is on; not a box's,
+    ` where it stays on the fish that the drag started on, to show where to go back to (Chris, 2026-12-04)
+    if QD_ON then mhsShow = 0 `and a quest's talk
+    mhsOn = 0
+    if mhsShow then mhsOn = mpCellAt(MOUSE_X, MOUSE_Y)
+    ` a cell of the board, or a rung or a quest beside it, which are numbered under 0 so that they are never a cell
+    mhsSide = 0
+    if mhsOn
+        if MP_AT_CX < 0 then mhsSide = -1
+        if MP_AT_CX >= CELL_COLUMN_COUNT then mhsSide = 1
+        if mhsSide = 0
+            mhsCell = MP_AT_CX + MP_AT_CY * CELL_COLUMN_COUNT
+            mhsGap = tutorialIsGap(mhsCell)
+            if mhsGap then mhsOn = 0
+        else
+            mhsCell = -1000 * (mhsSide + 2) - MP_AT_CY
+        endif
+    endif
+    if mhsOn = 0
+        mpHoverHide()
+        exitfunction
+    endif
+    if MP_HOVER_MADE = 0
+        MP_HOVER_MADE = 1
+        reserve effect id(MP_RING_FX)
+        effect MP_RING_FX, "Fish/Shaders/MouseRingEffect"
+        reserve sprite id(MP_RING_SPRITE)
+        sprite MP_RING_SPRITE, 0, 0, TEX_PIXEL
+        set sprite effect MP_RING_SPRITE, MP_RING_FX
+        order sprite MP_RING_SPRITE, ORDER_SELECTION + 1
+        hide sprite MP_RING_SPRITE
+    endif
+    MP_SPR_T#(0) = getCellX(MP_AT_CX)
+    MP_SPR_T#(1) = getCellY(MP_AT_CY)
+    ` on a fish that is held, it stays on it, and is pulled with it toward the mouse (Chris, 2026-12-04)
+    mhsPinned = 0
+    if MP_GRAB_HELD and MP_GRAB_CELL >= 0
+        if MP_DOWN or MP_RDOWN then mhsPinned = 1
+    endif
+    if mhsPinned
+        MP_SPR_T#(0) = getCellX(MP_GRAB_CELL mod CELL_COLUMN_COUNT)
+        MP_SPR_T#(1) = getCellY(MP_GRAB_CELL / CELL_COLUMN_COUNT)
+    endif
+    ` one that was not showing starts where it is going, rather than sliding in from where it was last
+    if MP_HOVER_ON = 0
+        MP_HOVER_ON = 1
+        MP_SPR_X#(0) = MP_SPR_T#(0)
+        MP_SPR_X#(1) = MP_SPR_T#(1)
+        MP_SPR_V#(0) = 0
+        MP_SPR_V#(1) = 0
+        MP_SPR_X#(7) = .6 `it springs open as it comes
+        MP_SPR_V#(7) = 0
+    endif
+    ` it closes in on a fish under it that is held
+    MP_SPR_T#(7) = 1
+    if MP_GRAB_HELD and MP_GRAB_CELL = mhsCell then MP_SPR_T#(7) = MP_RING_FOCUS#
+    if mhsPinned then MP_SPR_T#(7) = MP_RING_FOCUS#
+    mpSprings()
+    ` THE STREAK, SEEN BEFORE THE CLICK: worked out again when the cell or the cursor changes, and now and then besides,
+    ` since the board changes under it
+    mhsFrom = SELECTION_POS.x + SELECTION_POS.y * CELL_COLUMN_COUNT
+    mhsAgain = 0
+    if mhsCell <> MP_HOVER_BREAK_CELL or mhsFrom <> MP_HOVER_BREAK_FROM then mhsAgain = 1
+    if (mhsFrame mod 15) = 0 then mhsAgain = 1
+    if mhsAgain
+        MP_HOVER_BREAK_CELL = mhsCell
+        MP_HOVER_BREAK_FROM = mhsFrom
+        MP_HOVER_BREAKS = 0
+        mhsStake = mpStreakAtStake()
+        ` out beside the board, a step back in and out again is free; the walk to the edge is what may break it
+        mhsToX = MP_AT_CX
+        if mhsSide < 0 then mhsToX = 0
+        if mhsSide > 0 then mhsToX = CELL_COLUMN_COUNT - 1
+        mhsHere = 0
+        if mhsCell = mhsFrom then mhsHere = 1
+        if mhsSide < 0 and EXTINCT_CURSOR_OUT > 0 and SELECTION_POS.y = MP_AT_CY then mhsHere = 1
+        if mhsSide > 0 and QUEST_CURSOR_OUT then mhsHere = 1
+        if mhsStake and mhsHere = 0
+            mhsPath = mpPath(SELECTION_POS.x, SELECTION_POS.y, mhsToX, MP_AT_CY, 1)
+            if mhsPath >= 0 then MP_HOVER_BREAKS = MP_PATH_BREAKS
+        endif
+    endif
+
+    ` it glows while there is a streak bonus, and a click there would keep it
+    ` only while there is a streak to lose: after a walk it is already halved, and the glow would be everywhere
+    mhsGlow# = 0
+    mhsGlowStake = mpStreakAtStake()
+    if mhsGlowStake and MP_HOVER_BREAKS = 0 then mhsGlow# = 1
+    MP_RING_GLOW# = MP_RING_GLOW# + (mhsGlow# - MP_RING_GLOW#) * .2
+
+    ` it squashes and stretches the way that it goes, more the faster
+    mhsVX# = MP_SPR_V#(0)
+    mhsVY# = MP_SPR_V#(1)
+    mhsSpeed# = sqrt(mhsVX# * mhsVX# + mhsVY# * mhsVY#)
+    mhsStretch# = mhsSpeed# * MP_RING_STRETCH#
+    if mhsStretch# > MP_RING_STRETCH_MAX# then mhsStretch# = MP_RING_STRETCH_MAX#
+    mhsDirX# = 1
+    mhsDirY# = 0
+    if mhsSpeed# > .01
+        mhsDirX# = mhsVX# / mhsSpeed#
+        mhsDirY# = mhsVY# / mhsSpeed#
+    endif
+
+    mhsSize = CELL_SIZE * 2 + 12
+    mhsRingX# = MP_SPR_X#(0)
+    mhsRingY# = MP_SPR_X#(1)
+    if MP_GRAB_CELL >= 0
+        if MP_SPR_T#(0) = getCellX(MP_GRAB_CELL mod CELL_COLUMN_COUNT) and MP_SPR_T#(1) = getCellY(MP_GRAB_CELL / CELL_COLUMN_COUNT)
+            mhsRingX# = mhsRingX# + MP_SPR_X#(2)
+            mhsRingY# = mhsRingY# + MP_SPR_X#(3)
+            ` and leans with its fish, the way that the fish of a box do (Chris, 2026-12-04)
+            if MP_SQ_ANY
+                mhsRingX# = mhsRingX# + MP_SQ_X#(MP_GRAB_CELL) * MP_SQ#(MP_GRAB_CELL)
+                mhsRingY# = mhsRingY# + MP_SQ_Y#(MP_GRAB_CELL) * MP_SQ#(MP_GRAB_CELL)
+            endif
+        endif
+    endif
+    position sprite MP_RING_SPRITE, mhsRingX#, mhsRingY#
+    size sprite MP_RING_SPRITE, mhsSize, mhsSize
+    mhsRadius# = CELL_SIZE
+    mhsRadius# = mhsRadius# / 2 - 1
+    set effect param float4 MP_RING_FX, "Ring", mhsRadius#, MP_RING_GLOW#, game ms() * .001, MP_RING_LINE#
+    set effect param float4 MP_RING_FX, "Shape", mhsStretch#, mhsDirX#, mhsDirY#, MP_SPR_X#(7)
+    set effect param float2 MP_RING_FX, "Size", mhsSize, mhsSize
+    ` gold while a special move is primed, the color of its row and its bubble; faded while the fish dance at the end of a
+    ` round, when there is nothing to click
+    mhsRingA = 235
+    if MP_PARTY_FADE then mhsRingA = 80
+    if MOUSE_PRIMED >= 0
+        color sprite MP_RING_SPRITE, rgb(255, 210, 120, mhsRingA)
+    else
+        color sprite MP_RING_SPRITE, rgb(170, 195, 255, mhsRingA)
+    endif
+    show sprite MP_RING_SPRITE
+endfunction
+
+function mpHoverHide()
+    MP_HOVER_ON = 0
+    if MP_HOVER_MADE then hide sprite MP_RING_SPRITE
+endfunction
+
+
+` an outline whose sides do not cross at the corners. the outline of info mode lays its sides over each other there, which
+` is twice as bright in the corners when it is see-through (Chris, 2026-12-03).
+function mpLayoutBorder(mlbB as infoBorder, mlbX, mlbY, mlbW, mlbH)
+    position sprite mlbB.topId, mlbX, mlbY
+    size sprite mlbB.topId, mlbW, 1
+    position sprite mlbB.bottomId, mlbX, mlbY + mlbH - 1
+    size sprite mlbB.bottomId, mlbW, 1
+    position sprite mlbB.leftId, mlbX, mlbY + 1
+    size sprite mlbB.leftId, 1, mlbH - 2
+    position sprite mlbB.rightId, mlbX + mlbW - 1, mlbY + 1
+    size sprite mlbB.rightId, 1, mlbH - 2
+endfunction
+
+
+` THE SPRINGS: every one is pulled toward where it is going, a little harder the further it is, and keeps some of its
+` speed, so it overshoots a little and settles. once a frame, whoever asks first. the frames are evened out by the
+` time between them, so that a slow frame does not make a spring lazy.
+function mpSprings()
+    mspFrame = frame number()
+    if mspFrame = MP_SPRING_FRAME then exitfunction
+    MP_SPRING_FRAME = mspFrame
+    mspNow = game ms()
+    mspDt# = mspNow - MP_SPRING_LAST_MS
+    MP_SPRING_LAST_MS = mspNow
+    mspDt# = mspDt# / 16.67
+    if mspDt# > 3 then mspDt# = 3
+    if mspDt# < 0 then mspDt# = 0
+    mspKeep# = 1 - (1 - MP_SPRING_KEEP#) * mspDt#
+    if mspKeep# < 0 then mspKeep# = 0
+    mspHoverKeep# = 1 - (1 - MP_HOVER_KEEP#) * mspDt#
+    if mspHoverKeep# < 0 then mspHoverKeep# = 0
+    for mspI = 0 to MP_SPRING_N - 1
+        ` the outline, 0 and 1, is stiffer than the grab
+        mspK# = MP_SPRING_K#
+        mspHold# = mspKeep#
+        if mspI < 2
+            mspK# = MP_HOVER_K#
+            mspHold# = mspHoverKeep#
+        endif
+        MP_SPR_V#(mspI) = MP_SPR_V#(mspI) + (MP_SPR_T#(mspI) - MP_SPR_X#(mspI)) * mspK# * mspDt#
+        MP_SPR_V#(mspI) = MP_SPR_V#(mspI) * mspHold#
+        MP_SPR_X#(mspI) = MP_SPR_X#(mspI) + MP_SPR_V#(mspI) * mspDt#
+    next
+endfunction
+
+
+` THE GRAB: where the fish that is held, and the one that leans toward it, are pulled to, on this frame. frame_fish_fx asks,
+` before it draws the fish, and adds the pushes to theirs.
+function mpGrabStep()
+    mgsHeld = 0
+    if MP_GRAB_CELL >= 0 and MP_GRAB_HELD and MP_DOWN and MP_DRAGGED = 0 then mgsHeld = 1
+    if MP_GRAB_CELL >= 0 and MP_GRAB_HELD and MP_RDOWN then mgsHeld = 1 `the right drag. see THE RIGHT DRAG.
+    mgsCell# = CELL_SIZE
+    mgsLean = -1
+    if mgsHeld
+        mgsDX# = MOUSE_X - MP_DOWN_PX
+        mgsDY# = MOUSE_Y - MP_DOWN_PY
+        ` once the bubbles of a right drag are out, the way is held, and the fish lean only that way
+        if MP_RDOWN and MP_RAD_LOCK
+            mgsLong# = sqrt(mgsDX# * mgsDX# + mgsDY# * mgsDY#)
+            mgsDX# = MP_RAD_WDX * mgsLong#
+            mgsDY# = MP_RAD_WDY * mgsLong#
+            ` not while a box of a "rotate" is drawn: the drag is not a swap any more (Chris, 2026-12-03)
+            if MP_SHAPE_ON
+                mgsDX# = 0
+                mgsDY# = 0
+            endif
+        endif
+        ` it follows the mouse a little, as if it were stuck to its place, as far as it can stretch
+        mgsTX# = mgsDX# * MP_GRAB_PULL#
+        mgsTY# = mgsDY# * MP_GRAB_PULL#
+        mgsLen# = sqrt(mgsTX# * mgsTX# + mgsTY# * mgsTY#)
+        mgsMax# = MP_GRAB_REACH# * mgsCell#
+        if mgsLen# > mgsMax#
+            mgsTX# = mgsTX# * mgsMax# / mgsLen#
+            mgsTY# = mgsTY# * mgsMax# / mgsLen#
+        endif
+        MP_SPR_T#(2) = mgsTX#
+        MP_SPR_T#(3) = mgsTY#
+        MP_SPR_T#(4) = MP_GRAB_SWELL#
+
+        ` the fish that it would swap with, the way that it is dragged, leans in, more the nearer the drag is to a swap
+        mgsAX# = abs(mgsDX#) / mgsCell#
+        mgsAY# = abs(mgsDY#) / mgsCell#
+        mgsWX = 0
+        mgsWY = 0
+        mgsAmount# = mgsAX#
+        if mgsAX# >= mgsAY#
+            if mgsDX# > 0 then mgsWX = 1
+            if mgsDX# < 0 then mgsWX = -1
+        else
+            mgsAmount# = mgsAY#
+            if mgsDY# > 0 then mgsWY = 1
+            if mgsDY# < 0 then mgsWY = -1
+        endif
+        if mgsAmount# > .12
+            mgsLX = (MP_GRAB_CELL mod CELL_COLUMN_COUNT) + mgsWX
+            mgsLY = (MP_GRAB_CELL / CELL_COLUMN_COUNT) + mgsWY
+            if mgsLX >= 0 and mgsLX < CELL_COLUMN_COUNT and mgsLY >= 0 and mgsLY < CELL_ROW_COUNT
+                mgsLean = mgsLX + mgsLY * CELL_COLUMN_COUNT
+                mgsGap = tutorialIsGap(mgsLean)
+                if mgsGap then mgsLean = -1
+            endif
+        endif
+        if mgsLean >= 0
+            mgsFrac# = mgsAmount# / MP_DRAG_MIN#
+            if mgsFrac# > 1 then mgsFrac# = 1
+            MP_SPR_T#(5) = 0 - mgsWX * mgsFrac# * MP_LEAN_REACH# * mgsCell#
+            MP_SPR_T#(6) = 0 - mgsWY * mgsFrac# * MP_LEAN_REACH# * mgsCell#
+        endif
+        ` a "diagonal" that the mouse is on: the fish leans toward the corner, all the way, and the corner's fish toward it,
+        ` as if they were about to swap (Chris, 2026-12-04)
+        if MP_RDOWN and MP_RAD_LOCK and MP_DIAG_SIDE <> 0
+            mgsCX = MP_RAD_WDX + abs(MP_RAD_WDY) * MP_DIAG_SIDE
+            mgsCY = MP_RAD_WDY + abs(MP_RAD_WDX) * MP_DIAG_SIDE
+            mgsPull# = MP_GRAB_REACH# * mgsCell# * .7071
+            MP_SPR_T#(2) = mgsCX * mgsPull#
+            MP_SPR_T#(3) = mgsCY * mgsPull#
+            mgsLX = (MP_GRAB_CELL mod CELL_COLUMN_COUNT) + mgsCX
+            mgsLY = (MP_GRAB_CELL / CELL_COLUMN_COUNT) + mgsCY
+            mgsLean = mgsLX + mgsLY * CELL_COLUMN_COUNT
+            MP_SPR_T#(5) = 0 - mgsCX * MP_LEAN_REACH# * mgsCell# * .7071
+            MP_SPR_T#(6) = 0 - mgsCY * MP_LEAN_REACH# * mgsCell# * .7071
+        endif
+    else
+        MP_SPR_T#(2) = 0
+        MP_SPR_T#(3) = 0
+        MP_SPR_T#(4) = 0
+    endif
+    if mgsLean < 0
+        MP_SPR_T#(5) = 0
+        MP_SPR_T#(6) = 0
+    endif
+    ` a new fish to lean starts from where it is
+    if mgsLean >= 0 and mgsLean <> MP_LEAN_CELL
+        MP_LEAN_CELL = mgsLean
+        MP_SPR_X#(5) = 0
+        MP_SPR_X#(6) = 0
+        MP_SPR_V#(5) = 0
+        MP_SPR_V#(6) = 0
+    endif
+    mpSprings()
+
+    ` all of it has sprung back: nothing is held
+    if mgsHeld = 0
+        mgsRest# = abs(MP_SPR_X#(2)) + abs(MP_SPR_X#(3)) + abs(MP_SPR_X#(4)) * 50 + abs(MP_SPR_X#(5)) + abs(MP_SPR_X#(6))
+        mgsRest# = mgsRest# + abs(MP_SPR_V#(2)) + abs(MP_SPR_V#(3)) + abs(MP_SPR_V#(5)) + abs(MP_SPR_V#(6))
+        if mgsRest# < .05
+            MP_GRAB_CELL = -1
+            MP_LEAN_CELL = -1
+        endif
+    endif
+endfunction
+
+
+` the wheel, once a frame: 1 for an undo (turned toward the player), -1 for a redo (away), 0 for neither. a notch at a time,
+` with a moment between, so that a wheel that spins does not take every move back.
+function mouseWheelSay()
+    mwsFrame = frame number()
+    if mwsFrame = MP_WHEEL_FRAME then exitfunction MP_WHEEL_SAY
+    MP_WHEEL_FRAME = mwsFrame
+    MP_WHEEL_SAY = 0
+    mwsTurn = mouse wheel()
+    if mwsTurn = 0 then exitfunction 0
+    if window active() = 0 then exitfunction 0
+    mwsNow = game ms()
+    if mwsNow < MP_WHEEL_NEXT then exitfunction 0
+    MP_WHEEL_NEXT = mwsNow + MP_WHEEL_GAP
+    ` with the right button held on a fish, the wheel is a "rotate", not an undo, from the moment that it goes down.
+    ` see THE WHEEL.
+    if MP_RDOWN
+        if mwsTurn < 0 then MP_WHEEL_ROT = MP_WHEEL_CW
+        if mwsTurn > 0 then MP_WHEEL_ROT = 0 - MP_WHEEL_CW
+        exitfunction 0
+    endif
+    if mwsTurn < 0 then MP_WHEEL_SAY = 1
+    if mwsTurn > 0 then MP_WHEEL_SAY = -1
+endfunction MP_WHEEL_SAY
+
+
+` THE PLAN
+
+function mpPlanClear()
+    MP_ZOOM_RUN = 0
+    MP_PLAN_N = 0
+    MP_PLAN_AT = 0
+    MP_RUSH = 0
+    MP_STEP_MS = 0
+endfunction
+
+function mpPlanAdd(mpaDx, mpaDy, mpaSwap, mpaSlot)
+    if MP_PLAN_N >= MP_PLAN_ROOM then exitfunction
+    MP_PLAN_DX(MP_PLAN_N) = mpaDx
+    MP_PLAN_DY(MP_PLAN_N) = mpaDy
+    MP_PLAN_SWAP(MP_PLAN_N) = mpaSwap
+    MP_PLAN_SLOT(MP_PLAN_N) = mpaSlot
+    MP_PLAN_CHAIN(MP_PLAN_N) = 0
+    MP_PLAN_OUTSTEP(MP_PLAN_N) = 0
+    MP_PLAN_N = MP_PLAN_N + 1
+endfunction
+
+
+` THE SCHOOLS ARE GONE AROUND: how many fish of a school, out in the background, a step from one cell to the next sends
+` away: the same as schoolCursorStepped decides it. a step onto the same kind is not leaving it, a dead fish has nothing
+` at stake, and the fish that the cursor starts on is safe once a swap made a match on it. mpPath counts the schools
+` (MP_SCHOOL_N) before it asks.
+function mpStepLosesSchool(mslFrom, mslTo, mslStart)
+    if SCHOOL_CURSOR_ON = 0 then exitfunction 0
+    mslKind = CELLS(mslFrom).value
+    if mslKind <= 0 or mslKind >= MP_SCHOOL_KINDS then exitfunction 0
+    if CELLS(mslTo).value = mslKind then exitfunction 0
+    if CELLS(mslFrom).bellyUp > 0 then exitfunction 0
+    if mslFrom = mslStart and SCHOOL_VISIT_VALID then exitfunction 0
+endfunction MP_SCHOOL_N(mslKind)
+
+
+` THE STREAK, SEEN BEFORE THE CLICK: 1 while a walk would halve a streak bonus. see WHAT BREAKS IT in fish_headers_hot.
+function mpStreakAtStake()
+    msaOff = hotOff()
+    if msaOff then exitfunction 0
+    if HOT_BONUS <= 0 then exitfunction 0
+    if HOT_WALKED then exitfunction 0
+    if TIDE_NIGHT then exitfunction 0
+    if ROTATE_ON then exitfunction 0
+endfunction 1
+
+` 1 when a step from one cell to the next is not a step of a walk: onto coral, or, with "streak delay", onto a fish that
+` it lets off. the same as stepLiveMove asks, without the flash of the card. see STREAK DELAY in fish_headers_fourcards.
+function mpStepFree(msfFrom, msfTo)
+    if CORAL_CELLS(msfTo) > 0 then exitfunction 1
+    if CARDS(ABILITY_INDEX_STREAK_DELAY).obtained = 0 then exitfunction 0
+    if CELLS(msfFrom).value <= 0 or CELLS(msfTo).value <= 0 then exitfunction 0
+    if CELLS(msfFrom).value = TEX_DIVER or CELLS(msfTo).value = TEX_DIVER then exitfunction 0
+    if CELLS(msfFrom).value = CELLS(msfTo).value then exitfunction 1
+    if RAINBOW_FISH(msfFrom) > 0 and RAINBOW_FISH(msfTo) > 0 then exitfunction 1
+    if CELLS(msfFrom).bellyUp = 1 or CELLS(msfTo).bellyUp = 1 then exitfunction 1
+endfunction 0
+
+` 1 while the cursor is out beside the board, on the quests or the ladder
+function mpCursorOut()
+    mcoOut = 0
+    if QUEST_CURSOR_OUT then mcoOut = 1
+    if EXTINCT_CURSOR_OUT > 0 then mcoOut = 1
+endfunction mcoOut
+
+
+` a new plan, from where the cursor is now, to the cell (mpgX, mpgY): a column of -1 or CELL_COLUMN_COUNT steps off of the
+` edge. a cursor that is out beside the board steps back in first. 1 when the cursor can get there, and is not there yet
+` (2 when it is there already). the walk stops on a fish that pops on the way, and then MP_PLAN_STOPPED is 1.
+function mpPlanGo(mpgX, mpgY)
+    mpPlanClear()
+    MP_PLAN_STOPPED = 0
+    MP_PLAN_EX = SELECTION_POS.x
+    MP_PLAN_EY = SELECTION_POS.y
+    MP_PLAN_OUT = mpCursorOut()
+
+    mpgFromX = SELECTION_POS.x
+    mpgFromY = SELECTION_POS.y
+    mpgOutWay = 0
+    if mpgX < 0 then mpgOutWay = -1
+    if mpgX >= CELL_COLUMN_COUNT then mpgOutWay = 1
+
+    if MP_PLAN_OUT
+        ` out there already, on that side. on the stack, up and down go from one quest to the next: up is the one over it.
+        if QUEST_CURSOR_OUT and mpgOutWay = 1
+            mpgSlot = qsSlotAtRow(mpgY)
+            if mpgSlot < 0 or QS_FOCUS < 0 or mpgSlot = QS_FOCUS then exitfunction 2
+            mpgStep = 1
+            if mpgSlot > QS_FOCUS then mpgStep = -1
+            mpgN = abs(mpgSlot - QS_FOCUS)
+            for mpgK = 1 to mpgN
+                mpPlanAdd(0, mpgStep, 0, -1)
+            next
+            MP_PLAN_CLEAN = 1
+            exitfunction 1
+        endif
+        ` on the ladder, the same rung is nothing to do; another is a step in, a walk, and a step out again
+        if EXTINCT_CURSOR_OUT > 0 and mpgOutWay = -1
+            if extinctRungRow(EXTINCT_CURSOR_OUT - 1) = mpgY then exitfunction 2
+        endif
+        if QUEST_CURSOR_OUT then mpPlanAdd(-1, 0, 0, -1)
+        if EXTINCT_CURSOR_OUT > 0 then mpPlanAdd(1, 0, 0, -1)
+    endif
+
+    mpgToX = mpgX
+    if mpgOutWay = -1 then mpgToX = 0
+    if mpgOutWay = 1 then mpgToX = CELL_COLUMN_COUNT - 1
+    mpgHit = mpPath(mpgFromX, mpgFromY, mpgToX, mpgY, 0)
+    if mpgHit < 0
+        mpPlanClear()
+        exitfunction 0
+    endif
+    ` a click walks at its own pace. a drag from here rushes, if nothing is on the way. see mpDragStep.
+    MP_RUSH = 0
+    MP_PLAN_CLEAN = 1
+    if mpgHit > 0
+        MP_PLAN_CLEAN = 0
+        MP_PLAN_STOPPED = 1
+    endif
+    if mpgOutWay <> 0 and MP_PLAN_STOPPED = 0
+        mpPlanAdd(mpgOutWay, 0, 0, -1)
+        MP_PLAN_OUTSTEP(MP_PLAN_N - 1) = 1
+    endif
+    if MP_PLAN_N = 0 then exitfunction 2
+endfunction 1
+
+
+` THE PATH. the steps from (mppFX, mppFY) to (mppTX, mppTY) go on the end of the plan. it is the shortest way along the
+` grid, and of the shortest ways, the one closest to the straight line between them, and it goes around a fish that would
+` pop when the cursor came to it if it can. a way around that is longer is taken, too: a walk is one walk, however many
+` steps it has. the steps stop on the first fish that pops, if there is one that can not be gone around. -1 when the cell
+` can not be got to, 1 when the steps stop on a fish, and 0 when they do not.
+function mpPath(mppFX, mppFY, mppTX, mppTY, mppDry)
+    MP_PATH_BREAKS = 0
+    mppLast = CELL_COUNT - 1
+    if mppFX = mppTX and mppFY = mppTY then exitfunction 0
+    ` while there is a streak to lose, a step that would break it costs more, so that a way over coral, or over the fish
+    ` that "streak delay" lets off, wins where there is one
+    mppStake = mpStreakAtStake()
+    ` and stepping off of a fish onto another kind sends its school away, out in the background: how many of each kind
+    ` there are out there, to go. see THE SCHOOLS ARE GONE AROUND in fish_headers_mouseplay.
+    for mppK = 0 to MP_SCHOOL_KINDS - 1
+        MP_SCHOOL_N(mppK) = 0
+    next
+    if SCHOOL_CURSOR_ON
+        mppNow = game ms()
+        for mppI = 0 to FLOCK_MAX - 1
+            mppKind = FLOCK_KIND(mppI)
+            if mppKind > 0 and mppKind < MP_SCHOOL_KINDS
+                mppCan = schoolCanDepart(mppI, mppKind, mppNow)
+                if mppCan then MP_SCHOOL_N(mppKind) = MP_SCHOOL_N(mppKind) + 1
+            endif
+        next
+    endif
+    mppTo = mppTX + mppTY * CELL_COLUMN_COUNT
+    mppToGap = tutorialIsGap(mppTo)
+    if mppToGap then exitfunction -1
+    for mppI = 0 to mppLast
+        MP_COST(mppI) = -1
+        MP_DONE(mppI) = 0
+        MP_FROM(mppI) = -1
+    next
+    mppFrom = mppFX + mppFY * CELL_COLUMN_COUNT
+    MP_COST(mppFrom) = 0
+
+    ` the straight line, for how far a cell is from it
+    mppLX# = mppTX - mppFX
+    mppLY# = mppTY - mppFY
+    mppLen# = sqrt(mppLX# * mppLX# + mppLY# * mppLY#)
+
+    mppWrap = isAbility_Wrap()
+    mppFound = 0
+    while mppFound = 0
+        ` the cheapest cell that has a cost and is not done
+        mppBest = -1
+        mppBestCost = 0
+        for mppI = 0 to mppLast
+            if MP_DONE(mppI) = 0
+                if MP_COST(mppI) >= 0
+                    if mppBest < 0 or MP_COST(mppI) < mppBestCost
+                        mppBest = mppI
+                        mppBestCost = MP_COST(mppI)
+                    endif
+                endif
+            endif
+        next
+        if mppBest < 0 then exitfunction -1
+        MP_DONE(mppBest) = 1
+        if mppBest = mppTo
+            mppFound = 1
+        else
+            mppBX = mppBest mod CELL_COLUMN_COUNT
+            mppBY = mppBest / CELL_COLUMN_COUNT
+            for mppWay = 0 to 3
+                mppNX = mppBX
+                mppNY = mppBY
+                if mppWay = 0 then mppNX = mppBX + 1
+                if mppWay = 1 then mppNX = mppBX - 1
+                if mppWay = 2 then mppNY = mppBY + 1
+                if mppWay = 3 then mppNY = mppBY - 1
+                mppOk = 1
+                ` with "seamless", a step off of an edge comes on at the other side, so the way can go around it
+                if mppWrap
+                    if mppNX < 0 then mppNX = CELL_COLUMN_COUNT - 1
+                    if mppNX >= CELL_COLUMN_COUNT then mppNX = 0
+                    if mppNY < 0 then mppNY = CELL_ROW_COUNT - 1
+                    if mppNY >= CELL_ROW_COUNT then mppNY = 0
+                endif
+                if mppNX < 0 or mppNX >= CELL_COLUMN_COUNT then mppOk = 0
+                if mppNY < 0 or mppNY >= CELL_ROW_COUNT then mppOk = 0
+                if mppOk
+                    mppN = mppNX + mppNY * CELL_COLUMN_COUNT
+                    if MP_DONE(mppN) then mppOk = 0
+                    if mppOk
+                        mppGap = tutorialIsGap(mppN)
+                        if mppGap then mppOk = 0
+                    endif
+                endif
+                if mppOk
+                    mppStep = MP_STEP_COST
+                    ` a fish that pops when the cursor comes to it. the cell that was clicked does not count: going
+                    ` there is going to pop it.
+                    if mppN <> mppTo
+                        if CELLS(mppN).bellyUp = 1 then mppStep = mppStep + MP_POP_COST
+                    endif
+                    if mppStake
+                        mppFree = mpStepFree(mppBest, mppN)
+                        if mppFree = 0 then mppStep = mppStep + MP_WALK_COST
+                    endif
+                    mppSchool = mpStepLosesSchool(mppBest, mppN, mppFrom)
+                    if mppSchool > 0 then mppStep = mppStep + MP_SCHOOL_COST + mppSchool * MP_SCHOOL_EACH
+                    ` how far the cell is from the straight line, as a little more cost, so that of two ways as short,
+                    ` the one along the line wins
+                    if mppLen# > 0
+                        mppCX# = mppNX - mppFX
+                        mppCY# = mppNY - mppFY
+                        mppOff# = abs(mppCX# * mppLY# - mppCY# * mppLX#) / mppLen#
+                        mppStep = mppStep + mpFloor(mppOff# * 20)
+                    endif
+                    mppCost = MP_COST(mppBest) + mppStep
+                    if MP_COST(mppN) < 0 or mppCost < MP_COST(mppN)
+                        MP_COST(mppN) = mppCost
+                        MP_FROM(mppN) = mppBest
+                        MP_FROM_WAY(mppN) = mppWay
+                    endif
+                endif
+            next
+        endif
+    endwhile
+
+    ` walk back from the end, to count the steps, then put them in the plan from the start. MP_COST is free to be the list.
+    mppCount = 0
+    mppAt = mppTo
+    while mppAt <> mppFrom
+        MP_COST(mppCount) = mppAt
+        mppCount = mppCount + 1
+        mppAt = MP_FROM(mppAt)
+    endwhile
+    mppStopped = 0
+    mppPrev = mppFrom
+    mppK = mppCount - 1
+    while mppK >= 0 and mppStopped = 0
+        mppCell = MP_COST(mppK)
+        ` the way that the step went, which around an edge is not the way from one cell to the other
+        mppPlanDx = 0
+        mppPlanDy = 0
+        if MP_FROM_WAY(mppCell) = 0 then mppPlanDx = 1
+        if MP_FROM_WAY(mppCell) = 1 then mppPlanDx = -1
+        if MP_FROM_WAY(mppCell) = 2 then mppPlanDy = 1
+        if MP_FROM_WAY(mppCell) = 3 then mppPlanDy = -1
+        if mppDry = 0 then mpPlanAdd(mppPlanDx, mppPlanDy, 0, -1)
+        if mppStake
+            mppFree = mpStepFree(mppPrev, mppCell)
+            if mppFree = 0 then MP_PATH_BREAKS = 1
+        endif
+        if mppCell <> mppTo
+            if CELLS(mppCell).bellyUp = 1 then mppStopped = 1
+        endif
+        mppPrev = mppCell
+        mppK = mppK - 1
+    endwhile
+endfunction mppStopped
+
+
+` the next move of the plan goes in the queue, when the one before it is done, and the cursor is where the plan said it
+` would be. a cursor that is somewhere else (a key moved it, or a step was not allowed) stops the plan. 1 when one went in.
+function mpFeed()
+    ` all of it has gone in. the plan is kept, so that a drag that goes on can add to it. see THE DRAG GOES ON.
+    if MP_PLAN_AT >= MP_PLAN_N
+        MP_RUSH = 0
+        exitfunction 0
+    endif
+    if LIVE_MOVE_ACTIVE then exitfunction 0
+    if QUEUED_MOVE_NUM > 0 then exitfunction 0
+    if QUEUED_MOVE_NUM >= QUEUED_MOVE_MAX - 1 then exitfunction 0
+
+    ` where it should be
+    mfOut = mpCursorOut()
+    mfWhere = 1
+    if MP_PLAN_EX >= 0
+        if mfOut <> MP_PLAN_OUT then mfWhere = 0
+        if mfOut = 0
+            if SELECTION_POS.x <> MP_PLAN_EX or SELECTION_POS.y <> MP_PLAN_EY then mfWhere = 0
+        endif
+    endif
+    if mfWhere = 0
+        mpPlanClear()
+        exitfunction 0
+    endif
+
+    ` a swap of a drag that went on waits until the board has looked at the swap before it, and does not go if that one
+    ` popped the fish that the cursor carried. see THE DRAG GOES ON.
+    if MP_PLAN_CHAIN(MP_PLAN_AT)
+        if REQUEST_COMBO_CHECK then exitfunction 0
+        mfCur = SELECTION_POS.x + SELECTION_POS.y * CELL_COLUMN_COUNT
+        mfGone = isCellLocked(mfCur)
+        if CELLS(mfCur).comboBlownUp > 0 then mfGone = 1
+        if mfGone
+            MP_PLAN_N = MP_PLAN_AT
+            MP_DOWN_OK = 0
+            exitfunction 0
+        endif
+    endif
+
+    mfSwap = MP_PLAN_SWAP(MP_PLAN_AT)
+    mfSlot = MP_PLAN_SLOT(MP_PLAN_AT)
+    ` a swap waits on a lesson's board, the way that a key's does. see HANDS OFF in fish_headers_lesson.
+    if LESSON_ON and mfSwap
+        mfHeld = lessonHoldsSwaps()
+        if mfHeld then exitfunction 0
+    endif
+
+    mfPushed = 0
+    mfGlue = 1
+    mfDir as vec = {
+        x = 0,
+        y = 0
+    }
+    while mfGlue
+        mfGlue = 0
+        mfDx = MP_PLAN_DX(MP_PLAN_AT)
+        mfDy = MP_PLAN_DY(MP_PLAN_AT)
+        mfSwap = MP_PLAN_SWAP(MP_PLAN_AT)
+        mfSlot = MP_PLAN_SLOT(MP_PLAN_AT)
+        mfDir.x = mfDx
+        mfDir.y = mfDy
+        QUEUED_MOVES(QUEUED_MOVE_NUM) = {
+            dir = mfDir
+            swap = mfSwap,
+            moveBindingIndex = mfSlot
+        }
+        QUEUED_MOVE_NUM = QUEUED_MOVE_NUM + 1
+        MP_PLAN_AT = MP_PLAN_AT + 1
+        mfPushed = 1
+
+        ` how long it takes, and where the cursor is after it
+        MP_STEP_MS = 0
+        if mfSwap = 0 and mfSlot < 0
+            ` the only step of its walk eases in and out; the steps of a longer one glide
+            mfNextWalks = 0
+            if MP_PLAN_AT < MP_PLAN_N
+                if MP_PLAN_SWAP(MP_PLAN_AT) = 0 and MP_PLAN_SLOT(MP_PLAN_AT) < 0 then mfNextWalks = 1
+            endif
+            MP_ZOOM_EASE = 0
+            if MP_ZOOM_RUN = 0 and mfNextWalks = 0 then MP_ZOOM_EASE = 1
+            MP_ZOOM_RUN = 1
+            MP_STEP_MS = MP_WALK_MS
+            if MP_PLAN_CLEAN then MP_STEP_MS = MP_CLICK_MS
+            if MP_RUSH then MP_STEP_MS = MP_RUSH_MS
+            if MP_PLAN_OUTSTEP(MP_PLAN_AT - 1)
+                ` off of the edge, out onto the quests or the ladder
+                MP_PLAN_OUT = 1
+            else
+                if MP_PLAN_OUT
+                    ` up or down out there stays out there. a step back in finds the cursor where it was.
+                    if mfDx <> 0 then MP_PLAN_OUT = 0
+                else
+                    ` a step around an edge, with "seamless", comes on at the other side
+                    MP_PLAN_EX = MP_PLAN_EX + mfDx
+                    MP_PLAN_EY = MP_PLAN_EY + mfDy
+                    if MP_PLAN_EX < 0 then MP_PLAN_EX = CELL_COLUMN_COUNT - 1
+                    if MP_PLAN_EX >= CELL_COLUMN_COUNT then MP_PLAN_EX = 0
+                    if MP_PLAN_EY < 0 then MP_PLAN_EY = CELL_ROW_COUNT - 1
+                    if MP_PLAN_EY >= CELL_ROW_COUNT then MP_PLAN_EY = 0
+                endif
+            endif
+        else
+            MP_ZOOM_RUN = 0
+            ` a swap carries the cursor with the fish. after a special move, the cursor may be anywhere, so it is not
+            ` looked for.
+            if mfSwap and mfSlot < 0 and MP_PLAN_OUT = 0 and MP_PLAN_EX >= 0
+                MP_PLAN_EX = MP_PLAN_EX + mfDx
+                MP_PLAN_EY = MP_PLAN_EY + mfDy
+            else
+                MP_PLAN_EX = -1
+            endif
+        endif
+
+        ` the two halves of a "diagonal" go in together, so that the move does not think that its key was let go
+        if mfSlot >= 0 and MP_PLAN_AT < MP_PLAN_N
+            if MP_PLAN_SLOT(MP_PLAN_AT) = mfSlot
+                if MOVE_ABILITY_BINDINGS(mfSlot).moveValue = [MOVE_DIAGONAL] then mfGlue = 1
+            endif
+        endif
+    endwhile
+endfunction mfPushed
+
+
+` process_input has just finished a step. while the plan rushes, the next step starts on this same frame.
+function mousePlayChain()
+    if MP_PLAN_AT >= MP_PLAN_N then exitfunction 0
+    ` the next step of a walk starts as soon as the last one is done, so that the cursor goes along smoothly. a swap that
+    ` goes on waits for its own frame, to be looked at.
+    if MP_PLAN_SWAP(MP_PLAN_AT) or MP_PLAN_SLOT(MP_PLAN_AT) >= 0 then exitfunction 0
+    ` and so does a step out onto the quests or the ladder: on the same frame as the step before it, it did nothing
+    if MP_PLAN_OUTSTEP(MP_PLAN_AT) then exitfunction 0
+    mpcGo = mpFeed()
+endfunction mpcGo
+
+
+` the presses and drags on the board, where the keys are read. see collectInput.
+function mousePlayStep()
+    mpsFrame = frame number()
+    if mpsFrame = MP_FRAME then exitfunction
+    MP_FRAME = mpsFrame
+    mouseStep()
+    if DEMO_MODE
+        MP_DOWN = 0
+        mpPlanClear()
+        exitfunction
+    endif
+
+    ` a key takes over from the mouse
+    mpsKey = 0
+    if new action down(ACT_LEFT) or new action down(ACT_RIGHT) then mpsKey = 1
+    if new action down(ACT_UP) or new action down(ACT_DOWN) then mpsKey = 1
+    if mpsKey
+        mpPlanClear()
+        MP_PEND = 0
+        MP_PEND_SLOT = -1
+        MP_RDOWN = 0
+        MP_DOWN = 0
+        MOUSE_SLOT_HELD = 0
+        MP_FOLLOW = 0
+        MP_PEND_SHAPE_A = 0
+    endif
+
+    ` a "diagonal" or a "rotate" that the mouse is going on with has the clicks first
+    mpFollowStep()
+
+    ` a press, on the board or in a column beside it
+    ` the outline and the buttons follow the mouse here too, while a combo plays out without the main loop
+    mpHoverStep()
+    mpButtonsStep()
+
+    ` the bubble of moves has the mouse first, while it is up
+    mpMenuStep()
+
+    ` a talk that is up has the clicks: they are its confirm key, and its list
+    mpsTalk = 0
+    if QD_ON then mpsTalk = 1
+    if MOUSE_CLICKED and MP_DOWN = 0 and mpsTalk = 0
+        mpsOn = mpCellAt(MOUSE_X, MOUSE_Y)
+        ` (a double click opened the bubbles of the special moves, once: the right drag is the only way now. Chris,
+        ` 2026-12-04)
+        if mpsOn
+            MOUSE_CLICKED = 0
+            MP_DOWN = 1
+            MP_DOWN_PX = MOUSE_X
+            MP_DOWN_PY = MOUSE_Y
+            ` THE GRAB: the fish under it swells, and is held, if it is a fish of the board
+            MP_GRAB_HELD = 0
+            if MP_AT_CX >= 0 and MP_AT_CX < CELL_COLUMN_COUNT
+                mpsGrab = MP_AT_CX + MP_AT_CY * CELL_COLUMN_COUNT
+                mpsGrabGap = tutorialIsGap(mpsGrab)
+                if mpsGrabGap = 0
+                    if mpsGrab <> MP_GRAB_CELL
+                        for mpsK = 2 to 4
+                            MP_SPR_X#(mpsK) = 0
+                            MP_SPR_V#(mpsK) = 0
+                        next
+                    endif
+                    MP_GRAB_CELL = mpsGrab
+                    MP_GRAB_HELD = 1
+                endif
+            endif
+            MP_DRAGGED = 0
+            MP_CHAIN_NEXT = 0
+            MP_DOWN_CX = MP_AT_CX
+            MP_DOWN_CY = MP_AT_CY
+            MP_TRACE_CX = MP_AT_CX
+            MP_TRACE_CY = MP_AT_CY
+            ` NOT A QUEUE (Chris, 2026-12-03): a click is where the cursor goes now, whatever was waiting. the moves of the
+            ` keys that have not started yet are dropped, and the walk of the last click with them. a step that is playing
+            ` out finishes first, and the walk sets off from where it lands (MP_PEND).
+            QUEUED_MOVE_NUM = 0
+            QUEUED_MOVE_TAIL = 0
+            mpPlanClear()
+            MP_PEND_X = MP_AT_CX
+            MP_PEND_Y = MP_AT_CY
+            MP_PEND = 1
+            MP_PEND_SLOT = -1
+            MP_DOWN_OK = 1
+        endif
+    endif
+
+    ` the walk of the click sets off as soon as nothing is playing out. a drag from it is a swap from there. a cell that can
+    ` not be got to is no drag either.
+    if MP_PEND
+        if LIVE_MOVE_ACTIVE = 0 and QUEUED_MOVE_NUM = 0
+            MP_PEND = 0
+            mpsGo = mpPlanGo(MP_PEND_X, MP_PEND_Y)
+            MP_DOWN_OK = 0
+            if mpsGo > 0 then MP_DOWN_OK = 1
+            ` a move picked from the bubbles of a right drag goes on the end of the walk. see THE RIGHT DRAG.
+            if MP_PEND_SLOT >= 0
+                mpsWaySlot = MP_PEND_SLOT
+                MP_PEND_SLOT = -1
+                if mpsGo > 0
+                    mpWayMove(mpsWaySlot, MP_PEND_DX, MP_PEND_DY)
+                endif
+            endif
+        endif
+    endif
+
+    if MP_DOWN
+        mpsHeld = left click()
+        if mpsHeld = 0
+            ` let go. a click that was not a drag was only the walk, which has started already. a fish that was held
+            ` springs back.
+            MP_DOWN = 0
+            MP_GRAB_HELD = 0
+            if MOUSE_SLOT_HELD > 0 then MP_LET_GO = 1
+        else
+            mpDragStep()
+        endif
+    endif
+
+    mpsFed = mpFeed()
+
+    ` the walk of a "rotate", or the wait of a "diagonal", is over once the button is up and its steps have all gone,
+    ` and the move is used up
+    if MP_LET_GO
+        mpsBusy = LIVE_MOVE_ACTIVE + QUEUED_MOVE_NUM
+        if MP_PLAN_AT < MP_PLAN_N then mpsBusy = 1
+        if mpsBusy = 0
+            MP_LET_GO = 0
+            MOUSE_SLOT_HELD = 0
+            MOUSE_PRIMED = -1
+        endif
+    endif
+endfunction
+
+
+` the walk of a "rotate" around its box goes on to the cell at mrtFX, mrtFY (in cells), a step at a time, from MP_TRACE_CX
+function mpRotateTrace(mrtSlot, mrtFX#, mrtFY#)
+    mrtTX = mpFloor(mrtFX# + .5)
+    mrtTY = mpFloor(mrtFY# + .5)
+    mrtSteps = 0
+    while (mrtTX <> MP_TRACE_CX or mrtTY <> MP_TRACE_CY) and mrtSteps < 4
+        mrtSteps = mrtSteps + 1
+        mrtSX = 0
+        mrtSY = 0
+        if mrtTX > MP_TRACE_CX then mrtSX = 1
+        if mrtTX < MP_TRACE_CX then mrtSX = -1
+        if mrtSX = 0
+            if mrtTY > MP_TRACE_CY then mrtSY = 1
+            if mrtTY < MP_TRACE_CY then mrtSY = -1
+        endif
+        mrtInX = MP_TRACE_CX + mrtSX
+        mrtInY = MP_TRACE_CY + mrtSY
+        if mrtInX < 0 or mrtInX >= CELL_COLUMN_COUNT or mrtInY < 0 or mrtInY >= CELL_ROW_COUNT
+            mrtSteps = 4
+        else
+            MP_TRACE_CX = mrtInX
+            MP_TRACE_CY = mrtInY
+            mpPlanAdd(mrtSX, mrtSY, 0, mrtSlot)
+        endif
+    endwhile
+endfunction
+
+
+` the button is held. a drag into the next cell is the move.
+function mpDragStep()
+    ` the walk to the fish has not been worked out yet: the drag waits for it
+    if MP_PEND then exitfunction
+    mpCellAt(MOUSE_X, MOUSE_Y)
+    mdsFX# = MP_AT_FX# - MP_DOWN_CX
+    mdsFY# = MP_AT_FY# - MP_DOWN_CY
+    mdsAX# = abs(mdsFX#)
+    mdsAY# = abs(mdsFY#)
+
+    ` a "rotate" is walked around its box, a cell at a time, for as long as the button is held
+    if MP_DRAGGED and MOUSE_SLOT_HELD > 0
+        mdsSlot = MOUSE_SLOT_HELD - 1
+        if MOVE_ABILITY_BINDINGS(mdsSlot).moveValue = [MOVE_ROTATE]
+            mpRotateTrace(mdsSlot, MP_AT_FX#, MP_AT_FY#)
+        endif
+        exitfunction
+    endif
+    if MP_DRAGGED then exitfunction
+
+    ` which way, and is it far enough
+    mdsDX = 0
+    mdsDY = 0
+    mdsSlot = MOUSE_PRIMED
+    mdsKind = 0
+    if mdsSlot >= 0 then mdsKind = MOVE_ABILITY_BINDINGS(mdsSlot).moveValue
+    mdsNeed# = MP_DRAG_MIN#
+    if mdsKind = [MOVE_HOPPER] then mdsNeed# = 1 + MP_DRAG_MIN#
+    if mdsKind = [MOVE_DIAGONAL]
+        if mdsAX# >= MP_DRAG_MIN# and mdsAY# >= MP_DRAG_MIN#
+            if mdsFX# > 0 then mdsDX = 1
+            if mdsFX# < 0 then mdsDX = -1
+            if mdsFY# > 0 then mdsDY = 1
+            if mdsFY# < 0 then mdsDY = -1
+        endif
+    else
+        if mdsAX# >= mdsAY#
+            if mdsAX# >= mdsNeed#
+                if mdsFX# > 0 then mdsDX = 1
+                if mdsFX# < 0 then mdsDX = -1
+            endif
+        else
+            if mdsAY# >= mdsNeed#
+                if mdsFY# > 0 then mdsDY = 1
+                if mdsFY# < 0 then mdsDY = -1
+            endif
+        endif
+    endif
+    if mdsDX = 0 and mdsDY = 0 then exitfunction
+
+    MP_DRAGGED = 1
+    MP_GRAB_HELD = 0 `it lurches into the swap, and its push springs away
+    ` a drag rushes the rest of the walk to the fish, so that the swap is not kept waiting
+    if MP_PLAN_CLEAN then MP_RUSH = 1
+    ` a walk to the fish that stopped on the way is not followed by a swap: the board is not what it was. nor is a press
+    ` on a cell that the cursor could not get to.
+    if MP_PLAN_STOPPED or MP_DOWN_OK = 0
+        exitfunction
+    endif
+    ` the walk to it went, or is going: the move goes on the end of it
+    if MP_PLAN_N = 0
+        MP_PLAN_AT = 0
+        MP_PLAN_EX = SELECTION_POS.x
+        MP_PLAN_EY = SELECTION_POS.y
+        MP_PLAN_OUT = mpCursorOut()
+    endif
+    if mdsSlot < 0
+        mpPlanAdd(mdsDX, mdsDY, 1, -1)
+        MP_PLAN_CHAIN(MP_PLAN_N - 1) = MP_CHAIN_NEXT
+        ` THE DRAG GOES ON: the fish is held again, from the cell that it went to, for another swap. not out beside the
+        ` board, where a swap is not a fish that is carried.
+        if MP_DOWN_CX >= 0 and MP_DOWN_CX < CELL_COLUMN_COUNT
+            mdsNX = MP_DOWN_CX + mdsDX
+            mdsNY = MP_DOWN_CY + mdsDY
+            if mdsNX >= 0 and mdsNX < CELL_COLUMN_COUNT and mdsNY >= 0 and mdsNY < CELL_ROW_COUNT
+                MP_DOWN_CX = mdsNX
+                MP_DOWN_CY = mdsNY
+                MP_DOWN_PX = MP_DOWN_PX + mdsDX * CELL_SIZE
+                MP_DOWN_PY = MP_DOWN_PY + mdsDY * CELL_SIZE
+                MP_DRAGGED = 0
+                MP_CHAIN_NEXT = 1
+                MP_GRAB_CELL = mdsNX + mdsNY * CELL_COLUMN_COUNT
+                MP_GRAB_HELD = 1
+                MP_SPR_X#(2) = 0
+                MP_SPR_X#(3) = 0
+                MP_SPR_V#(2) = 0
+                MP_SPR_V#(3) = 0
+            endif
+        endif
+        exitfunction
+    endif
+
+    ` a primed move
+    if mdsKind = [MOVE_DIAGONAL]
+        mpPlanAdd(mdsDX, 0, 0, mdsSlot)
+        mpPlanAdd(0, mdsDY, 0, mdsSlot)
+        MOUSE_SLOT_HELD = mdsSlot + 1
+        exitfunction
+    endif
+    if mdsKind = [MOVE_ROTATE]
+        ` the first step of the walk around the box, and the rest as the mouse goes
+        MP_TRACE_CX = MP_DOWN_CX + mdsDX
+        MP_TRACE_CY = MP_DOWN_CY + mdsDY
+        mpPlanAdd(mdsDX, mdsDY, 0, mdsSlot)
+        MOUSE_SLOT_HELD = mdsSlot + 1
+        exitfunction
+    endif
+    mpPlanAdd(mdsDX, mdsDY, 0, mdsSlot)
+    MOUSE_PRIMED = -1
+endfunction
+
+
+
+` the move of the bubbles of a right drag, that way, on the end of the walk to the fish: what a drag of the left button
+` does with a primed move. see THE RIGHT DRAG in fish_headers_mouseplay.
+function mpWayMove(mwmSlot, mwmDX, mwmDY)
+    if MOVE_ABILITY_BINDINGS(mwmSlot).assigned = 0 then exitfunction
+    if MP_PLAN_CLEAN then MP_RUSH = 1
+    if MP_PLAN_N = 0
+        MP_PLAN_AT = 0
+        MP_PLAN_EX = SELECTION_POS.x
+        MP_PLAN_EY = SELECTION_POS.y
+        MP_PLAN_OUT = mpCursorOut()
+    endif
+    mwmKind = MOVE_ABILITY_BINDINGS(mwmSlot).moveValue
+    ` a box from a right drag: out along the way, and then across. see THE SHAPES.
+    if MP_PEND_SHAPE_A > 0
+        mwmA = MP_PEND_SHAPE_A
+        mwmB = MP_PEND_SHAPE_B
+        MP_PEND_SHAPE_A = 0
+        mwmSX = abs(mwmDY) * mpSign(mwmB)
+        mwmSY = abs(mwmDX) * mpSign(mwmB)
+        if mwmKind = [MOVE_DIAGONAL]
+            mpPlanAdd(mwmDX, mwmDY, 0, mwmSlot)
+            mpPlanAdd(mwmSX, mwmSY, 0, mwmSlot)
+        else
+            ` it spins clockwise when its walk turns to the right; to spin the other way round the same box, the walk
+            ` goes across first
+            mwmCW = -1
+            if mwmSX = 0 - mwmDY and mwmSY = mwmDX then mwmCW = 1
+            mwmAcrossFirst = 0
+            if MP_PEND_SHAPE_SPIN <> 0
+                if MP_PEND_SHAPE_SPIN <> mwmCW then mwmAcrossFirst = 1
+            endif
+            MP_PEND_SHAPE_SPIN = 0
+            if mwmAcrossFirst
+                for mwmI = 1 to abs(mwmB)
+                    mpPlanAdd(mwmSX, mwmSY, 0, mwmSlot)
+                next
+            endif
+            for mwmI = 1 to mwmA
+                mpPlanAdd(mwmDX, mwmDY, 0, mwmSlot)
+            next
+            if mwmAcrossFirst = 0
+                for mwmI = 1 to abs(mwmB)
+                    mpPlanAdd(mwmSX, mwmSY, 0, mwmSlot)
+                next
+            endif
+        endif
+        MOUSE_SLOT_HELD = mwmSlot + 1
+        MP_LET_GO = 1
+        exitfunction
+    endif
+    ` THE MOUSE GOES ON (Chris, 2026-12-03): a "diagonal" or a "rotate" takes its first step the way of the drag, and is
+    ` held, with no button, while the mouse picks the corner of the one, or walks the box of the other, as big as it
+    ` likes; a click ends it. see mpFollowStep.
+    if mwmKind = [MOVE_DIAGONAL] or mwmKind = [MOVE_ROTATE]
+        mpPlanAdd(mwmDX, mwmDY, 0, mwmSlot)
+        MOUSE_SLOT_HELD = mwmSlot + 1
+        MP_FOLLOW = 1
+        MP_FOLLOW_SLOT = mwmSlot
+        MP_FOLLOW_WX = mwmDX
+        MP_FOLLOW_WY = mwmDY
+        MP_FOLLOW_CX = MP_PEND_X + mwmDX
+        MP_FOLLOW_CY = MP_PEND_Y + mwmDY
+        MP_TRACE_CX = MP_FOLLOW_CX
+        MP_TRACE_CY = MP_FOLLOW_CY
+        exitfunction
+    endif
+    mpPlanAdd(mwmDX, mwmDY, 0, mwmSlot)
+endfunction
+
+` THE MOUSE GOES ON: once a frame, while a "diagonal" or a "rotate" from a right drag is held with no button. the mouse
+` counts from where it was let go, so that where the bubble was does not take a step. a click of either button ends it.
+function mpFollowStep()
+    if MP_FOLLOW = 0 then exitfunction
+    mfsEnd = 0
+    if MOUSE_CLICKED
+        MOUSE_CLICKED = 0
+        mfsEnd = 1
+    endif
+    if window active()
+        if new right click()
+            MP_EAT_RIGHT = 1 `not the bubbles, nor the pause menu
+            mfsEnd = 1
+        endif
+    endif
+    if MOUSE_SLOT_HELD <> MP_FOLLOW_SLOT + 1 then mfsEnd = 1
+    if mfsEnd
+        mpFollowEnd()
+        exitfunction
+    endif
+    mfsCell# = getCellX(1) - getCellX(0)
+    mfsFX# = MOUSE_X - MP_FOLLOW_MX
+    mfsFY# = MOUSE_Y - MP_FOLLOW_MY
+    mfsFX# = MP_FOLLOW_CX + mfsFX# / mfsCell#
+    mfsFY# = MP_FOLLOW_CY + mfsFY# / mfsCell#
+    if MOVE_ABILITY_BINDINGS(MP_FOLLOW_SLOT).moveValue = [MOVE_DIAGONAL]
+        ` the corner: across the way, half a cell or more
+        mfsDX = 0
+        mfsDY = 0
+        if MP_FOLLOW_WX <> 0
+            mfsA# = mfsFY# - MP_FOLLOW_CY
+            if mfsA# >= MP_DRAG_MIN# then mfsDY = 1
+            if mfsA# <= 0 - MP_DRAG_MIN# then mfsDY = -1
+        else
+            mfsA# = mfsFX# - MP_FOLLOW_CX
+            if mfsA# >= MP_DRAG_MIN# then mfsDX = 1
+            if mfsA# <= 0 - MP_DRAG_MIN# then mfsDX = -1
+        endif
+        if mfsDX <> 0 or mfsDY <> 0
+            mpPlanAdd(mfsDX, mfsDY, 0, MP_FOLLOW_SLOT)
+            mpFollowEnd()
+        endif
+        exitfunction
+    endif
+    mpRotateTrace(MP_FOLLOW_SLOT, mfsFX#, mfsFY#)
+endfunction
+
+
+` the held move is let go: its last steps go, and then it is over
+function mpFollowEnd()
+    MP_FOLLOW = 0
+    if MOUSE_SLOT_HELD > 0 then MP_LET_GO = 1
+endfunction
+
+
+` THE ROOM IN SPACE: the cursor does not matter up there, so a drag on a piece pushes it the way that it was dragged, and
+` a click only puts the cursor where it was. 1 when a drag pushed a piece. see spacePlayFrame.
+function spaceMouse()
+    mouseStep()
+    smTop# = SPACE_TOP# + SPACE_RISE `the camera is up there, so the room is that much lower on the screen
+    smCell# = SPACE_CELL
+    if MOUSE_CLICKED and MP_SPACE_DOWN = 0
+        smFX# = (MOUSE_X - SPACE_LEFT#) / smCell#
+        smFY# = (MOUSE_Y - smTop#) / smCell#
+        smCX = mpFloor(smFX#)
+        smCY = mpFloor(smFY#)
+        if smCX >= 0 and smCX < SPACE_W and smCY >= 0 and smCY < SPACE_H
+            MOUSE_CLICKED = 0
+            MP_SPACE_DOWN = 1
+            MP_SPACE_CX = smCX
+            MP_SPACE_CY = smCY
+            MP_SPACE_X = MOUSE_X
+            MP_SPACE_Y = MOUSE_Y
+            SPACE_CX = smCX
+            SPACE_CY = smCY
+        endif
+    endif
+    if MP_SPACE_DOWN = 0 then exitfunction 0
+    smHeld = left click()
+    if smHeld = 0
+        MP_SPACE_DOWN = 0
+        exitfunction 0
+    endif
+    smDX# = (MOUSE_X - MP_SPACE_X) / smCell#
+    smDY# = (MOUSE_Y - MP_SPACE_Y) / smCell#
+    smWay = -1
+    if abs(smDX#) >= abs(smDY#)
+        if smDX# >= MP_DRAG_MIN# then smWay = 1
+        if smDX# <= 0 - MP_DRAG_MIN# then smWay = 3
+    else
+        if smDY# >= MP_DRAG_MIN# then smWay = 2
+        if smDY# <= 0 - MP_DRAG_MIN# then smWay = 0
+    endif
+    if smWay < 0 then exitfunction 0
+    MP_SPACE_DOWN = 0
+    smAt = spacePieceAt(MP_SPACE_CX, MP_SPACE_CY)
+    if smAt >= 0
+        spacePush(smAt, smWay)
+        exitfunction 1
+    endif
+    cursorShakeNo()
+endfunction 0
+
+
+` THE BUBBLES AROUND A FISH. see fish_headers_mouseplay. once a frame, from the main loop or from the moves of a combo,
+` whichever comes first: the right button is read here, and only here, so that it is not seen twice in a frame.
+function mpMenuStep()
+    mmsFrame = frame number()
+    if mmsFrame = MP_MENU_FRAME then exitfunction
+    MP_MENU_FRAME = mmsFrame
+    mouseStep()
+    mmsRight = 0
+    if window active()
+        if new right click() then mmsRight = 1
+    endif
+    if MP_EAT_RIGHT
+        MP_EAT_RIGHT = 0
+        mmsRight = 0
+    endif
+    if MENU_MODE
+        mpRadClose(0)
+        MP_SHAPE_ON = 0
+        mpShapeDraw()
+        exitfunction
+    endif
+
+    ` the right button: back out of info mode, or out of the room in space; on a fish, the bubbles around it; open, it
+    ` puts them away; and anywhere else, the pause menu
+    if mmsRight
+        if INFO_MODE or SPACE_SHOWN
+            press action ACT_BACK
+        else
+            if MP_RAD_ON
+                mpRadClose(1)
+            else
+                mmsOn = mpCellAt(MOUSE_X, MOUSE_Y)
+                mmsFish = 0
+                if mmsOn and MP_AT_CX >= 0 and MP_AT_CX < CELL_COLUMN_COUNT
+                    mmsCell = MP_AT_CX + MP_AT_CY * CELL_COLUMN_COUNT
+                    mmsGap = tutorialIsGap(mmsCell)
+                    if mmsGap = 0 then mmsFish = 1
+                endif
+                if QD_ON then mmsFish = 0 `not while a quest talks
+                if MP_DOWN then mmsFish = 0 `not in the middle of a drag of the left button
+                if mmsFish and MOVE_ABILITY_COUNT > 0
+                    ` the fish is held, as the left button holds it, and the bubbles open around it when the button is let
+                    ` go: with the way of the drag, if it was one. the cursor stays where it is (Chris, 2026-12-03): it
+                    ` only goes to the fish for a move that happens there. see mpRadPick, and THE RIGHT DRAG.
+                    MP_RDOWN = 1
+                    MP_RDOWN_CELL = mmsCell
+                    MP_WHEEL_ROT = 0
+                    MP_RDRAG_WENT = 0
+                    MP_RAD_LOCK = 0
+                    MP_DOWN_PX = MOUSE_X
+                    MP_DOWN_PY = MOUSE_Y
+                    if mmsCell <> MP_GRAB_CELL
+                        for mmsK = 2 to 4
+                            MP_SPR_X#(mmsK) = 0
+                            MP_SPR_V#(mmsK) = 0
+                        next
+                    endif
+                    MP_GRAB_CELL = mmsCell
+                    MP_GRAB_HELD = 1
+                else
+                    press action ACT_PAUSE
+                endif
+            endif
+        endif
+    endif
+    if INFO_MODE or SPACE_SHOWN or DEMO_MODE
+        mpRadClose(0)
+        MP_RDOWN = 0
+        MP_SHAPE_ON = 0
+    endif
+
+    ` THE RIGHT DRAG IS A MENU: while the button is held, the bubbles come out with the drag, and go back with it; let go,
+    ` the move is the bubble under the mouse. a right click that went nowhere opens them to be clicked, as before.
+    if MP_RDOWN and mmsRight = 0
+        mmsHeld = 0
+        if window active() then mmsHeld = right click()
+        ` in floats: whole numbers would make a drag of less than a whole cell no drag at all
+        mmsCellF# = CELL_SIZE
+        mmsFX# = MOUSE_X - MP_DOWN_PX
+        mmsFY# = MOUSE_Y - MP_DOWN_PY
+        mmsFX# = mmsFX# / mmsCellF#
+        mmsFY# = mmsFY# / mmsCellF#
+        mmsLen# = sqrt(mmsFX# * mmsFX# + mmsFY# * mmsFY#)
+        if mmsHeld
+            mmsProg# = (mmsLen# - MP_RDRAG_START#) / (MP_RDRAG_FULL# - MP_RDRAG_START#)
+            if mmsProg# < 0 then mmsProg# = 0
+            if mmsProg# > 1 then mmsProg# = 1
+            ` the way is held from the moment that the first of them comes out (Chris, 2026-12-03: "once they appear, the
+            ` swapping fish shouldn't change direction anymore"), until the drag comes back to the fish and they go
+            ` a box of a "rotate" is the drag now, whether the fan came out or not. see THE WHEEL.
+            if MP_SHAPE_ON = 0
+                if mmsProg# <= 0
+                    if MP_RAD_ON and MP_RAD_DRAG then mpRadClose(0)
+                    MP_RAD_LOCK = 0
+                else
+                    if MP_RAD_LOCK = 0
+                        MP_RDRAG_WENT = 1
+                        mpRDragWay(mmsFX#, mmsFY#)
+                        mpRDragOpen()
+                        MP_RAD_LOCK = 1
+                    endif
+                endif
+            else
+                MP_RDRAG_WENT = 1 `not a click, to open the bubbles, when it is let go
+            endif
+            MP_RAD_PROG# = mmsProg#
+            mmsWheel = mouseWheelSay() `a notch of the wheel goes to MP_WHEEL_ROT while the button is held
+            mpShapeStep()
+        else
+            ` let go
+            MP_RDOWN = 0
+            MP_GRAB_HELD = 0
+            MP_RAD_LOCK = 0
+            mmsShaped = mpShapeLetGo()
+            if mmsShaped = 0
+            if MP_RAD_ON and MP_RAD_DRAG
+                mmsAt = MP_RAD_HOVER
+                MP_RAD_DRAG = 0
+                MP_RAD_PROG# = 1
+                if mmsAt >= 0
+                    ` a move that is ready goes off; one that is not shakes, its row and the cursor, and they go: there
+                    ` is no clicking them any more (Chris, 2026-12-04)
+                    mpRadPick(mmsAt)
+                    if MP_RAD_ON then mpRadClose(1)
+                else
+                    mpRadClose(1)
+                endif
+            endif
+            ` (a right click that went nowhere opened them to be clicked, once: the right drag is the only way now. Chris,
+            ` 2026-12-04)
+            endif
+        endif
+    endif
+    ` a key puts the bubbles away
+    if MP_RAD_ON
+        mmsKey = new any input()
+        if new left click() then mmsKey = 0
+        if new right click() then mmsKey = 0
+        if mmsKey then mpRadClose(1)
+    endif
+    if MP_RDOWN = 0
+        MP_SHAPE_ON = 0
+    endif
+    mpRadStep()
+    mpShapeDraw()
+endfunction
+
+
+` the sprites: the rim of each bubble, the deeper water inside it, and the picture of its move; the dark behind them; the
+` cross of the one that cancels; and the tags with the names of the moves
+function mpRadMake()
+    if MP_RAD_MADE then exitfunction
+    MP_RAD_MADE = 1
+    reserve effect id(MP_RAD_FX)
+    effect MP_RAD_FX, "Fish/Shaders/MouseBubbleEffect" `the bubbles of the upgrade screen, in a file of their own
+    reserve effect id(MP_RAD_TAG_FX)
+    effect MP_RAD_TAG_FX, "Fish/Shaders/MouseTagEffect" `and their name tags
+    for mrmI = 0 to MP_RAD_ROOM - 1
+        reserve sprite id(mrmShade)
+        sprite mrmShade, 0, 0, TEX_PIXEL
+        set sprite effect mrmShade, BUBBLE_FX_ID
+        order sprite mrmShade, ORDER_QTALK + 7
+        hide sprite mrmShade
+        MP_RAD_SHADE(mrmI) = mrmShade
+        reserve sprite id(mrmBack)
+        sprite mrmBack, 0, 0, TEX_PIXEL
+        set sprite effect mrmBack, BUBBLE_FX_ID
+        order sprite mrmBack, ORDER_QTALK + 8
+        hide sprite mrmBack
+        MP_RAD_BACK(mrmI) = mrmBack
+        reserve sprite id(mrmIcon)
+        sprite mrmIcon, 0, 0, TEX_PIXEL
+        order sprite mrmIcon, ORDER_QTALK + 9
+        hide sprite mrmIcon
+        MP_RAD_ICON(mrmI) = mrmIcon
+        ` how many moves one that is not ready has to wait, the number of its clock
+        reserve text id(mrmNum)
+        text mrmNum, 0, 0, SCORE_FONT, " "
+        set text offset mrmNum, .5, .5
+        size text y mrmNum, 16
+        enable text drop shadow mrmNum, 2, -2, rgb(0, 0, 0)
+        order text mrmNum, ORDER_QTALK + 14
+        hide text mrmNum
+        MP_RAD_NUM(mrmI) = mrmNum
+        ` and the little clock beside it, the one over the column of numbers in the list of moves
+        reserve sprite id(mrmClock)
+        sprite mrmClock, 0, 0, TEX_CLOCK
+        order sprite mrmClock, ORDER_QTALK + 13
+        hide sprite mrmClock
+        MP_RAD_CLOCK(mrmI) = mrmClock
+        ` the tag under it with the name of its move, as on the upgrade screen
+        reserve sprite id(mrmTag)
+        sprite mrmTag, 0, 0, TEX_PIXEL
+        set sprite offset mrmTag, .5, 0
+        set sprite effect mrmTag, MP_RAD_TAG_FX
+        order sprite mrmTag, ORDER_QTALK + 11
+        hide sprite mrmTag
+        MP_RAD_TAG(mrmI) = mrmTag
+        reserve text id(mrmTagText)
+        text mrmTagText, 0, 0, SCORE_FONT, " "
+        set text offset mrmTagText, .5, 0
+        enable text drop shadow mrmTagText, 2, -2, rgb(0, 0, 0)
+        order text mrmTagText, ORDER_QTALK + 14
+        hide text mrmTagText
+        MP_RAD_TAG_TEXT(mrmI) = mrmTagText
+        reserve sprite id(mrmSpr)
+        sprite mrmSpr, 0, 0, TEX_PIXEL
+        set sprite effect mrmSpr, MP_RAD_FX
+        order sprite mrmSpr, ORDER_QTALK + 10
+        hide sprite mrmSpr
+        MP_RAD_SPR(mrmI) = mrmSpr
+    next
+    ` the dark behind them, over the board, so that they stand out from the fish, and no fish can be clicked by mistake
+    reserve sprite id(MP_RAD_MATTE)
+    sprite MP_RAD_MATTE, 0, 0, TEX_PIXEL
+    set sprite offset MP_RAD_MATTE, 0, 0
+    order sprite MP_RAD_MATTE, ORDER_QTALK + 7
+    hide sprite MP_RAD_MATTE
+    for mrmK = 0 to 1
+        reserve sprite id(mrmBar)
+        sprite mrmBar, 0, 0, TEX_PIXEL
+        set sprite offset mrmBar, .5, .5
+        order sprite mrmBar, ORDER_QTALK + 11
+        hide sprite mrmBar
+        MP_RAD_CROSS(mrmK) = mrmBar
+    next
+endfunction
+
+
+` a bubble: what it is, and where it goes. the kinds are MP_RAD_MOVE and MP_RAD_CANCEL.
+function mpRadAdd(mraKind, mraSlot, mraX#, mraY#)
+    if MP_RAD_N >= MP_RAD_ROOM then exitfunction
+    mraI = MP_RAD_N
+    MP_RAD_KIND(mraI) = mraKind
+    MP_RAD_SLOT(mraI) = mraSlot
+    ` all of it on the screen
+    mraHalf# = MP_RAD_SIZE * .6
+    if mraX# < mraHalf# then mraX# = mraHalf#
+    if mraX# > WORLD_WIDTH - mraHalf# then mraX# = WORLD_WIDTH - mraHalf#
+    if mraY# < mraHalf# then mraY# = mraHalf#
+    if mraY# > WORLD_HEIGHT - mraHalf# then mraY# = WORLD_HEIGHT - mraHalf#
+    MP_RAD_X#(mraI) = mraX#
+    MP_RAD_Y#(mraI) = mraY#
+    MP_RAD_HOT#(mraI) = 0
+    MP_RAD_SHAKE_MS(mraI) = -100000
+    MP_RAD_SEED#(mraI) = mraI * 2.7 + .4
+    MP_RAD_N = MP_RAD_N + 1
+endfunction
+
+
+` is slot mrhS one of the fan's? every move that there is, but for a right drag's "diagonal" and "rotate", which are
+` the corners and the T instead: see THE HOLD.
+function mpRadHas(mrhS)
+    if MOVE_ABILITY_BINDINGS(mrhS).assigned = 0 then exitfunction 0
+    if MP_RAD_DRAG = 0 then exitfunction 1
+    if MOVE_ABILITY_BINDINGS(mrhS).moveValue = [MOVE_DIAGONAL] then exitfunction 0
+    if MOVE_ABILITY_BINDINGS(mrhS).moveValue = [MOVE_ROTATE] then exitfunction 0
+endfunction 1
+
+
+` the slot of a move of kind mskKind that there is, or -1
+function mpSlotOf(mskKind)
+    for mskS = 0 to MOVE_SLOT_COUNT - 1
+        if MOVE_ABILITY_BINDINGS(mskS).assigned and MOVE_ABILITY_BINDINGS(mskS).moveValue = mskKind then exitfunction mskS
+    next
+endfunction -1
+
+
+` -1, 0 or 1
+function mpSign(msgN)
+    if msgN > 0 then exitfunction 1
+    if msgN < 0 then exitfunction -1
+endfunction 0
+
+
+` is the cell mciX, mciY on the board?
+function mpCellIn(mciX, mciY)
+    if mciX < 0 or mciY < 0 or mciX >= CELL_COLUMN_COUNT or mciY >= CELL_ROW_COUNT then exitfunction 0
+endfunction 1
+
+
+` an arrow on the cell maCX, maCY, pointing maDX, maDY, of kind maKind (see THE ARROWS), with what it is for in maA, maB.
+` none off the board.
+function mpArrowAdd(maKind, maCX, maCY, maDX, maDY, maA, maB)
+    if MP_ARW_N >= MP_ARW_ROOM then exitfunction
+    maIn = mpCellIn(maCX, maCY)
+    if maIn = 0 then exitfunction
+    MP_ARW_KIND(MP_ARW_N) = maKind
+    MP_ARW_CX(MP_ARW_N) = maCX
+    MP_ARW_CY(MP_ARW_N) = maCY
+    MP_ARW_DX(MP_ARW_N) = maDX
+    MP_ARW_DY(MP_ARW_N) = maDY
+    MP_ARW_A(MP_ARW_N) = maA
+    MP_ARW_B(MP_ARW_N) = maB
+    ` past the middle of its fish, the way that it points
+    maLen# = maDX * maDX + maDY * maDY
+    maLen# = sqrt(maLen#)
+    maOut# = (getCellX(1) - getCellX(0)) * MP_ARW_OUT# / maLen#
+    MP_ARW_X#(MP_ARW_N) = getCellX(maCX) + maDX * maOut#
+    MP_ARW_Y#(MP_ARW_N) = getCellY(maCY) + maDY * maOut#
+    MP_ARW_N = MP_ARW_N + 1
+endfunction
+
+
+` the arrow that the mouse is on, or -1
+function mpArrowHot()
+    mahCell# = getCellX(1) - getCellX(0)
+    mahR# = MP_SHAPE_HIT# * mahCell#
+    for mahI = 0 to MP_ARW_N - 1
+        mahDX# = MOUSE_X - MP_ARW_X#(mahI)
+        mahDY# = MOUSE_Y - MP_ARW_Y#(mahI)
+        if mahDX# * mahDX# + mahDY# * mahDY# <= mahR# * mahR# then exitfunction mahI
+    next
+endfunction -1
+
+
+` THE CORNERS AND THE WHEEL, once a frame while the right button is held on a fish. see THE WHEEL in fish_headers_mouseplay.
+function mpShapeStep()
+    MP_ARW_N = 0
+    MP_ARW_HOT = -1
+    MP_DIAG_SIDE = 0
+    MP_ROT_LABEL = 0
+    MP_SHAPE_DSLOT = mpSlotOf([MOVE_DIAGONAL])
+    MP_SHAPE_RSLOT = mpSlotOf([MOVE_ROTATE])
+    mssOX = MP_RDOWN_CELL mod CELL_COLUMN_COUNT
+    mssOY = MP_RDOWN_CELL / CELL_COLUMN_COUNT
+    mssCell# = getCellX(1) - getCellX(0)
+    mssFX# = MOUSE_X - getCellX(mssOX)
+    mssFY# = MOUSE_Y - getCellY(mssOY)
+    mssFX# = mssFX# / mssCell#
+    mssFY# = mssFY# / mssCell#
+
+    ` THE WHEEL: a notch while the button is held is a "rotate", that way round, from the moment that the button goes down;
+    ` another flips it
+    mssWheel = MP_WHEEL_ROT
+    MP_WHEEL_ROT = 0
+    if mssWheel <> 0 and MP_SHAPE_RSLOT >= 0
+        if MOVE_ABILITY_BINDINGS(MP_SHAPE_RSLOT).movesLeft > 0
+            create basic tween MOVE_ABILITY_BINDINGS(MP_SHAPE_RSLOT).shakeTweenId, 1, 0, 500, 0
+            create basic tween COOLDOWN_CLOCK_SHAKE_TWEEN_ID, 1, 0, 500, 0
+            cursorShakeNo()
+        else
+            MP_SHAPE_SPIN_DIR = mssWheel
+            if MP_SHAPE_ON = 0
+                MP_SHAPE_ON = 1
+                MP_BOX_EASE_ON = 0 `it grows out of the fish that the drag started on
+                MP_BOX_LEFT = 0
+            endif
+        endif
+    endif
+
+    ` THE BOX: from the fish that the drag started on to the fish that the mouse is on, whichever way that is, and at
+    ` least two by two: before the mouse has gone off the fish, toward the side of it that the mouse is on. back on the
+    ` fish that it started on, once it has been off it, it is the fan again.
+    if MP_SHAPE_ON
+        mssDX = mpFloor(mssFX# + .5)
+        mssDY = mpFloor(mssFY# + .5)
+        if mssDX <> 0 or mssDY <> 0 then MP_BOX_LEFT = 1
+        if mssDX = 0 and mssDY = 0 and MP_BOX_LEFT
+            MP_SHAPE_ON = 0
+            exitfunction
+        endif
+        ` (mpSign takes a whole number, which a part of a cell is not)
+        if mssDX = 0
+            mssDX = 1
+            if mssFX# < 0 then mssDX = -1
+        endif
+        if mssDY = 0
+            mssDY = 1
+            if mssFY# < 0 then mssDY = -1
+        endif
+        while abs(mssDX) > 1 and mpCellIn(mssOX + mssDX, mssOY) = 0
+            mssDX = mssDX - mpSign(mssDX)
+        endwhile
+        while abs(mssDY) > 1 and mpCellIn(mssOX, mssOY + mssDY) = 0
+            mssDY = mssDY - mpSign(mssDY)
+        endwhile
+        ` at an edge, a box of two that way can not be: the other way
+        mssInX = mpCellIn(mssOX + mssDX, mssOY)
+        if mssInX = 0 then mssDX = 0 - mssDX
+        mssInY = mpCellIn(mssOX, mssOY + mssDY)
+        if mssInY = 0 then mssDY = 0 - mssDY
+        MP_SHAPE_D1X = mpSign(mssDX)
+        MP_SHAPE_D1Y = 0
+        MP_SHAPE_A = abs(mssDX)
+        MP_SHAPE_B = mssDY
+        exitfunction
+    endif
+
+    ` the rest is for once the drag has a way, and the fan is out
+    if MP_RAD_LOCK = 0 then exitfunction
+    mssWX = MP_RAD_WDX
+    mssWY = MP_RAD_WDY
+    mssPX = abs(mssWY)
+    mssPY = abs(mssWX)
+    mssOut# = mssFX# * mssWX + mssFY# * mssWY
+    mssAcross# = mssFX# * mssPX + mssFY# * mssPY
+
+    ` the wheel's sign, behind the fish that the drag started on, away from the way that it goes: it is not a thing to
+    ` go to (Chris, 2026-12-04)
+    if MP_SHAPE_RSLOT >= 0
+        MP_ROT_LABEL = 1
+        MP_ROT_LABEL_X# = getCellX(mssOX) - mssWX * (mssCell# * .5 + MP_ROT_LABEL_BACK#)
+        MP_ROT_LABEL_Y# = getCellY(mssOY) - mssWY * (mssCell# * .5 + MP_ROT_LABEL_BACK#)
+    endif
+
+    ` an arrow on each corner fish, for a "diagonal"
+    if MP_SHAPE_DSLOT >= 0
+        for mssSide = -1 to 1 step 2
+            mpArrowAdd(MP_ARW_DIAG, mssOX + mssWX + mssPX * mssSide, mssOY + mssWY + mssPY * mssSide, mssWX + mssPX * mssSide, mssWY + mssPY * mssSide, 1, mssSide)
+        next
+        ` on a corner's arrow, or a drag toward that corner, in a narrow slice of the way to it, short of the fan
+        mssHot = mpArrowHot()
+        if mssHot >= 0
+            if MP_ARW_KIND(mssHot) = MP_ARW_DIAG then MP_DIAG_SIDE = MP_ARW_B(mssHot)
+        endif
+        mssAc# = abs(mssAcross#)
+        mssLen# = sqrt(mssOut# * mssOut# + mssAc# * mssAc#)
+        if MP_DIAG_SIDE = 0 and mssOut# > .3 and mssLen# > MP_DIAG_NEAR# and mssLen# < MP_DIAG_FAR#
+            if mssAc# > mssOut# * MP_DIAG_SLICE# and mssAc# * MP_DIAG_SLICE# < mssOut#
+                MP_DIAG_SIDE = 1
+                if mssAcross# < 0 then MP_DIAG_SIDE = -1
+            endif
+        endif
+        if MP_DIAG_SIDE <> 0
+            for mssI = 0 to MP_ARW_N - 1
+                if MP_ARW_KIND(mssI) = MP_ARW_DIAG and MP_ARW_B(mssI) = MP_DIAG_SIDE then MP_ARW_HOT = mssI
+            next
+            if MP_ARW_HOT < 0 then MP_DIAG_SIDE = 0 `that corner is off the board
+        endif
+    endif
+endfunction
+
+
+` let go on a corner (a "diagonal"), or with a box (a "rotate"). 1 when it was one of these, 0 for the fan.
+function mpShapeLetGo()
+    if MP_SHAPE_ON
+        MP_SHAPE_ON = 0
+        mpRadClose(0)
+        mpRotateNow(MP_SHAPE_RSLOT, MP_SHAPE_A, MP_SHAPE_B, MP_SHAPE_D1X)
+        exitfunction 1
+    endif
+    if MP_DIAG_SIDE <> 0 and MP_SHAPE_DSLOT >= 0
+        mslSide = MP_DIAG_SIDE
+        MP_DIAG_SIDE = 0
+        mpRadClose(1)
+        mpShapeGo(MP_SHAPE_DSLOT, 1, mslSide, MP_RAD_WDX, MP_RAD_WDY)
+        exitfunction 1
+    endif
+endfunction 0
+
+
+` THE ROTATE GOES AT ONCE (Chris, 2026-12-04): no walk to it. process_input turns the box at once, from the fish that
+` the drag started on, and the cursor is left on its far corner, wherever it was before: a "rotate" is a way to send the
+` cursor across the board, for one who knows it. mrnA across, the way mrnSX, and mrnB down (or up, under 0).
+function mpRotateNow(mrnSlot, mrnA, mrnB, mrnSX)
+    if mrnSlot < 0 then exitfunction
+    if MOVE_ABILITY_BINDINGS(mrnSlot).movesLeft > 0
+        create basic tween MOVE_ABILITY_BINDINGS(mrnSlot).shakeTweenId, 1, 0, 500, 0
+        create basic tween COOLDOWN_CLOCK_SHAKE_TWEEN_ID, 1, 0, 500, 0
+        cursorShakeNo()
+        exitfunction
+    endif
+    QUEUED_MOVE_NUM = 0
+    QUEUED_MOVE_TAIL = 0
+    mpPlanClear()
+    MP_PEND = 0
+    MOUSE_PRIMED = -1
+    MP_TELE_ROT = 1
+    MP_TELE_SLOT = mrnSlot
+    MP_TELE_FX = MP_RDOWN_CELL mod CELL_COLUMN_COUNT
+    MP_TELE_FY = MP_RDOWN_CELL / CELL_COLUMN_COUNT
+    MP_TELE_CX = MP_TELE_FX + mrnSX * mrnA
+    MP_TELE_CY = MP_TELE_FY + mrnB
+    MP_TELE_CW = MP_SHAPE_SPIN_DIR
+endfunction
+
+
+` process_input, about to turn the box of THE ROTATE GOES AT ONCE: the walk of it, as if it had been walked, with the
+` cursor at its far corner, and the first leg the one that turns it the way that the wheel said
+function mpRotateNowSet()
+    ROTATE_SLOT = MP_TELE_SLOT
+    ROTATE_FROM_X = MP_TELE_FX
+    ROTATE_FROM_Y = MP_TELE_FY
+    SELECTION_POS.x = MP_TELE_CX
+    SELECTION_POS.y = MP_TELE_CY
+    ` doRotate: right and down (or left and up) is clockwise when the first leg is across, and the other way when it is up
+    ` or down
+    mrsSame = 0
+    if MP_TELE_CX > MP_TELE_FX and MP_TELE_CY > MP_TELE_FY then mrsSame = 1
+    if MP_TELE_CX < MP_TELE_FX and MP_TELE_CY < MP_TELE_FY then mrsSame = 1
+    mrsWant = 0
+    if MP_TELE_CW > 0 then mrsWant = 1
+    ROTATE_AXIS = 2
+    if mrsSame = mrsWant then ROTATE_AXIS = 1
+    ROTATE_ON = 1
+endfunction
+
+
+` the move of slot msgSlot goes off on the box out msgA the way msgDX, msgDY and across msgB, at the end of the walk to the fish; one that is
+` not ready shakes
+function mpShapeGo(msgSlot, msgA, msgB, msgDX, msgDY)
+    if msgSlot < 0 then exitfunction
+    if MOVE_ABILITY_BINDINGS(msgSlot).movesLeft > 0
+        create basic tween MOVE_ABILITY_BINDINGS(msgSlot).shakeTweenId, 1, 0, 500, 0
+        create basic tween COOLDOWN_CLOCK_SHAKE_TWEEN_ID, 1, 0, 500, 0
+        cursorShakeNo()
+        exitfunction
+    endif
+    QUEUED_MOVE_NUM = 0
+    QUEUED_MOVE_TAIL = 0
+    mpPlanClear()
+    MP_PEND_X = MP_RDOWN_CELL mod CELL_COLUMN_COUNT
+    MP_PEND_Y = MP_RDOWN_CELL / CELL_COLUMN_COUNT
+    MP_PEND = 1
+    MP_PEND_SLOT = msgSlot
+    MP_PEND_DX = msgDX
+    MP_PEND_DY = msgDY
+    MP_PEND_SHAPE_A = msgA
+    MP_PEND_SHAPE_B = msgB
+    MOUSE_PRIMED = -1
+endfunction
+
+
+` the angle of the way mdaX, mdaY, one of the eight, the way that a sprite is turned
+function mpDirAngle(mdaX, mdaY)
+    if mdaX > 0 and mdaY = 0 then exitfunction 0.0
+    if mdaX > 0 and mdaY > 0 then exitfunction 0.7854
+    if mdaX = 0 and mdaY > 0 then exitfunction 1.5708
+    if mdaX < 0 and mdaY > 0 then exitfunction 2.3562
+    if mdaX < 0 and mdaY = 0 then exitfunction 3.1416
+    if mdaX < 0 and mdaY < 0 then exitfunction -2.3562
+    if mdaX = 0 and mdaY < 0 then exitfunction -1.5708
+endfunction -0.7854
+
+
+` the markers, the box, its arrow and the name of a corner, once a frame, from how things are
+function mpShapeDraw()
+    if MP_SHAPE_MADE = 0
+        MP_SHAPE_MADE = 1
+        mpRadMake()
+        for msdI = 0 to MP_ARW_ROOM - 1
+            reserve sprite id(msdSpr)
+            sprite msdSpr, 0, 0, TEX_PIXEL
+            set sprite effect msdSpr, BUBBLE_FX_ID
+            order sprite msdSpr, ORDER_QTALK + 8
+            hide sprite msdSpr
+            MP_ARW_BACK(msdI) = msdSpr
+            reserve sprite id(msdSpr)
+            sprite msdSpr, 0, 0, TEX_PIXEL
+            set sprite effect msdSpr, MP_RAD_FX
+            order sprite msdSpr, ORDER_QTALK + 8
+            hide sprite msdSpr
+            MP_ARW_PING(msdI) = msdSpr
+            for msdK = 0 to 1
+                reserve sprite id(msdSpr)
+                sprite msdSpr, 0, 0, TEX_PIXEL
+                set sprite offset msdSpr, .5, .5
+                order sprite msdSpr, ORDER_QTALK + 9
+                hide sprite msdSpr
+                MP_ARW_BAR(msdI * 2 + msdK) = msdSpr
+            next
+            reserve sprite id(msdSpr)
+            sprite msdSpr, 0, 0, TEX_PIXEL
+            set sprite offset msdSpr, .5, .5
+            order sprite msdSpr, ORDER_QTALK + 9
+            hide sprite msdSpr
+            MP_ARW_SHAFT(msdI) = msdSpr
+        next
+        for msdI = 0 to 3
+            reserve sprite id(msdBar)
+            sprite msdBar, 0, 0, TEX_PIXEL
+            set sprite offset msdBar, 0, 0
+            order sprite msdBar, ORDER_QTALK + 6
+            hide sprite msdBar
+            MP_SHAPE_BAR(msdI) = msdBar
+        next
+        ` the wheel's sign, behind the fish that the drag started on: the picture of the wheel along the bottom, and words
+        reserve text id(MP_ROT_LABEL_TEXT)
+        text MP_ROT_LABEL_TEXT, 0, 0, SCORE_FONT, " "
+        enable rich text MP_ROT_LABEL_TEXT `for the picture of the wheel
+        set text loc MP_ROT_LABEL_TEXT, "hud.mouse.rotate"
+        size text y MP_ROT_LABEL_TEXT, MP_RAD_TAG_TEXT_H `the size of the names on the bubbles
+        set text offset MP_ROT_LABEL_TEXT, .5, .5
+        enable text drop shadow MP_ROT_LABEL_TEXT, 2, -2, rgb(0, 0, 0)
+        order text MP_ROT_LABEL_TEXT, ORDER_QTALK + 14
+        hide text MP_ROT_LABEL_TEXT
+        ` and its tag, the same as the bubbles' names have, with no point: it is not one of them (Chris, 2026-12-04)
+        reserve sprite id(MP_ROT_LABEL_TAG)
+        sprite MP_ROT_LABEL_TAG, 0, 0, TEX_PIXEL
+        set sprite offset MP_ROT_LABEL_TAG, .5, .5
+        set sprite effect MP_ROT_LABEL_TAG, MP_RAD_TAG_FX
+        order sprite MP_ROT_LABEL_TAG, ORDER_QTALK + 11
+        hide sprite MP_ROT_LABEL_TAG
+        ` where the cursor goes, once the box has gone round: a ring like the one on the fish that the drag started on
+        reserve effect id(MP_GHOST_FX)
+        effect MP_GHOST_FX, "Fish/Shaders/MouseRingGhostEffect"
+        reserve sprite id(MP_GHOST_SPRITE)
+        sprite MP_GHOST_SPRITE, 0, 0, TEX_PIXEL
+        set sprite effect MP_GHOST_SPRITE, MP_GHOST_FX
+        order sprite MP_GHOST_SPRITE, ORDER_SELECTION + 1
+        hide sprite MP_GHOST_SPRITE
+        reserve effect id(MP_SHAPE_SPIN_FX)
+        effect MP_SHAPE_SPIN_FX, "Fish/Shaders/MouseSpinEffect"
+        reserve sprite id(MP_SHAPE_SPIN)
+        sprite MP_SHAPE_SPIN, 0, 0, TEX_PIXEL
+        set sprite offset MP_SHAPE_SPIN, 0, 0
+        size sprite MP_SHAPE_SPIN, WORLD_WIDTH, WORLD_HEIGHT
+        set sprite effect MP_SHAPE_SPIN, MP_SHAPE_SPIN_FX
+        order sprite MP_SHAPE_SPIN, ORDER_QTALK + 7
+        hide sprite MP_SHAPE_SPIN
+        reserve sprite id(MP_ARW_TAG)
+        sprite MP_ARW_TAG, 0, 0, TEX_PIXEL
+        set sprite offset MP_ARW_TAG, .5, 0
+        set sprite effect MP_ARW_TAG, MP_RAD_TAG_FX
+        order sprite MP_ARW_TAG, ORDER_QTALK + 11
+        hide sprite MP_ARW_TAG
+        reserve text id(MP_ARW_TAG_TEXT)
+        text MP_ARW_TAG_TEXT, 0, 0, SCORE_FONT, " "
+        set text offset MP_ARW_TAG_TEXT, .5, 0
+        enable text drop shadow MP_ARW_TAG_TEXT, 2, -2, rgb(0, 0, 0)
+        order text MP_ARW_TAG_TEXT, ORDER_QTALK + 14
+        hide text MP_ARW_TAG_TEXT
+    endif
+    msdLive = 0
+    if MP_RDOWN and MENU_MODE = 0
+        if MP_RAD_LOCK or MP_SHAPE_ON then msdLive = 1
+    endif
+    if msdLive = 0
+        MP_ARW_N = 0
+        MP_DIAG_SIDE = 0
+    endif
+    msdNow = game ms()
+    msdIn# = msdNow - MP_RAD_AT_MS
+    msdIn# = msdIn# / MP_RAD_OUT_TIME#
+    if msdIn# > 1 or MP_SHAPE_ON then msdIn# = 1
+    if msdIn# < 0 then msdIn# = 0
+    msdCell# = getCellX(1) - getCellX(0)
+
+    ` THE SQUASH eases in and out; the arrows set where it should be, below, for the next frame
+    if MP_SQ_ANY
+        MP_SQ_ANY = 0
+        msdCells = CELL_COLUMN_COUNT * CELL_ROW_COUNT
+        if msdCells > 400 then msdCells = 400
+        for msdI = 0 to msdCells - 1
+            MP_SQ#(msdI) = MP_SQ#(msdI) + (MP_SQ_T#(msdI) - MP_SQ#(msdI)) * .25
+            if MP_SQ#(msdI) < .01 and MP_SQ_T#(msdI) = 0 then MP_SQ#(msdI) = 0
+            if MP_SQ#(msdI) > 0 then MP_SQ_ANY = 1
+            MP_SQ_T#(msdI) = 0
+        next
+    endif
+
+    ` THE ARROWS: a chevron on a dark spot, in gold, that swells under the mouse; the T, with its ring round it
+    for msdI = 0 to MP_ARW_ROOM - 1
+        if msdI < MP_ARW_N
+            msdX# = MP_ARW_X#(msdI)
+            msdY# = MP_ARW_Y#(msdI)
+            msdKind = MP_ARW_KIND(msdI)
+            msdHot# = 0
+            if msdI = MP_ARW_HOT then msdHot# = 1
+            ` its fish makes room for it: a corner's leans in toward the fish that the drag started on
+            msdSq = MP_ARW_CX(msdI) + MP_ARW_CY(msdI) * CELL_COLUMN_COUNT
+            MP_SQ_T#(msdSq) = 1
+            msdSqL# = MP_ARW_DX(msdI) * MP_ARW_DX(msdI) + MP_ARW_DY(msdI) * MP_ARW_DY(msdI)
+            msdSqL# = sqrt(msdSqL#)
+            msdSqP# = MP_SQ_TURN_PUSH#
+            MP_SQ_S#(msdSq) = MP_SQ_TURN_SHRINK#
+            if msdKind = MP_ARW_DIAG
+                msdSqP# = MP_SQ_DIAG_PUSH#
+                if msdHot# > 0 then msdSqP# = MP_SQ_DIAG_HOT_PUSH#
+                MP_SQ_S#(msdSq) = MP_SQ_DIAG_SHRINK#
+            endif
+            MP_SQ_X#(msdSq) = 0 - MP_ARW_DX(msdI) / msdSqL# * msdSqP#
+            MP_SQ_Y#(msdSq) = 0 - MP_ARW_DY(msdI) / msdSqL# * msdSqP#
+            MP_SQ_ANY = 1
+            msdPulse# = sin(msdNow * .006 + msdI * 1.3) * .5 + .5
+            msdD# = (MP_SHAPE_MARK_D# + .8 * msdPulse# + 6 * msdHot#) * msdIn#
+            msdBack = MP_ARW_BACK(msdI)
+            position sprite msdBack, msdX#, msdY#
+            size sprite msdBack, msdD#, msdD#
+            set sprite all texcoord1 msdBack, msdD#, 1, 0, 0
+            color sprite msdBack, rgb(8, 12, 30, 190 * msdIn#)
+            show sprite msdBack
+            msdDX# = MP_ARW_DX(msdI)
+            msdDY# = MP_ARW_DY(msdI)
+            msdLen# = sqrt(msdDX# * msdDX# + msdDY# * msdDY#)
+            msdDX# = msdDX# / msdLen#
+            msdDY# = msdDY# / msdLen#
+            msdAng# = mpDirAngle(MP_ARW_DX(msdI), MP_ARW_DY(msdI))
+            msdA = (225 + 30 * msdPulse#) * msdIn#
+            if 1
+                ` an arrow (Chris, 2026-12-04): a shaft through the spot, and a head of two strokes back from its point
+                msdHalf# = msdD# * .32
+                msdTipX# = msdX# + msdDX# * msdHalf#
+                msdTipY# = msdY# + msdDY# * msdHalf#
+                msdShaft = MP_ARW_SHAFT(msdI)
+                position sprite msdShaft, msdX# - msdDX# * .5, msdY# - msdDY# * .5
+                size sprite msdShaft, msdHalf# * 2 - 1, 2 + msdHot# * .5
+                rotate sprite msdShaft, msdAng#
+                color sprite msdShaft, rgb(255, 215 + 30 * msdHot#, 130 + 90 * msdHot#, msdA)
+                show sprite msdShaft
+                msdArm# = msdD# * .3
+                for msdK = 0 to 1
+                    msdArmAng# = msdAng# + 3.1416 + (msdK * 2 - 1) * .75
+                    msdBar = MP_ARW_BAR(msdI * 2 + msdK)
+                    position sprite msdBar, msdTipX# + cos(msdArmAng#) * msdArm# * .5, msdTipY# + sin(msdArmAng#) * msdArm# * .5
+                    size sprite msdBar, msdArm# + 1, 2 + msdHot# * .5
+                    rotate sprite msdBar, msdArmAng#
+                    color sprite msdBar, rgb(255, 215 + 30 * msdHot#, 130 + 90 * msdHot#, msdA)
+                    show sprite msdBar
+                next
+            endif
+            hide sprite MP_ARW_PING(msdI)
+        else
+            hide sprite MP_ARW_BACK(msdI)
+            hide sprite MP_ARW_PING(msdI)
+            hide sprite MP_ARW_BAR(msdI * 2)
+            hide sprite MP_ARW_BAR(msdI * 2 + 1)
+            hide sprite MP_ARW_SHAFT(msdI)
+        endif
+    next
+
+
+    msdOX = MP_RDOWN_CELL mod CELL_COLUMN_COUNT
+    msdOY = MP_RDOWN_CELL / CELL_COLUMN_COUNT
+    msdWX = MP_RAD_WDX
+    msdWY = MP_RAD_WDY
+
+    ` the fish under the fan's bubbles get smaller, to make room, while they are out
+    if msdLive and MP_RAD_ON and MP_RAD_DRAG and MP_RAD_GONE# < .5
+        for msdI = 0 to MP_RAD_N - 1
+            msdLX# = MP_RAD_X#(msdI) - getCellX(0)
+            msdLY# = MP_RAD_Y#(msdI) - getCellY(0)
+            msdLX = mpFloor(msdLX# / msdCell# + .5)
+            msdLY = mpFloor(msdLY# / msdCell# + .5)
+            msdLIn = mpCellIn(msdLX, msdLY)
+            if msdLIn
+                msdSq = msdLX + msdLY * CELL_COLUMN_COUNT
+                MP_SQ_T#(msdSq) = 1
+                MP_SQ_X#(msdSq) = 0
+                MP_SQ_Y#(msdSq) = 0
+                MP_SQ_S#(msdSq) = MP_SQ_FAN_SHRINK#
+                MP_SQ_ANY = 1
+            endif
+        next
+    endif
+
+    ` the name of what letting go would do: the "diagonal", beside the corner's arrow, out the way that it points across;
+    ` the "rotate", beyond the T, and beside the end of its box
+    msdTagged = 0
+    if msdLive and MP_DIAG_SIDE <> 0 and MP_ARW_HOT >= 0
+        msdTX = abs(msdWY) * MP_DIAG_SIDE
+        msdTY = abs(msdWX) * MP_DIAG_SIDE
+        mpArrowTag(MP_ARW_X#(MP_ARW_HOT), MP_ARW_Y#(MP_ARW_HOT), msdTX, msdTY, MP_SHAPE_DSLOT)
+        msdTagged = 1
+    endif
+    if msdLive and MP_SHAPE_ON
+        msdDX = MP_SHAPE_D1X
+        msdDY = MP_SHAPE_D1Y
+        msdKX = msdOX + msdDX * MP_SHAPE_A + abs(msdDY) * MP_SHAPE_B
+        msdKY = msdOY + msdDY * MP_SHAPE_A + abs(msdDX) * MP_SHAPE_B
+        mpArrowTag(getCellX(msdKX) + msdDX * msdCell# * .5, getCellY(msdKY) + msdDY * msdCell# * .5, msdDX, msdDY, MP_SHAPE_RSLOT)
+        msdTagged = 1
+    endif
+    if msdTagged = 0
+        hide sprite MP_ARW_TAG
+        hide text MP_ARW_TAG_TEXT
+    endif
+
+    ` the row of the move on the left lights up: the bubble that the mouse is on, the corner, the T or the box
+    MOUSE_LIT_SLOT = -1
+    if MP_RAD_ON and MP_RAD_HOVER >= 0
+        if MP_RAD_KIND(MP_RAD_HOVER) = MP_RAD_MOVE then MOUSE_LIT_SLOT = MP_RAD_SLOT(MP_RAD_HOVER)
+    endif
+    if MOUSE_LIT_SLOT < 0 and msdLive
+        if MP_DIAG_SIDE <> 0 then MOUSE_LIT_SLOT = MP_SHAPE_DSLOT
+        if MP_SHAPE_ON then MOUSE_LIT_SLOT = MP_SHAPE_RSLOT
+    endif
+
+    mpRotateExtras(msdLive)
+
+    ` the box, lit all the way round (Chris, 2026-12-04)
+    if msdLive and MP_SHAPE_ON
+        mpBoxDraw(MP_SHAPE_A, MP_SHAPE_B, MP_SHAPE_D1X, MP_SHAPE_D1Y)
+    else
+        hide sprite MP_SHAPE_SPIN
+    endif
+endfunction
+
+
+` the name of the move of slot matSlot, on a tag beside an arrow at matX, matY, out the way matTX, matTY
+function mpArrowTag(matX#, matY#, matTX, matTY, matSlot)
+    set text MP_ARW_TAG_TEXT, CARDS(MOVE_ABILITY_BINDINGS(matSlot).abilityIndex).name$
+    size text max MP_ARW_TAG_TEXT, MP_RAD_SIDE_TAG_W - 2 * MP_RAD_TAG_PAD, MP_RAD_TAG_TEXT_H
+    matW = get text size x(MP_ARW_TAG_TEXT) + MP_RAD_TAG_PAD * 2
+    matBoxH = get text size y(MP_ARW_TAG_TEXT) + 3
+    matR# = (MP_SHAPE_MARK_D# + 6) * .5 + 2
+    matTipX# = matX# + matTX * matR#
+    matTipY# = matY# + matTY * matR#
+    position sprite MP_ARW_TAG, matTipX#, matTipY#
+    matAlong = matBoxH
+    if matTX <> 0
+        size sprite MP_ARW_TAG, matBoxH, matW + MP_RAD_TAG_TIP
+        set sprite all texcoord1 MP_ARW_TAG, matBoxH, matW + MP_RAD_TAG_TIP, MP_RAD_TAG_TIP, MP_RAD_TAG_HALF
+        matAlong = matW
+    else
+        size sprite MP_ARW_TAG, matW, matBoxH + MP_RAD_TAG_TIP
+        set sprite all texcoord1 MP_ARW_TAG, matW, matBoxH + MP_RAD_TAG_TIP, MP_RAD_TAG_TIP, MP_RAD_TAG_HALF
+    endif
+    rotate sprite MP_ARW_TAG, 0 - matTX * 1.5708
+    if matTY < 0 then rotate sprite MP_ARW_TAG, 3.14159
+    color sprite MP_ARW_TAG, rgb(64 * .55, 128 * .55, 255 * .55, 235)
+    show sprite MP_ARW_TAG
+    set text position MP_ARW_TAG_TEXT, matTipX# + matTX * (MP_RAD_TAG_TIP + matAlong * .5), matTipY# + matTY * (MP_RAD_TAG_TIP + matAlong * .5) - matBoxH * .5 + 1
+    color text MP_ARW_TAG_TEXT, rgb(255, 255, 255, 255)
+    show text MP_ARW_TAG_TEXT
+endfunction
+
+
+` a little bubble of the moves' kind, the rim only: at mrX, mrY, mrD across
+function mpShapeRim(msrSpr, msrX#, msrY#, msrD#, msrSeed#)
+    msrSize# = msrD# / MP_RAD_BODY_FRAC#
+    msrTime# = game ms()
+    msrTime# = msrTime# * .001
+    position sprite msrSpr, msrX#, msrY#
+    size sprite msrSpr, msrSize#, msrSize#
+    set sprite all texcoord1 msrSpr, msrSize#, 1.6, msrTime# + msrSeed#, MP_RAD_BODY_FRAC#
+    set sprite all texcoord2 msrSpr, 1, 0, sin(msrSeed# * 3.1) * .6, 0
+endfunction
+
+
+` the rest of THE WHEEL, once a frame from mpShapeDraw: the wheel's sign behind the fish that the drag started on, the
+` ring where the cursor will be, the fish of the box leaning the way that they will go, and the hints along the bottom.
+` mreLive is 1 while the right button is held on a fish.
+function mpRotateExtras(mreLive)
+    mreCell# = getCellX(1) - getCellX(0)
+
+    ` the sign: dim, with no spot behind it, so that it is not a thing to click; gone while the box is drawn
+    mreLabel# = 0
+    if mreLive and MP_ROT_LABEL and MP_SHAPE_ON = 0 then mreLabel# = MP_ROT_LABEL_ALPHA
+    if mreLabel# > 0
+        ` on a tag, whose edge toward the fish is where it is, so that it runs away from the fish whatever the length of
+        ` its words
+        mreTagW = get text size x(MP_ROT_LABEL_TEXT) + MP_RAD_TAG_PAD * 2
+        mreTagH = get text size y(MP_ROT_LABEL_TEXT) + 3
+        mreMidX# = MP_ROT_LABEL_X# - MP_RAD_WDX * mreTagW * .5
+        mreMidY# = MP_ROT_LABEL_Y# - MP_RAD_WDY * mreTagH * .5
+        position sprite MP_ROT_LABEL_TAG, mreMidX#, mreMidY#
+        size sprite MP_ROT_LABEL_TAG, mreTagW, mreTagH
+        set sprite all texcoord1 MP_ROT_LABEL_TAG, mreTagW, mreTagH, 0, 0
+        set text offset MP_ROT_LABEL_TEXT, .5, .5
+        set text position MP_ROT_LABEL_TEXT, mreMidX#, mreMidY# + 1
+        mreDim = 0
+        if MP_SHAPE_RSLOT >= 0
+            if MOVE_ABILITY_BINDINGS(MP_SHAPE_RSLOT).movesLeft > 0 then mreDim = 1
+        endif
+        mreShade# = .3
+        if mreDim
+            mreShade# = .22
+            color text MP_ROT_LABEL_TEXT, rgb(130, 140, 165, mreLabel#)
+        else
+            color text MP_ROT_LABEL_TEXT, rgb(200, 220, 255, mreLabel#)
+        endif
+        color sprite MP_ROT_LABEL_TAG, rgb(64 * mreShade#, 128 * mreShade#, 255 * mreShade#, mreLabel# * 235 / 255)
+        show sprite MP_ROT_LABEL_TAG
+        show text MP_ROT_LABEL_TEXT
+    else
+        hide sprite MP_ROT_LABEL_TAG
+        hide text MP_ROT_LABEL_TEXT
+    endif
+
+    if mreLive = 0 or MP_SHAPE_ON = 0
+        hide sprite MP_GHOST_SPRITE
+        mpRotateHints(0)
+        exitfunction
+    endif
+    mpRotateHints(1)
+
+    mreOX = MP_RDOWN_CELL mod CELL_COLUMN_COUNT
+    mreOY = MP_RDOWN_CELL / CELL_COLUMN_COUNT
+    mreCX = mreOX + MP_SHAPE_D1X * MP_SHAPE_A
+    mreCY = mreOY + MP_SHAPE_B
+
+    ` where the cursor will be: on the far corner
+    mreSize = CELL_SIZE * 2 + 12
+    position sprite MP_GHOST_SPRITE, getCellX(mreCX), getCellY(mreCY)
+    size sprite MP_GHOST_SPRITE, mreSize, mreSize
+    mreRadius# = CELL_SIZE
+    mreRadius# = mreRadius# / 2 - 1
+    set effect param float4 MP_GHOST_FX, "Ring", mreRadius#, 0, game ms() * .001, MP_RING_LINE#
+    set effect param float4 MP_GHOST_FX, "Shape", 0, 1, 0, 1
+    set effect param float2 MP_GHOST_FX, "Size", mreSize, mreSize
+    mreBreath# = sin(game ms() * .006) * .5 + .5
+    color sprite MP_GHOST_SPRITE, rgb(255, 225, 150, 210 + 45 * mreBreath#)
+    show sprite MP_GHOST_SPRITE
+
+    ` THE LEAN: each fish round the edge leans toward the cell that it will go to, so that the turn can be seen before it
+    ` is made; THE SQUASH eases them, so that they swing round as the box changes (Chris, 2026-12-04)
+    mreTime# = game ms()
+    mreTime# = mreTime# * .001
+    mreL = min(mreOX, mreCX)
+    mreR = max(mreOX, mreCX)
+    mreT = min(mreOY, mreCY)
+    mreB = max(mreOY, mreCY)
+    for mreY = mreT to mreB
+        for mreX = mreL to mreR
+            mreEdge = 0
+            if mreX = mreL or mreX = mreR or mreY = mreT or mreY = mreB then mreEdge = 1
+            if mreEdge
+                ` clockwise: along the top to the right, down the right side, back along the bottom, up the left side
+                mreGX = 0
+                mreGY = -1
+                if mreY = mreT and mreX < mreR
+                    mreGX = 1
+                    mreGY = 0
+                else
+                    if mreX = mreR and mreY < mreB
+                        mreGX = 0
+                        mreGY = 1
+                    else
+                        if mreY = mreB and mreX > mreL
+                            mreGX = -1
+                            mreGY = 0
+                        endif
+                    endif
+                endif
+                ` the other way round: back along the way it came to this cell
+                if MP_SHAPE_SPIN_DIR < 0
+                    mreGX = 0
+                    mreGY = 1
+                    if mreY = mreT and mreX > mreL
+                        mreGX = -1
+                        mreGY = 0
+                    else
+                        if mreX = mreL and mreY < mreB
+                            mreGX = 0
+                            mreGY = 1
+                        else
+                            if mreY = mreB and mreX < mreR
+                                mreGX = 1
+                                mreGY = 0
+                            else
+                                mreGX = 0
+                                mreGY = -1
+                            endif
+                        endif
+                    endif
+                endif
+                mreSq = mreX + mreY * CELL_COLUMN_COUNT
+                MP_SQ_T#(mreSq) = 1
+                ` and sways at the edge of its cell, as if it wanted to go and could not yet: a ripple that runs round
+                ` the way that they will go (Chris, 2026-12-04)
+                mreSway# = MP_SQ_SPIN_PUSH# + MP_SQ_SWAY# * sin(mreTime# * MP_SQ_SWAY_SPEED# - (mreX + mreY) * MP_SQ_SWAY_PHASE# * MP_SHAPE_SPIN_DIR)
+                MP_SQ_X#(mreSq) = mreGX * mreSway#
+                MP_SQ_Y#(mreSq) = mreGY * mreSway#
+                MP_SQ_S#(mreSq) = 0
+                MP_SQ_ANY = 1
+            endif
+        next
+    next
+endfunction
+
+
+` THE HINTS OF THE RIGHT DRAG (Chris, 2026-12-04): while the right button is held on a fish, the hints along the bottom
+` say what to do: drag to a move and let go, or let go anywhere else; and the hint of the special moves says what the
+` wheel does. with a box, let go to turn it, back to the fish to call it off, and which way of the wheel turns it the
+` other way. the undo and redo hints are put away (hintPartWant), since the wheel is not those now. the picture of the
+` wheel rolls a little, down and up. mrhOn is 1 while a box is drawn.
+function mpRotateHints(mrhOn)
+    mrhWant = 0
+    if MP_RDOWN
+        mrhWant = 1
+        if mrhOn
+            mrhWant = 2
+            if MP_SHAPE_SPIN_DIR * MP_WHEEL_CW > 0 then mrhWant = 3
+        endif
+    endif
+    ` the wheel rolls
+    mrhCell = 20
+    if mrhWant > 0
+        mrhCell = 21
+        mrhBeat = (game ms() / MP_WHEEL_ROLL_MS) mod 2
+        if mrhBeat = 1 then mrhCell = 24
+    endif
+    if mrhCell <> MP_WHEEL_ICON_CELL
+        MP_WHEEL_ICON_CELL = mrhCell
+        font icon SCORE_FONT, 21, "wheel", TEX_KEYS, mrhCell
+    endif
+    if mrhWant = MP_ROT_HINT then exitfunction
+    MP_ROT_HINT = mrhWant
+    if HINT_PART_TEXTS(8) = 0 then exitfunction
+    if mrhWant = 0
+        mpHintWords()
+        set text loc HINT_PART_TEXTS(8), "intro.hint.mouse.moves"
+        exitfunction
+    endif
+    if mrhWant = 1
+        set text loc HINT_PART_TEXTS(0), "hud.mouse.rdrag.pick"
+        set text loc HINT_PART_TEXTS(1), "hud.mouse.rdrag.cancel"
+        set text loc HINT_PART_TEXTS(8), "hud.mouse.rotate"
+        exitfunction
+    endif
+    set text loc HINT_PART_TEXTS(0), "hud.mouse.box.go"
+    set text loc HINT_PART_TEXTS(1), "hud.mouse.box.cancel"
+    ` turning toward the player now: away turns it back, and the other way
+    if mrhWant = 3 then set text loc HINT_PART_TEXTS(8), "hud.mouse.rotate.flip.up"
+    if mrhWant = 2 then set text loc HINT_PART_TEXTS(8), "hud.mouse.rotate.flip.down"
+endfunction
+
+
+` THE BOX, once a frame while it is drawn: its whole edge lit, round the outsides of its fish, with brighter dashes that
+` run round it the way that its fish will go. see MouseSpinEffect.
+function mpBoxDraw(mbdA, mbdB, mbdDX, mbdDY)
+    mbdOX = MP_RDOWN_CELL mod CELL_COLUMN_COUNT
+    mbdOY = MP_RDOWN_CELL / CELL_COLUMN_COUNT
+    mbdSX = abs(mbdDY) * mpSign(mbdB)
+    mbdSY = abs(mbdDX) * mpSign(mbdB)
+    mbdCX = mbdOX + mbdDX * mbdA + mbdSX * abs(mbdB)
+    mbdCY = mbdOY + mbdDY * mbdA + mbdSY * abs(mbdB)
+    mbdHalf# = (getCellX(1) - getCellX(0)) * MP_BOX_EDGE#
+    mbdL# = getCellX(min(mbdOX, mbdCX)) - mbdHalf#
+    mbdR# = getCellX(max(mbdOX, mbdCX)) + mbdHalf#
+    mbdT# = getCellY(min(mbdOY, mbdCY)) - mbdHalf#
+    mbdBot# = getCellY(max(mbdOY, mbdCY)) + mbdHalf#
+    ` it eases to where it is going, out of the fish that the drag started on at first, so that it is not jumpy as the
+    ` mouse goes from fish to fish (Chris, 2026-12-04)
+    if MP_BOX_EASE_ON = 0
+        MP_BOX_EASE_ON = 1
+        MP_BOX_L# = getCellX(mbdOX) - mbdHalf#
+        MP_BOX_R# = getCellX(mbdOX) + mbdHalf#
+        MP_BOX_T# = getCellY(mbdOY) - mbdHalf#
+        MP_BOX_B# = getCellY(mbdOY) + mbdHalf#
+    endif
+    MP_BOX_L# = MP_BOX_L# + (mbdL# - MP_BOX_L#) * MP_BOX_EASE#
+    MP_BOX_R# = MP_BOX_R# + (mbdR# - MP_BOX_R#) * MP_BOX_EASE#
+    MP_BOX_T# = MP_BOX_T# + (mbdT# - MP_BOX_T#) * MP_BOX_EASE#
+    MP_BOX_B# = MP_BOX_B# + (mbdBot# - MP_BOX_B#) * MP_BOX_EASE#
+    mbdL# = MP_BOX_L#
+    mbdR# = MP_BOX_R#
+    mbdT# = MP_BOX_T#
+    mbdBot# = MP_BOX_B#
+    mbdSpin# = MP_SHAPE_SPIN_DIR
+    mbdPer# = 2 * (mbdR# - mbdL# + mbdBot# - mbdT#)
+    mbdDashes = mpFloor(mbdPer# / MP_BOX_DASH# + .5)
+    if mbdDashes < 2 then mbdDashes = 2
+    mbdDash# = mbdPer# / mbdDashes
+    mbdGone# = game ms()
+    mbdGone# = mbdGone# * .001 * MP_SPIN_SPEED#
+    mbdGone# = mbdGone# - mbdDash# * mpFloor(mbdGone# / mbdDash#)
+    set effect param float2 MP_SHAPE_SPIN_FX, "Size", WORLD_WIDTH, WORLD_HEIGHT
+    set effect param float MP_SHAPE_SPIN_FX, "Wide", MP_BOX_WIDE#
+    set effect param float4 MP_SHAPE_SPIN_FX, "Box", mbdL#, mbdT#, mbdR#, mbdBot#
+    set effect param float4 MP_SHAPE_SPIN_FX, "Flow", mbdGone# * mbdSpin#, mbdDash#, mbdSpin#, 0
+    mbdA = 255
+    if mbdB = 0 then mbdA = 110 `not turned yet: only where it goes out to
+    color sprite MP_SHAPE_SPIN, rgb(255, 225, 150, mbdA)
+    show sprite MP_SHAPE_SPIN
+endfunction
+
+
+` the way of a right drag, as it is now: MP_RW_WX and MP_RW_WY straight, the longer of its two, and MP_RW_DX and MP_RW_DY
+` slanted, when it goes both ways far enough and not much more one than the other (or 0), for a "diagonal"
+function mpRDragWay(mrwFX#, mrwFY#)
+    mrwAX# = abs(mrwFX#)
+    mrwAY# = abs(mrwFY#)
+    MP_RW_WX = 0
+    MP_RW_WY = 0
+    if mrwAX# >= mrwAY#
+        if mrwFX# > 0 then MP_RW_WX = 1
+        if mrwFX# < 0 then MP_RW_WX = -1
+    else
+        if mrwFY# > 0 then MP_RW_WY = 1
+        if mrwFY# < 0 then MP_RW_WY = -1
+    endif
+    ` a "diagonal" has a bubble at each end of the fan, for the corner on that side, so a drag is never slanted itself
+    MP_RW_DX = 0
+    MP_RW_DY = 0
+endfunction
+
+
+` the bubbles of a right drag, round the fish that it goes to, fanned out the way that it goes (MP_RW_*)
+function mpRDragOpen()
+    mpRadClose(0)
+    mroCX = MP_RDOWN_CELL mod CELL_COLUMN_COUNT
+    mroCY = MP_RDOWN_CELL / CELL_COLUMN_COUNT
+    mroAtX = mroCX + MP_RW_WX
+    mroAtY = mroCY + MP_RW_WY
+    MP_RAD_FAN_X# = MP_RW_WX
+    MP_RAD_FAN_Y# = MP_RW_WY
+    if MP_RW_DX <> 0
+        mroAtX = mroCX + MP_RW_DX
+        mroAtY = mroCY + MP_RW_DY
+        MP_RAD_FAN_X# = MP_RW_DX * .7071
+        MP_RAD_FAN_Y# = MP_RW_DY * .7071
+    endif
+    MP_RAD_AT = -1
+    if mroAtX >= 0 and mroAtX < CELL_COLUMN_COUNT and mroAtY >= 0 and mroAtY < CELL_ROW_COUNT
+        MP_RAD_AT = mroAtX + mroAtY * CELL_COLUMN_COUNT
+    endif
+    MP_RAD_DRAG = 1
+    mpRadOpen(MP_RDOWN_CELL)
+    MP_RAD_DRAG = 1
+    MP_RAD_WAY = 1
+    MP_RAD_WDX = MP_RW_WX
+    MP_RAD_WDY = MP_RW_WY
+    MP_RAD_DDX = MP_RW_DX
+    MP_RAD_DDY = MP_RW_DY
+    MP_GRAB_HELD = 1 `the fish still leans with the drag
+endfunction
+
+` which side of bubble mrtI its tag is on: the way mrtX, mrtY, away from the fish
+function mpRadTag(mrtI, mrtX#, mrtY#)
+    MP_RAD_TDX(mrtI) = 0
+    MP_RAD_TDY(mrtI) = 0
+    if mrtX# > .5 then MP_RAD_TDX(mrtI) = 1
+    if mrtX# < -.5 then MP_RAD_TDX(mrtI) = -1
+    if mrtY# > .5 then MP_RAD_TDY(mrtI) = 1
+    if mrtY# < -.5 then MP_RAD_TDY(mrtI) = -1
+    if MP_RAD_TDX(mrtI) = 0 and MP_RAD_TDY(mrtI) = 0 then MP_RAD_TDY(mrtI) = 1
+endfunction
+
+
+` the size of the tag of bubble mrfI, from its name: one above or under its bubble is no wider than the room between two
+` of them, so that it does not run into the next one's; one beside it can be wider
+function mpRadTagFit(mrfI)
+    mrfText = MP_RAD_TAG_TEXT(mrfI)
+    mrfMax = MP_RAD_UNIT - 2 - 2 * MP_RAD_TAG_PAD
+    if MP_RAD_DRAG then mrfMax = MP_RAD_DRAG_UNIT - 2 - 2 * MP_RAD_TAG_PAD
+    if MP_RAD_TDX(mrfI) <> 0 then mrfMax = MP_RAD_SIDE_TAG_W - 2 * MP_RAD_TAG_PAD
+    size text max mrfText, mrfMax, MP_RAD_TAG_TEXT_H
+    MP_RAD_TAG_W(mrfI) = get text size x(mrfText) + MP_RAD_TAG_PAD * 2
+    MP_RAD_TAG_H(mrfI) = get text size y(mrfText) + 3 + MP_RAD_TAG_TIP
+endfunction
+
+
+` the moves, fanned out over the top half, far enough out that they do not touch, and on the fish, the one that cancels
+function mpRadOpen(mroCell)
+    mpRadMake()
+    mpRadClose(0)
+    MP_RAD_CELL = mroCell
+    mroAt = mroCell
+    if MP_RAD_AT >= 0 then mroAt = MP_RAD_AT
+    MP_RAD_CX# = getCellX(mroAt mod CELL_COLUMN_COUNT)
+    MP_RAD_CY# = getCellY(mroAt / CELL_COLUMN_COUNT)
+    ` they rise up out of the fish, or, at the end of a right drag, spring right out of the middle of the fish it went to
+    MP_RAD_FROM_X# = MP_RAD_CX#
+    MP_RAD_FROM_Y# = MP_RAD_CY# + MP_RAD_RISE
+    if MP_RAD_AT >= 0 then MP_RAD_FROM_Y# = MP_RAD_CY#
+    MP_RAD_AT = -1
+    MP_RAD_N = 0
+    mroMoves = 0
+    for mroS = 0 to MOVE_SLOT_COUNT - 1
+        mroHas = mpRadHas(mroS)
+        if mroHas then mroMoves = mroMoves + 1
+    next
+    if mroMoves = 0 then exitfunction
+    ` the way that they fan out to: up, or the way of a right drag. it is used up here.
+    mroFX# = MP_RAD_FAN_X#
+    mroFY# = MP_RAD_FAN_Y#
+    MP_RAD_FAN_X# = 0
+    MP_RAD_FAN_Y# = 0
+    if mroFX# = 0 and mroFY# = 0 then mroFY# = -1
+    ` and across it: left to right, or top to bottom, so that the moves are in the same order whichever way it goes
+    mroPX# = abs(mroFY#)
+    mroPY# = abs(mroFX#)
+    ` ONE LAYOUT, EVERY WAY (Chris, 2026-12-03: "the left/right and up/down aren't consistent layouts"): a line across the
+    ` way, MP_RAD_UNIT apart, MP_RAD_REACH out from the fish in its middle and bent back a little toward the fish at its
+    ` ends; and each one's tag is on the far side of it from the fish, above the ones on top, below the ones under it, and
+    ` beside the ones to the left or the right. the same for the click's bubbles, which are on top.
+    mroK = 0
+    mroBend = 1
+    mroGap = 0
+    mroLeft = mroMoves / 2
+    for mroS = 0 to MOVE_SLOT_COUNT - 1
+        if mpRadHas(mroS)
+            mroK = mroK + 1
+            mroAcross# = mroK - 1
+            mroAcross# = (mroAcross# - (mroMoves - 1) * .5) * MP_RAD_UNIT
+            if mroGap
+                if mroK <= mroLeft
+                    mroAcross# = 0 - (mroLeft - mroK + 1) * MP_RAD_UNIT
+                else
+                    mroAcross# = (mroK - mroLeft) * MP_RAD_UNIT
+                endif
+            endif
+            ` a right drag's are further on, and closer together, nearer to straight on
+            if MP_RAD_DRAG then mroAcross# = mroAcross# * MP_RAD_DRAG_UNIT / MP_RAD_UNIT
+            mroReachHere# = MP_RAD_REACH#
+            if MP_RAD_DRAG then mroReachHere# = MP_RAD_DRAG_REACH#
+            mroOut# = mroReachHere# - mroBend * mroAcross# * mroAcross# / (8 * mroReachHere#)
+            mroOX# = mroFX# * mroOut# + mroPX# * mroAcross#
+            mroOY# = mroFY# * mroOut# + mroPY# * mroAcross#
+            mroTX# = mroFX#
+            mroTY# = mroFY#
+            mpRadAdd(MP_RAD_MOVE, mroS, MP_RAD_CX# + mroOX#, MP_RAD_CY# + mroOY#)
+            mpRadTag(MP_RAD_N - 1, mroTX#, mroTY#)
+            set text MP_RAD_TAG_TEXT(MP_RAD_N - 1), CARDS(MOVE_ABILITY_BINDINGS(mroS).abilityIndex).name$
+            mpRadTagFit(MP_RAD_N - 1)
+        endif
+    next
+    ` the one that cancels is on the other side of the fish from the rest, a small one that says so (Chris, 2026-12-03);
+    ` not for the right drag, where letting go anywhere else is the cancel
+    if MP_RAD_DRAG = 0
+        mpRadAdd(MP_RAD_CANCEL, -1, MP_RAD_CX# - mroFX# * MP_RAD_CANCEL_DROP, MP_RAD_CY# - mroFY# * MP_RAD_CANCEL_DROP)
+        mpRadTag(MP_RAD_N - 1, 0 - mroFX#, 0 - mroFY#)
+        set text loc MP_RAD_TAG_TEXT(MP_RAD_N - 1), "hud.radial.cancel"
+        mpRadTagFit(MP_RAD_N - 1)
+    endif
+    MP_RAD_WAY = 0
+    MP_RAD_ON = 1
+    MP_RAD_AT_MS = game ms()
+    ` a press that was on its way to the board is not one any more
+    MP_DOWN = 0
+    MP_GRAB_HELD = 0
+endfunction
+
+
+` the bubbles pop: every one that is showing, in a puff, unless mrcPuff is 0
+function mpRadClose(mrcPuff)
+    MP_RAD_GONE# = 0
+    if MP_RAD_ON = 0 then exitfunction
+    for mrcI = 0 to MP_RAD_N - 1
+        if mrcPuff and MP_RAD_SHOWN#(mrcI) > .3
+            spawnWakeBubbles(MP_RAD_SHOWN_X#(mrcI) - 10, MP_RAD_SHOWN_Y#(mrcI) - 10, 20, 20, 8, rgb(200, 225, 255), ORDER_QTALK + 12)
+        endif
+        if mrcI <> MP_RAD_FLY
+            hide sprite MP_RAD_SPR(mrcI)
+            hide sprite MP_RAD_BACK(mrcI)
+            hide sprite MP_RAD_SHADE(mrcI)
+            hide sprite MP_RAD_ICON(mrcI)
+        endif
+        hide text MP_RAD_NUM(mrcI)
+        hide sprite MP_RAD_CLOCK(mrcI)
+        hide sprite MP_RAD_TAG(mrcI)
+        hide text MP_RAD_TAG_TEXT(mrcI)
+    next
+    hide sprite MP_RAD_CROSS(0)
+    hide sprite MP_RAD_CROSS(1)
+    MP_RAD_ON = 0
+    MP_RAD_N = 0
+    MP_RAD_DRAG = 0
+    MP_RAD_HOVER = -1
+endfunction
+
+
+` the bubble of a move flies to the move's row in the list on the left, which lights up for it
+function mpRadFlyTo(mrfI)
+    MP_RAD_FLY = mrfI
+    MP_RAD_FLY_MS = game ms()
+    MP_RAD_FLY_X# = MP_RAD_SHOWN_X#(mrfI)
+    MP_RAD_FLY_Y# = MP_RAD_SHOWN_Y#(mrfI)
+    mrfSlot = MP_RAD_SLOT(mrfI)
+    MP_RAD_FLY_TX# = MOVE_LIST_NAME_X + 20
+    MP_RAD_FLY_TY# = MOUSE_SLOT_TOP(mrfSlot) + 7
+    if MOUSE_SLOT_TOP(mrfSlot) < 0 then MP_RAD_FLY_TY# = MP_RAD_FLY_Y#
+endfunction
+
+
+` a click on a bubble
+function mpRadPick(mrpI)
+    mrpKind = MP_RAD_KIND(mrpI)
+    if mrpKind = MP_RAD_CANCEL
+        mpRadClose(1)
+        exitfunction
+    endif
+    mrpSlot = MP_RAD_SLOT(mrpI)
+
+    ` a move that is not ready shakes, the way that its key does, and the bubbles stay
+    mrpKind = MOVE_ABILITY_BINDINGS(mrpSlot).moveValue
+    mrpNo = 0
+    if MOVE_ABILITY_BINDINGS(mrpSlot).movesLeft > 0 then mrpNo = 1
+    ` from a right drag, a "diagonal" goes to the corner on its side of the fan
+    if mrpNo
+        create basic tween MOVE_ABILITY_BINDINGS(mrpSlot).shakeTweenId, 1, 0, 500, 0
+        create basic tween COOLDOWN_CLOCK_SHAKE_TWEEN_ID, 1, 0, 500, 0
+        MP_RAD_SHAKE_MS(mrpI) = game ms() `and the bubble itself shakes
+        cursorShakeNo()
+        exitfunction
+    endif
+
+    ` from a right drag, the move goes off that way, at the end of the walk to the fish. see THE RIGHT DRAG.
+    if MP_RAD_WAY
+        QUEUED_MOVE_NUM = 0
+        QUEUED_MOVE_TAIL = 0
+        mpPlanClear()
+        MP_PEND_X = MP_RAD_CELL mod CELL_COLUMN_COUNT
+        MP_PEND_Y = MP_RAD_CELL / CELL_COLUMN_COUNT
+        MP_PEND = 1
+        MP_PEND_SLOT = mrpSlot
+        MP_PEND_SHAPE_A = 0
+        MP_PEND_DX = MP_RAD_WDX
+        MP_PEND_DY = MP_RAD_WDY
+        ` a "diagonal" or a "rotate" goes on from here with the mouse, from where it is now. see THE MOUSE GOES ON.
+        MP_FOLLOW_MX = MOUSE_X
+        MP_FOLLOW_MY = MOUSE_Y
+        MOUSE_PRIMED = -1
+        mpRadClose(1)
+        exitfunction
+    endif
+    ` every move is primed, for the drag that makes it, the same for all of them (Chris, 2026-12-03: the ones that need no
+    ` way went off on the click, for a while, which was not the same as the rest; and picking the way from smaller bubbles
+    ` did not feel good either)
+    MOUSE_PRIMED = mrpSlot
+    mpRadFlyTo(mrpI)
+    mpRadClose(1)
+endfunction
+
+
+` once a frame: the bubbles rise out of the fish, with a little overshoot, one after another; the one under the mouse
+` swells, and says what it is; and a click picks it, or, anywhere else, puts them away
+function mpRadStep()
+    mrsNow = game ms()
+    mrsTime# = mrsNow * .001
+
+    ` the bubble that flies to its row, after the rest have gone
+    if MP_RAD_FLY >= 0
+        mrsFlyT# = mrsNow - MP_RAD_FLY_MS
+        mrsFlyT# = mrsFlyT# / MP_RAD_FLY_TIME#
+        mrsFlyI = MP_RAD_FLY
+        if mrsFlyT# >= 1
+            spawnWakeBubbles(MP_RAD_FLY_TX# - 8, MP_RAD_FLY_TY# - 6, 16, 12, 6, rgb(255, 210, 120), ORDER_QTALK + 12)
+            hide sprite MP_RAD_SPR(mrsFlyI)
+            hide sprite MP_RAD_BACK(mrsFlyI)
+            hide sprite MP_RAD_SHADE(mrsFlyI)
+            hide sprite MP_RAD_ICON(mrsFlyI)
+            MP_RAD_FLY = -1
+        else
+            mrsE# = 1 - (1 - mrsFlyT#) * (1 - mrsFlyT#)
+            mrsFX# = MP_RAD_FLY_X# + (MP_RAD_FLY_TX# - MP_RAD_FLY_X#) * mrsE#
+            mrsFY# = MP_RAD_FLY_Y# + (MP_RAD_FLY_TY# - MP_RAD_FLY_Y#) * mrsE#
+            mrsFS# = MP_RAD_SIZE * (1 - .6 * mrsE#)
+            mpRadDrawOne(mrsFlyI, mrsFX#, mrsFY#, mrsFS#, 1, mrsTime#)
+        endif
+    endif
+
+    ` the dark behind them comes and goes
+    if MP_RAD_MADE
+        ` NO DARK ANY MORE (Chris, 2026-12-03): the bubbles have a shadow each instead. see mpRadDrawOne.
+        mrsMatteWant# = 0
+        MP_RAD_MATTE_A# = MP_RAD_MATTE_A# + (mrsMatteWant# - MP_RAD_MATTE_A#) * .2
+        if MP_RAD_MATTE_A# > .01
+            position sprite MP_RAD_MATTE, 0, 0
+            size sprite MP_RAD_MATTE, WORLD_WIDTH, WORLD_HEIGHT
+            color sprite MP_RAD_MATTE, rgb(2, 6, 16, MP_RAD_MATTE_ALPHA * MP_RAD_MATTE_A#)
+            show sprite MP_RAD_MATTE
+        else
+            hide sprite MP_RAD_MATTE
+        endif
+    endif
+
+    if MP_RAD_ON = 0 then exitfunction
+
+    ` the fan goes while a box is drawn, and comes back after
+    mrsGoneWant# = 0
+    if MP_SHAPE_ON then mrsGoneWant# = 1
+    MP_RAD_GONE# = MP_RAD_GONE# + (mrsGoneWant# - MP_RAD_GONE#) * .3
+    if abs(mrsGoneWant# - MP_RAD_GONE#) < .01 then MP_RAD_GONE# = mrsGoneWant#
+
+    mrsAt = -1
+    for mrsI = 0 to MP_RAD_N - 1
+        ` out from where they start, one after the other
+        mrsT# = mrsNow - MP_RAD_AT_MS - mrsI * MP_RAD_STAGGER
+        mrsT# = mrsT# / MP_RAD_OUT_TIME#
+        ` the right drag's do the same, once the drag is far enough for them to come out (Chris, 2026-12-03: not tied to
+        ` how far it has gone)
+        if mrsT# < 0 then mrsT# = 0
+        if mrsT# > 1 then mrsT# = 1
+        ` ease out, past the end a little, and back
+        mrsC# = 1.7
+        mrsU# = mrsT# - 1
+        mrsE# = 1 + (mrsC# + 1) * mrsU# * mrsU# * mrsU# + mrsC# * mrsU# * mrsU#
+        mrsX# = MP_RAD_FROM_X# + (MP_RAD_X#(mrsI) - MP_RAD_FROM_X#) * mrsE#
+        mrsY# = MP_RAD_FROM_Y# + (MP_RAD_Y#(mrsI) - MP_RAD_FROM_Y#) * mrsE#
+        ` a bubble that is not ready, clicked, shakes from side to side, and settles
+        mrsShT# = mrsNow - MP_RAD_SHAKE_MS(mrsI)
+        if mrsShT# >= 0 and mrsShT# < MP_RAD_SHAKE_TIME#
+            mrsShF# = 1 - mrsShT# / MP_RAD_SHAKE_TIME#
+            mrsX# = mrsX# + sin(mrsShT# * .05) * MP_RAD_SHAKE_PX# * mrsShF#
+        endif
+        MP_RAD_SHOWN_X#(mrsI) = mrsX#
+        MP_RAD_SHOWN_Y#(mrsI) = mrsY#
+        MP_RAD_SHOWN#(mrsI) = mrsT#
+
+        mrsBase# = MP_RAD_SIZE
+        if MP_RAD_KIND(mrsI) = MP_RAD_CANCEL then mrsBase# = MP_RAD_SIZE * MP_RAD_CANCEL_SIZE#
+        mrsR# = mrsBase# * .5
+        mrsDX# = MOUSE_X - mrsX#
+        mrsDY# = MOUSE_Y - mrsY#
+        ` a right drag's can be let go on as soon as they start out, where they are going to be: a quick flick to where a
+        ` move always is does not wait for them
+        mrsReady = 0
+        if mrsT# >= 1 then mrsReady = 1
+        if MP_RAD_DRAG and mrsT# > 0
+            mrsReady = 1
+            mrsDX# = MOUSE_X - MP_RAD_X#(mrsI)
+            mrsDY# = MOUSE_Y - MP_RAD_Y#(mrsI)
+        endif
+        if MP_ARW_HOT >= 0 or MP_SHAPE_ON or MP_RAD_GONE# > .3 then mrsReady = 0
+        if mrsReady and mrsDX# * mrsDX# + mrsDY# * mrsDY# <= (mrsR# + 2) * (mrsR# + 2) then mrsAt = mrsI
+
+        ` the one under the mouse swells
+        mrsWant# = 0
+        if mrsAt = mrsI then mrsWant# = 1
+        MP_RAD_HOT#(mrsI) = MP_RAD_HOT#(mrsI) + (mrsWant# - MP_RAD_HOT#(mrsI)) * .3
+        mrsS# = mrsBase# * mrsT# * (1 + .12 * MP_RAD_HOT#(mrsI)) * (1 - MP_RAD_GONE#)
+        mpRadDrawOne(mrsI, mrsX#, mrsY#, mrsS#, mrsT# * (1 - MP_RAD_GONE#), mrsTime#)
+    next
+
+
+    MP_RAD_HOVER = mrsAt
+    if MOUSE_CLICKED and MP_RAD_DRAG = 0
+        MOUSE_CLICKED = 0
+        if mrsAt >= 0
+            mpRadPick(mrsAt)
+        else
+            mpRadClose(1)
+        endif
+    endif
+endfunction
+
+
+` one bubble, at a place and a size across its body: the rim that wobbles and shines, the deeper water inside it, and the
+` picture of its move, or the cross. mrdIn is how far it has grown in, from 0 to 1, which wobbles it more while it grows.
+function mpRadDrawOne(mrdI, mrdX#, mrdY#, mrdBody#, mrdIn#, mrdTime#)
+    mrdKind = MP_RAD_KIND(mrdI)
+    mrdSeed# = MP_RAD_SEED#(mrdI)
+    ` a move that is not ready is dim, and grey
+    mrdDim = 0
+    if mrdKind = MP_RAD_MOVE
+        if MOVE_ABILITY_BINDINGS(MP_RAD_SLOT(mrdI)).movesLeft > 0 then mrdDim = 1
+    endif
+
+    ` the rim, as the upgrade screen draws a card's: the sprite is bigger than the body, so that the rim can wobble
+    mrdSpr = MP_RAD_SPR(mrdI)
+    mrdSize# = mrdBody# / MP_RAD_BODY_FRAC#
+    position sprite mrdSpr, mrdX#, mrdY#
+    size sprite mrdSpr, mrdSize#, mrdSize#
+    mrdHot# = MP_RAD_HOT#(mrdI)
+    set sprite all texcoord1 mrdSpr, mrdSize#, 1.4 + .8 * mrdHot#, mrdTime# + mrdSeed#, MP_RAD_BODY_FRAC#
+    mrdShake# = 1 + (1 - mrdIn#) * 2
+    mrdTurn# = sin(mrdSeed# * 3.1) * .6 + sin(mrdTime# * .4 + mrdSeed#) * .25
+    mrdLen# = sin(mrdSeed# * 5.3) * .35
+    set sprite all texcoord2 mrdSpr, mrdShake#, 0, mrdTurn#, mrdLen#
+    if mrdDim
+        color sprite mrdSpr, rgb(140, 150, 175, 170)
+    else
+        if mrdKind = MP_RAD_MOVE and MOUSE_PRIMED = MP_RAD_SLOT(mrdI)
+            color sprite mrdSpr, rgb(255, 225, 150, 255)
+        else
+            color sprite mrdSpr, rgb(200, 220, 255, 255)
+        endif
+    endif
+    show sprite mrdSpr
+
+    ` its shadow, dark, a little down and to the left, as a text's falls
+    mrdShadeSpr = MP_RAD_SHADE(mrdI)
+    position sprite mrdShadeSpr, mrdX# + MP_RAD_SHADOW_X, mrdY# + MP_RAD_SHADOW_Y
+    size sprite mrdShadeSpr, mrdBody#, mrdBody#
+    set sprite all texcoord1 mrdShadeSpr, mrdBody#, 1, 0, 0
+    color sprite mrdShadeSpr, rgb(0, 0, 0, MP_RAD_SHADOW_ALPHA * mrdIn#)
+    show sprite mrdShadeSpr
+
+    ` the deeper water inside it, a little smaller, so that the rim wobbles outside of it
+    mrdBack = MP_RAD_BACK(mrdI)
+    mrdBackD# = mrdBody# * .93
+    position sprite mrdBack, mrdX#, mrdY#
+    size sprite mrdBack, mrdBackD#, mrdBackD#
+    set sprite all texcoord1 mrdBack, mrdBackD#, 1, 0, 0
+    color sprite mrdBack, rgb(8, 12, 30, 205 * mrdIn#)
+    show sprite mrdBack
+
+    ` the picture: the card of the move, floating a little; or, on the one that cancels, a cross
+    mrdIcon = MP_RAD_ICON(mrdI)
+    if mrdKind = MP_RAD_CANCEL
+        hide sprite mrdIcon
+        for mrdK = 0 to 1
+            mrdBar = MP_RAD_CROSS(mrdK)
+            position sprite mrdBar, mrdX#, mrdY#
+            size sprite mrdBar, mrdBody# * .42, 2
+            rotate sprite mrdBar, .7854 + mrdK * 1.5708
+            color sprite mrdBar, rgb(200, 215, 240, 255 * mrdIn#)
+            show sprite mrdBar
+        next
+    else
+        set sprite texture mrdIcon, CARDS(MOVE_ABILITY_BINDINGS(MP_RAD_SLOT(mrdI)).abilityIndex).artTexId
+        set sprite frame mrdIcon, 0
+        mrdFlipX = 0
+        mrdFlipY = 0
+        ` the picture of a "diagonal" in a box is turned to its corner: it is a swap down and to the right
+        if MP_SHAPE_ON and MOVE_ABILITY_BINDINGS(MP_RAD_SLOT(mrdI)).moveValue = [MOVE_DIAGONAL]
+            mrdCDX = MP_RAD_WDX + abs(MP_RAD_WDY) * mpSign(MP_SHAPE_B)
+            mrdCDY = MP_RAD_WDY + abs(MP_RAD_WDX) * mpSign(MP_SHAPE_B)
+            if mrdCDX < 0 then mrdFlipX = 1
+            if mrdCDY < 0 then mrdFlipY = 1
+        endif
+        set sprite flip mrdIcon, mrdFlipX, mrdFlipY
+        mrdBobX# = sin(mrdTime# * 1.7 + mrdSeed#) * 1.2
+        mrdBobY# = cos(mrdTime# * 1.1 + mrdSeed#) * 1.2
+        position sprite mrdIcon, mrdX# + mrdBobX#, mrdY# + mrdBobY#
+        size sprite mrdIcon, mrdBody# * .62, mrdBody# * .62
+        if mrdDim
+            color sprite mrdIcon, rgb(150, 150, 170, 140)
+        else
+            color sprite mrdIcon, rgb(255, 255, 255, 255)
+        endif
+        show sprite mrdIcon
+    endif
+
+    ` the tag under it, with the name of its move: dark, in the blue of the moves, brighter while the mouse is over it, and
+    ` then it points up at its bubble, the way that the upgrade screen does it. not while it flies to its row.
+    mrdTag = MP_RAD_TAG(mrdI)
+    mrdTagText = MP_RAD_TAG_TEXT(mrdI)
+    ` it comes in over the end of the bubble's way out, once the bubble is nearly there
+    mrdTagIn# = (mrdIn# - .6) / .4
+    if mrdTagIn# < 0 then mrdTagIn# = 0
+    ` and goes with it, while a right drag's box is drawn
+    mrdTagIn# = mrdTagIn# * (1 - MP_RAD_GONE#)
+    if mrdI <> MP_RAD_FLY and mrdTagIn# > 0
+        mrdTagW = MP_RAD_TAG_W(mrdI)
+        mrdTagH = MP_RAD_TAG_H(mrdI)
+        ` on the far side of it from the fish (mpRadTag): the tag is turned about its point, which is at the edge of the
+        ` bubble, so that the point is toward the bubble. across it is how tall the tag's box is, or how wide.
+        mrdTDX = MP_RAD_TDX(mrdI)
+        mrdTDY = MP_RAD_TDY(mrdI)
+        mrdTipX# = mrdX# + mrdTDX * (mrdBody# * .5 + 2)
+        mrdTipY# = mrdY# + mrdTDY * (mrdBody# * .5 + 2)
+        position sprite mrdTag, mrdTipX#, mrdTipY#
+        mrdBoxH = mrdTagH - MP_RAD_TAG_TIP
+        mrdAlong = mrdBoxH
+        if mrdTDX <> 0
+            size sprite mrdTag, mrdBoxH, mrdTagW + MP_RAD_TAG_TIP
+            mrdAlong = mrdTagW
+        else
+            size sprite mrdTag, mrdTagW, mrdTagH
+        endif
+        rotate sprite mrdTag, 0 - mrdTDX * 1.5708
+        if mrdTDY < 0 then rotate sprite mrdTag, 3.14159
+        mrdTextX# = mrdTipX# + mrdTDX * (MP_RAD_TAG_TIP + mrdAlong * .5)
+        mrdTextY# = mrdTipY# + mrdTDY * (MP_RAD_TAG_TIP + mrdAlong * .5) - mrdBoxH * .5 + 1
+        if mrdTDX <> 0
+            mrdSwap = mrdTagW
+            mrdTagW = mrdBoxH
+            mrdTagH = mrdSwap + MP_RAD_TAG_TIP
+        endif
+        mrdShade# = .3 + .25 * mrdHot#
+        mrdTagA = 235 * mrdTagIn#
+        if mrdDim then mrdShade# = .22
+        color sprite mrdTag, rgb(64 * mrdShade#, 128 * mrdShade#, 255 * mrdShade#, mrdTagA)
+        set sprite all texcoord1 mrdTag, mrdTagW, mrdTagH, MP_RAD_TAG_TIP, MP_RAD_TAG_HALF * mrdHot#
+        show sprite mrdTag
+        set text position mrdTagText, mrdTextX#, mrdTextY#
+        if mrdDim
+            color text mrdTagText, rgb(130, 140, 165, 255 * mrdTagIn#)
+        else
+            color text mrdTagText, rgb(200 + 55 * mrdHot#, 220 + 35 * mrdHot#, 255, 255 * mrdTagIn#)
+        endif
+        show text mrdTagText
+    else
+        hide sprite mrdTag
+        hide text mrdTagText
+    endif
+
+    ` the clock, and its number, over the picture of a move that is not ready: how many moves it has to wait, the way that
+    ` the list of moves shows it
+    mrdNum = MP_RAD_NUM(mrdI)
+    mrdClock = MP_RAD_CLOCK(mrdI)
+    if mrdDim and mrdI <> MP_RAD_FLY
+        position sprite mrdClock, mrdX# - 6, mrdY#
+        size sprite mrdClock, 12, 12
+        color sprite mrdClock, rgb(150, 190, 255, 255 * mrdIn#)
+        show sprite mrdClock
+        set text mrdNum, str$(MOVE_ABILITY_BINDINGS(MP_RAD_SLOT(mrdI)).movesLeft)
+        set text position mrdNum, mrdX# + 6, mrdY#
+        color text mrdNum, rgb(255, 230, 170, 255 * mrdIn#)
+        show text mrdNum
+    else
+        hide sprite mrdClock
+        hide text mrdNum
+    endif
+endfunction
+
+
+` THE HAND: the mouse pointer, once a frame, from mouseStep. it is a sprite of the game over everything, so that the
+` water of the screen moves it the way that it moves the rest (Chris, 2026-12-03); the system's own pointer is hidden
+` while it is up. it points; it clicks while the button goes down; and while the button stays down on something that it
+` drags (a fish, a piece in space, a slider of the options), it is a fist.
+function mpHandStep()
+    if MP_HAND_READY = 0 then exitfunction
+    ` once a frame, from whichever loop gets to it first
+    mhsFrame = frame number()
+    if mhsFrame = MP_HAND_FRAME then exitfunction
+    MP_HAND_FRAME = mhsFrame
+    if MP_HAND_MADE = 0
+        MP_HAND_MADE = 1
+        texture reserve texture id(TEX_HAND_POINT), "Fish/Textures/Cursor/hand_point"
+        texture reserve texture id(TEX_HAND_CLICK), "Fish/Textures/Cursor/hand_click"
+        texture reserve texture id(TEX_HAND_HOLD), "Fish/Textures/Cursor/hand_hold"
+        reserve sprite id(MP_HAND_SPRITE)
+        sprite MP_HAND_SPRITE, 0, 0, TEX_HAND_POINT
+        mhsPicture# = MP_HAND_PICTURE `a texture that has only just been reserved may not know its size yet
+        set sprite offset MP_HAND_SPRITE, (MP_HAND_HOT_X + .5) / mhsPicture#, (MP_HAND_HOT_Y + .5) / mhsPicture#
+        order sprite MP_HAND_SPRITE, MP_HAND_ORDER
+        hide sprite MP_HAND_SPRITE
+        MP_HAND_POSE = 0
+        hide mouse
+        ` the engine puts it where the mouse is on every frame that is drawn, through the camera of its render target, so
+        ` that it moves in the game's own loops too (the dive into a new game), and in space
+        pointer sprite MP_HAND_SPRITE
+    endif
+    mhsNow = game ms()
+    ` the right button clicks and holds it the same way (Chris, 2026-12-03)
+    if new left click() or new right click() then MP_HAND_DOWN_MS = mhsNow
+    mhsPose = 0
+    mhsHeld = left click()
+    if right click() then mhsHeld = 1
+    if mhsHeld
+        mhsPose = 1
+        if mhsNow - MP_HAND_DOWN_MS >= MP_HAND_CLICK_MS
+            if MP_DOWN or MP_RDOWN or MP_SPACE_DOWN or MENU_SLIDER_DRAG >= 0 then mhsPose = 2
+        endif
+    endif
+    if mhsPose <> MP_HAND_POSE
+        MP_HAND_POSE = mhsPose
+        if mhsPose = 0 then set sprite texture MP_HAND_SPRITE, TEX_HAND_POINT
+        if mhsPose = 1 then set sprite texture MP_HAND_SPRITE, TEX_HAND_CLICK
+        if mhsPose = 2 then set sprite texture MP_HAND_SPRITE, TEX_HAND_HOLD
+    endif
+
+    ` it is where the mouse is, while the mouse is in use and over the game
+    mhsShow = MOUSE_ON
+    if MOUSE_X < 0 or MOUSE_Y < 0 or MOUSE_X >= WORLD_WIDTH or MOUSE_Y >= WORLD_HEIGHT then mhsShow = 0
+    if mhsShow
+        position sprite MP_HAND_SPRITE, MOUSE_X, MOUSE_Y
+        ` a little squash and stretch as it goes: longer the way that it moves, and narrower across, from how fast the mouse
+        ` has been going lately. a sprite can only be stretched along its sides, so a slant stretches it a little both ways.
+        mhsDX# = MOUSE_X - MP_HAND_LAST_X
+        mhsDY# = MOUSE_Y - MP_HAND_LAST_Y
+        MP_HAND_LAST_X = MOUSE_X
+        MP_HAND_LAST_Y = MOUSE_Y
+        MP_HAND_VX# = MP_HAND_VX# + (abs(mhsDX#) - MP_HAND_VX#) * .3
+        MP_HAND_VY# = MP_HAND_VY# + (abs(mhsDY#) - MP_HAND_VY#) * .3
+        mhsSX# = MP_HAND_VX# * MP_HAND_STRETCH#
+        mhsSY# = MP_HAND_VY# * MP_HAND_STRETCH#
+        if mhsSX# > MP_HAND_STRETCH_MAX# then mhsSX# = MP_HAND_STRETCH_MAX#
+        if mhsSY# > MP_HAND_STRETCH_MAX# then mhsSY# = MP_HAND_STRETCH_MAX#
+        mhsW# = MP_HAND_SIZE * (1 + mhsSX# - mhsSY# * .5)
+        mhsH# = MP_HAND_SIZE * (1 + mhsSY# - mhsSX# * .5)
+        size sprite MP_HAND_SPRITE, mhsW#, mhsH#
+        ` it is a little blue, a little more the deeper down the screen it is: a gentle gradient, top to bottom, that is
+        ` never all white (Chris, 2026-12-03: the first one went from white to blue at the swell, and was too strong).
+        ` in space, it is white.
+        mhsDeep# = MOUSE_Y
+        mhsDeep# = mhsDeep# / WORLD_HEIGHT
+        if mhsDeep# < 0 then mhsDeep# = 0
+        if mhsDeep# > 1 then mhsDeep# = 1
+        mhsWant# = MP_HAND_TINT_TOP# + (MP_HAND_TINT_BOTTOM# - MP_HAND_TINT_TOP#) * mhsDeep#
+        if SPACE_SHOWN then mhsWant# = 0
+        MP_HAND_WET# = MP_HAND_WET# + (mhsWant# - MP_HAND_WET#) * .15
+        mhsR = 255 - (255 - MP_HAND_WET_R) * MP_HAND_WET#
+        mhsG = 255 - (255 - MP_HAND_WET_G) * MP_HAND_WET#
+        mhsB = 255
+        ` a little gold while a special move is primed, like the ring
+        if MOUSE_PRIMED >= 0
+            mhsR = (mhsR + 255) / 2
+            mhsG = (mhsG + 210) / 2
+            mhsB = (mhsB + 120) / 2
+        endif
+        ` faded while the fish dance at the end of a round
+        MP_PARTY_FADE = 0
+        if PARTY_ON or PARTY_WAVE or PAY_ON then MP_PARTY_FADE = 1
+        mhsWantA# = 1
+        if MP_PARTY_FADE then mhsWantA# = MP_HAND_PARTY_A#
+        MP_HAND_A# = MP_HAND_A# + (mhsWantA# - MP_HAND_A#) * .12
+        color sprite MP_HAND_SPRITE, rgb(mhsR, mhsG, mhsB, 255 * MP_HAND_A#)
+        show sprite MP_HAND_SPRITE
+    else
+        hide sprite MP_HAND_SPRITE
+    endif
+endfunction
+
+
+` THE CURSOR ZOOMS ALONG: while a step of the mouse's walk plays out, the cursor is stretched the way that it goes. see
+` fish_headers_mouseplay. stepLiveMove calls this after it has sized the cursor.
+function mpZoomCursor()
+    mzcCell# = CELL_SIZE
+    mzcAlong# = mzcCell# * (1 + MP_ZOOM_STRETCH#)
+    mzcAcross# = mzcCell# * (1 - MP_ZOOM_SQUASH#)
+    if MP_ZOOM_DX <> 0
+        scale sprite SELECTION_SPRITE, mzcAlong#, mzcAcross#
+    else
+        scale sprite SELECTION_SPRITE, mzcAcross#, mzcAlong#
+    endif
+endfunction
+
+` a step of the walk is done. the cursor is its own shape again, unless the walk goes on, when the next step stretches
+` it on the same frame.
+function mpZoomEnd()
+    LIVE_MOVE_ZOOM = 0
+    mzeOn = 0
+    if MP_PLAN_AT < MP_PLAN_N
+        if MP_PLAN_SWAP(MP_PLAN_AT) = 0 and MP_PLAN_SLOT(MP_PLAN_AT) < 0 then mzeOn = 1
+    endif
+    if mzeOn = 0 then scale sprite SELECTION_SPRITE, CELL_SIZE, CELL_SIZE
+endfunction
+
+
+` THE UPGRADE SCREEN, with the mouse (Chris, 2026-12-03): its hint says what the mouse does, and asking the angler, where
+` she can be asked, is a button beside it. frame_ability_selection comes here once a frame. the hint is set by
+` upgradeHintSet, which undoUpgradeHint and shopTakeHint call.
+function upgradeHintSet(uhsAsk, uhsUndo)
+    MP_UP_SAID = 0
+    if MOUSE_ON
+        if uhsUndo and uhsAsk = 0
+            set text INFO_HINT_TEXT_ID, loc$("ability.hint.mouse.take.undo")
+            MP_UP_SAID = 2
+        else
+            set text INFO_HINT_TEXT_ID, loc$("ability.hint.mouse.take")
+            MP_UP_SAID = 1
+        endif
+        exitfunction
+    endif
+    if uhsAsk
+        set text INFO_HINT_TEXT_ID, loc$("ability.hint.ask")
+    else
+        if uhsUndo
+            set text INFO_HINT_TEXT_ID, loc$("ability.hint.take.undo")
+        else
+            set text INFO_HINT_TEXT_ID, loc$("ability.hint.take")
+        endif
+    endif
+endfunction
+
+function mpUpgradeStep()
+    mouseStep()
+    ` the mouse came into use, or went out of it: the hint says so
+    if MP_UP_MOUSE <> MOUSE_ON
+        MP_UP_MOUSE = MOUSE_ON
+        shopTakeHint()
+    endif
+    mupAsk = 0
+    if MOUSE_ON and GUIDE_SHOP and SHOP_ROAM then mupAsk = 1
+    if MP_UP_MADE = 0
+        if mupAsk = 0 then exitfunction
+        MP_UP_MADE = 1
+        reserve sprite id(MP_UP_SPRITE)
+        sprite MP_UP_SPRITE, 0, 0, TEX_PIXEL
+        set sprite offset MP_UP_SPRITE, 0, 0
+        order sprite MP_UP_SPRITE, ORDER_ABILITY_TEXT - 3
+        set sprite render target MP_UP_SPRITE, TARGET_UPGRADE
+        MP_UP_BORDER = createInfoBorder(ORDER_ABILITY_TEXT - 2)
+        setInfoBorderTarget(MP_UP_BORDER, TARGET_UPGRADE)
+        reserve text id(MP_UP_TEXT)
+        text loc MP_UP_TEXT, 0, 0, SCORE_FONT, "ability.hint.mouse.ask"
+        set text offset MP_UP_TEXT, 0, 1
+        size text y MP_UP_TEXT, get text size y(INFO_HINT_TEXT_ID)
+        order text MP_UP_TEXT, ORDER_ABILITY_TEXT
+        set text render target MP_UP_TEXT, TARGET_UPGRADE
+    endif
+    if mupAsk = 0
+        hide sprite MP_UP_SPRITE
+        showInfoBorder(MP_UP_BORDER, 0)
+        hide text MP_UP_TEXT
+        exitfunction
+    endif
+    ` just after the hint, which is placed by the middle of its bottom
+    mupW# = get text size x(INFO_HINT_TEXT_ID)
+    mupX# = text x(INFO_HINT_TEXT_ID) + mupW# / 2 + 14
+    mupY# = text y(INFO_HINT_TEXT_ID)
+    mupTW# = get text size x(MP_UP_TEXT)
+    mupTH# = get text size y(MP_UP_TEXT)
+    set text position MP_UP_TEXT, mupX#, mupY#
+    MP_BOX_X = mupX# - 4
+    MP_BOX_Y = mupY# - mupTH# - 1
+    MP_BOX_W = mupTW# + 8
+    MP_BOX_H = mupTH# + 2
+    mupHot = mouseOver(MP_BOX_X, MP_BOX_Y, MP_BOX_W, MP_BOX_H)
+    if mupHot
+        MP_UP_HOT# = MP_UP_HOT# + .25
+        if MP_UP_HOT# > 1 then MP_UP_HOT# = 1
+    else
+        MP_UP_HOT# = MP_UP_HOT# - .12
+        if MP_UP_HOT# < 0 then MP_UP_HOT# = 0
+    endif
+    position sprite MP_UP_SPRITE, MP_BOX_X, MP_BOX_Y
+    size sprite MP_UP_SPRITE, MP_BOX_W, MP_BOX_H
+    color sprite MP_UP_SPRITE, rgb(10, 14, 30 + 20 * MP_UP_HOT#, 110 + 70 * MP_UP_HOT#)
+    show sprite MP_UP_SPRITE
+    mpLayoutBorder(MP_UP_BORDER, MP_BOX_X, MP_BOX_Y, MP_BOX_W, MP_BOX_H)
+    colorInfoBorder(MP_UP_BORDER, rgb(96 + 120 * MP_UP_HOT#, 150 + 80 * MP_UP_HOT#, 255, 70 + 185 * MP_UP_HOT#))
+    showInfoBorder(MP_UP_BORDER, 1)
+    color text MP_UP_TEXT, rgb(64 + 191 * MP_UP_HOT#, 128 + 127 * MP_UP_HOT#, 255)
+    show text MP_UP_TEXT
+    mupClick = mouseClick(MP_BOX_X, MP_BOX_Y, MP_BOX_W, MP_BOX_H)
+    if mupClick then press action ACT_INFO
+endfunction

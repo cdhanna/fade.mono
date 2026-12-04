@@ -67,6 +67,9 @@ public static class InputSystem
         oldGamePadState = gamePadState;
         gamePadState = next;
 
+        // the presses that the game asked for on the last frame are down on this one. see ActionSystem.Press.
+        ActionSystem.NextFrame();
+
         oldLastDevice = lastDevice;
 
         // Only a NEW press moves the device over. Otherwise holding a key while tapping a button

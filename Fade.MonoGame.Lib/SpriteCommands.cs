@@ -270,6 +270,23 @@ public partial class FadeMonoGameCommands
     /// <param name="order">The z-order value. Higher values draw on top.</param>
     /// <seealso cref="Sprite">sprite</seealso>
     /// <seealso cref="SetSpriteTarget">set sprite render target</seealso>
+    /// <summary>
+    /// <para>Makes a sprite the mouse's pointer: on every frame that is drawn, it is put where the mouse is, before it is
+    /// drawn. 0 makes no sprite the pointer.</para>
+    /// <para>It is where the mouse is on the screen whatever the camera of its render target looks at, and it moves on
+    /// every frame, even while the program is busy in a loop of its own that does not move it.</para>
+    /// </summary>
+    /// <remarks>
+    /// The sprite is drawn with everything else, so the effects of the screen are on it too, unlike the computer's own
+    /// pointer. Hide the computer's pointer with <see cref="InputCommands.HideMouse">hide mouse</see>.
+    /// </remarks>
+    /// <param name="spriteId">The ID of the sprite, or 0 for none.</param>
+    [FadeBasicCommand("pointer sprite")]
+    public static void PointerSprite(int spriteId)
+    {
+        RenderSystem.pointerSpriteId = spriteId;
+    }
+
     [FadeBasicCommand("order sprite")]
     public static void OrderSprite(int spriteId, int order)
     {

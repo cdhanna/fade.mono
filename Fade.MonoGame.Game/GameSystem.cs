@@ -12,6 +12,12 @@ public class GameSystem
 
     public static long currentFrameNumber;
 
+    /// <summary>
+    /// Whether the program wants the computer's mouse pointer shown (`show mouse`, `hide mouse`). The pointer is shown
+    /// over an ImGui window anyway, whatever this says, so that the window can be used.
+    /// </summary>
+    public static bool pointerWanted = true;
+
     public static void ResetMacros()
     {
         ContentSystem.Reset();
@@ -25,6 +31,7 @@ public class GameSystem
         graphicsDeviceManager = null;
         latestTime = null;
         currentFrameNumber = 0;
+        pointerWanted = true;
         
         AudioSystem.Reset();
         AudioInstanceSystem.Reset();

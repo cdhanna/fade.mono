@@ -1413,6 +1413,9 @@ function collectInput()
         if lessonHoldsInput() then exitfunction
     endif
 
+    ` the mouse puts its moves in the same queue, behind the same doors. see PLAYING WITH THE MOUSE in fish_headers_mouseplay.
+    mousePlayStep()
+
     swapDir as vec = {
         x = 0, 
         y = 0
@@ -2102,6 +2105,21 @@ function startLiveMove(dirX, dirY, wantSwap)
 
         ` a hop goes twice as far, so it takes longer
         if liveReach > 1 then duration = (duration * 3) / 2
+        ` a step of the mouse's walk goes at its own pace: a step a frame when there is nothing on the way. see THE PLAN in
+        ` fish_headers_mouseplay.
+        ` and it does not swell at every step: it zooms along. see THE CURSOR ZOOMS ALONG in fish_headers_mouseplay.
+        LIVE_MOVE_ZOOM = 0
+        if MP_STEP_MS > 0
+            if wantSwap = 0
+                duration = MP_STEP_MS
+                punchDelay = 0
+                livePunch# = 0
+                LIVE_MOVE_ZOOM = 1
+                MP_ZOOM_DX = dirX
+                MP_ZOOM_DY = dirY
+            endif
+            MP_STEP_MS = 0
+        endif
         ` the angler moves the cursor slowly when she shows a song. see SHE SHOWS IT in fish_headers_lesson.
         if LESSON_DEMO_ON then duration = LESSON_DEMO_MOVE_MS
 
@@ -2115,6 +2133,13 @@ function startLiveMove(dirX, dirY, wantSwap)
         create basic tween TWEEN_SWAP_AY, startY, endY, duration, 0
         create basic tween TWEEN_SWAP_BX, endX, startX, duration, 0
         create basic tween TWEEN_SWAP_BY, endY, startY, duration, 0
+        ` a step of the mouse's walk glides from cell to cell, unless it is the whole walk. see THE CURSOR ZOOMS ALONG.
+        if LIVE_MOVE_ZOOM and MP_ZOOM_EASE = 0
+            set tween type TWEEN_SWAP_AX, 0
+            set tween type TWEEN_SWAP_AY, 0
+            set tween type TWEEN_SWAP_BX, 0
+            set tween type TWEEN_SWAP_BY, 0
+        endif
 
         ` the punch and the sound last as long as the move does
         create basic tween SELECTION_TWEEN_PUNCH_ID, CELL_SIZE, punchSize#, duration, punchDelay
@@ -2203,6 +2228,7 @@ function stepLiveMove()
 
         position sprite SELECTION_SPRITE, tweenVal(TWEEN_SWAP_AX), tweenVal(TWEEN_SWAP_AY)
         scale sprite SELECTION_SPRITE, tweenVal(SELECTION_TWEEN_PUNCH_ID), tweenVal(SELECTION_TWEEN_PUNCH_ID)
+        if LIVE_MOVE_ZOOM then mpZoomCursor() `a step of the mouse's walk. see THE CURSOR ZOOMS ALONG.
         set sfx volume SFX_SWAP, tweenVal(SWAP_TWEEN_SFX)
 
         ` a hop goes up over the fish between. see HOPPER in fish_headers_morecards.
@@ -2218,6 +2244,7 @@ function stepLiveMove()
         if finished
             result = 2
             LIVE_MOVE_ACTIVE = 0
+            if LIVE_MOVE_ZOOM then mpZoomEnd()
             liveBubbled = 0
 
             ` a hop is not a step of a hidden pattern, which goes a cell at a time. see CORAL in fish_headers.
@@ -2349,7 +2376,8 @@ function stepLiveMove()
 
             ` with the "bottoms up" card, a fish that is belly up pops when the cursor comes to it.
             ` not one that a combo is already busy with, though.
-            if liveStayed = 0
+            ` nor while a box of "rotate" is walked: its walk pops nothing (Chris, 2026-12-04). see ROTATE in fish_headers_fast.
+            if liveStayed = 0 and ROTATE_ON = 0
                 if isCellLocked(LIVE_MOVE_B) = 0
                     popBellyUpFish(LIVE_MOVE_B)
                 endif

@@ -1,0 +1,498 @@
+` PLAYING WITH THE MOUSE (Chris, 2026-12-03: "if we can play the game with the mouse, I want the WHOLE game to be playable
+` with a mouse"). the mouse does not move fish itself. it drives the cursor, with the same moves that the keys put in the
+` queue (QUEUED_MOVES), so every rule of a step and a swap is the same as it is with the keys: the walk that halves the
+` streak, the belly up fish that pops when the cursor comes to it, the steps of a song, the tutorial's boards, a lesson's
+` holds. see fish_routines_mouseplay.
+`
+` THE WORDS. "the cursor" is the box on the board that the player moves around. "the mouse" is the pointer of the system.
+`
+` A CLICK on a cell walks the cursor there. it goes the shortest way along the grid, as close to the straight line as
+` it can, and around any fish that would pop on the way (a belly up one), if there is a way around that is no longer.
+` a walk is one walk, however many steps it takes, so going around costs nothing. a fish that can not be gone around is
+` stepped on, and the walk stops there: it popped, and the board is not what it was when the click was made.
+` a walk with nothing on it that does anything goes almost at once, a step a frame (THE RUSH). one that stops on a fish
+` goes at a pace that can be seen.
+`
+` A DRAG from one fish to the one beside it is a swap. when the cursor is not on the first fish, it walks there first,
+` and then swaps. a walk that stops on the way does not swap.
+`
+` THE COLUMNS BESIDE THE BOARD. the quests are to the right of the board, and the ladder of the kinds that are extinct to
+` its left, and the keys reach them by stepping off of the edge. a click in the column beside the board walks to the edge
+` on that row, and steps off; a drag there is a swap out there.
+`
+` THE SPECIAL MOVES. while the mouse is in use, their keys are not shown. a click on one primes it (MOUSE_PRIMED), and it
+` swells the way that it does while its key is held; the next drag is that move, the way that it was dragged. a click on
+` it again puts it back. a "diagonal" is dragged to the fish corner to corner, a "hopper" to the one two cells over, and a
+` "rotate" is dragged around the box, and let go.
+`
+` THE REST. the wheel is undo (toward the player) and redo (away). the right button is the pause menu, and it backs out of
+` info mode and the room in space. the hints along the bottom can be clicked, and do what their keys do, by `press action`.
+` a click that is not on the board hurries the angler along, when the confirm key would.
+
+global MOUSE_PRIMED = -1 `the slot of the special move that the next drag makes, or -1
+global MOUSE_SLOT_HELD = 0 `the slot of a primed move, plus 1, while its drag is held, which is what holding its key is to a "rotate" or a "diagonal"
+global dim MOUSE_SLOT_TOP(8) `where the row of each special move is, on the left, so that a click can find it. -1 when it is not there.
+
+global MP_FRAME = -1 `the frame that the mouse last looked at the board on
+global MP_DOWN = 0 `1 while the button is held, from a press on the board or beside it
+global MP_DOWN_CX = 0 `the cell that it went down on. a column of -1 or CELL_COLUMN_COUNT is beside the board.
+global MP_DOWN_CY = 0
+global MP_DRAGGED = 0 `1 once the drag has gone into another cell, and made its move
+global MP_TRACE_CX = 0 `the cell that a drag of a "rotate" has got to
+global MP_TRACE_CY = 0
+global MP_DOWN_OK = 0 `1 when the cursor could set off for the cell that the button went down on
+global MP_LET_GO = 0 `1 when the button of a primed "rotate" or "diagonal" is up, and its last steps have yet to go
+global MP_AT_CX = 0 `the cell under the mouse, from mpCellAt
+global MP_AT_CY = 0
+global MP_AT_FX# = 0.0 `and where the mouse is, in cells, from the middle of the first cell
+global MP_AT_FY# = 0.0
+global MP_DRAG_MIN# = 0.6 `how far into the next cell the mouse has to be for a drag to count, in cells from the middle of the first
+
+` THE PLAN: the moves that a click or a drag is going to put in the queue, one after another.
+global MP_PLAN_ROOM = 64
+global dim MP_PLAN_DX(64)
+global dim MP_PLAN_DY(64)
+global dim MP_PLAN_SWAP(64)
+global dim MP_PLAN_SLOT(64)
+global MP_PLAN_N = 0
+global MP_PLAN_AT = 0 `the next one to go in
+global MP_PLAN_EX = 0 `where the cursor should be before the next one goes in. a plan that finds it somewhere else stops.
+global MP_PLAN_EY = 0
+global MP_PLAN_OUT = 0 `1 when the next move starts from out beside the board
+global MP_PLAN_STOPPED = 0 `1 when the walk of the plan stops on a fish that pops
+global MP_STEP_MS = 0 `how long the step that the plan just put in the queue takes, or 0 for the usual. startLiveMove takes it.
+global MP_RUSH = 0 `1 while the plan has nothing on the way that does anything, so it goes a step a frame
+global MP_RUSH_MS = 1 `how long a step of the rush takes. it is done by the next frame.
+global MP_CLICK_MS = 45 `and a step of a walk of a click, which is quick but can be followed along its way, a cell at a time.
+` only a drag rushes: a click to move the cursor snapped it there, which was too sudden (Chris, 2026-12-03).
+global MP_PLAN_CLEAN = 0 `1 when the walk of the plan has nothing on it that does anything, so that a drag can rush it
+global MP_WALK_MS = 70 `and a step of a walk that stops on something
+
+` THE PATH. how much a step costs, to find the way.
+global MP_STEP_COST = 1000
+global MP_POP_COST = 1000000 `a step onto a fish that would pop: the dearest of all
+global dim MP_COST(400)
+global dim MP_FROM(400)
+global dim MP_FROM_WAY(400) `the way that the step into each cell went, 0 right, 1 left, 2 down, 3 up, so that a step around an edge ("seamless") is one step
+global dim MP_DONE(400)
+
+global MP_HOVER_MADE = 0
+global MP_HINTS_MOUSE = -1 `which words the hints for moving and swapping have: 1 the mouse's, 0 the keys'
+
+global MP_WHEEL_NEXT = 0 `the game ms() before which the wheel does nothing more, so that a wheel that spins does not undo everything
+global MP_WHEEL_GAP = 110
+global MP_WHEEL_SAY = 0 `what the wheel said on this frame: 1 undo, -1 redo
+global MP_WHEEL_FRAME = -1
+
+` THE ROOM IN SPACE. see spaceMouse.
+global MP_SPACE_DOWN = 0 `1 while the button is held, from a press in the room
+global MP_SPACE_CX = 0 `the cell that it went down on
+global MP_SPACE_CY = 0
+global MP_SPACE_X = 0 `and where, in pixels
+global MP_SPACE_Y = 0
+
+` THE PICTURES OF THE MOUSE, in the hints: {click} and {drag}, and the wheel for {undo} and {redo} while the mouse is in use.
+` they are on the sheet of the keys. frame_input_icons sets them.
+global INPUT_ICON_MOUSE = -1 `whether the pictures were last set for the mouse
+
+` THE OUTLINE SPRINGS. the outline of the cell under the mouse does not jump from cell to cell: it is pulled to the cell,
+` and overshoots a little, and settles (Chris, 2026-12-03: "a little more springyness").
+global MP_HOVER_FRAME = -1
+global MP_HOVER_ON = 0 `1 while it is showing
+` the springs, one to a number: 0 and 1 are where the middle of the outline is, in pixels, 2 and 3 the push of the fish
+` that is held, in pixels, 4 how much bigger it is (0 is its own size), 5 and 6 the push of the fish that leans, and 7 how
+` big the ring is, which closes in on a fish that is held, as if it were focusing on it.
+` X is where it is, V how fast it goes, in a frame, and T where it is pulled to. see mpSprings.
+global MP_SPRING_N = 8
+global dim MP_SPR_X#(8)
+global dim MP_SPR_V#(8)
+global dim MP_SPR_T#(8)
+global MP_SPRING_LAST_MS = 0
+global MP_SPRING_FRAME = -1
+global MP_SPRING_K# = 0.28 `how hard the spring pulls, for every pixel that it is away, every frame. the grab's.
+global MP_SPRING_KEEP# = 0.62 `how much of its speed it keeps from one frame to the next
+global MP_HOVER_K# = 0.34 `and the ring's: too springy at the grab's, and not wiggly enough at .42 and .32 (Chris, 2026-12-03)
+global MP_HOVER_KEEP# = 0.48
+
+` THE RING. the outline of the cell under the mouse is a circle inside the cell, drawn by MouseRingEffect.fx. it glows
+` while a click there would keep the streak bonus, and does not otherwise (Chris, 2026-12-03, who found a dark outline for
+` a walk that breaks it too much).
+global MP_RING_SPRITE = 0
+global MP_RING_FX = 0
+global MP_RING_GLOW# = 0.0 `how much it glows, from 0 to 1. it eases toward what it should be.
+` (Chris, 2026-12-03) its line is a pixel of the screen thick, as crisp as the cursor's square; it squashes and stretches
+` the way that it moves, and closes in on a fish that is held; and it is filled, softly, while it glows.
+global MP_RING_STRETCH# = 0.03 `how much it stretches, for every pixel a frame that it goes
+global MP_RING_STRETCH_MAX# = 0.22 `at .4 it squashed nearly flat
+global MP_RING_FOCUS# = 0.72 `how big it is while a fish under it is held
+global MP_RING_LINE# = 1.0 `how thick its line is, in pixels of the screen
+
+` THE CURSOR ZOOMS ALONG (Chris, 2026-12-03). on a walk of the mouse, the cursor does not swell at every step, the way that
+` it does for a key: it is stretched the way that it goes, and glides from cell to cell. startLiveMove and stepLiveMove.
+global LIVE_MOVE_ZOOM = 0 `1 while the move that is playing out is a step of a walk of the mouse
+global MP_ZOOM_DX = 0 `the way that it goes
+global MP_ZOOM_DY = 0
+global MP_ZOOM_STRETCH# = 0.22 `how much longer the cursor is, the way that it goes
+global MP_ZOOM_SQUASH# = 0.12 `and how much narrower across
+` a tween eases in and out unless it is told not to, which made the cursor slow down and speed up again at every cell of a
+` walk. the steps of a walk are straight (linear), so that it glides; a walk of one step keeps its easing.
+global MP_ZOOM_RUN = 0 `1 once a step of this walk has gone into the queue
+global MP_ZOOM_EASE = 0 `1 for a step that is the whole walk
+
+` THE BUTTONS. while the mouse is in use, what can be clicked looks like a button: a dark panel with an outline, which
+` lights up while the mouse is over it. 0 to 3 are hints: info mode, a puzzle's own undo, the way out, and the pause menu
+` (HINT_PART_TEXTS 2, 3, 4 and 7; see mpBtnPart), and 4 to 8 the special moves. a primed move is a toggle that is on: its
+` outline is gold. the game's undo and redo are the wheel, and not buttons (Chris, 2026-12-03).
+` the panels sit well under the words: a sprite that was made late is drawn a little further forward than its order says,
+` and these are made late, so a panel only a step under its words was drawn over them (Chris, 2026-12-03).
+global MP_BTN_COUNT = 9
+global MP_BTN_HINTS = 4 `how many of them are hints
+global dim MP_BTN_SPRITE(9)
+global dim MP_BTN_BORDER(9) as infoBorder
+global dim MP_BTN_HOT#(9) `how lit it is, from 0 to 1. it eases toward 1 while the mouse is over it.
+global MP_BTN_MADE = 0
+global MP_BTN_FRAME = -1
+global MP_BOX_X = 0 `the box of a button, from mpHintBox or mpSlotBox
+global MP_BOX_Y = 0
+global MP_BOX_W = 0
+global MP_BOX_H = 0
+
+` THE GRAB (Chris, 2026-12-03: anticipation). the fish that the button goes down on swells a little, and is pulled along
+` by the mouse, as if it were stuck where it is. the fish that it would swap with leans toward it. far enough, and the
+` swap goes. let go before that, and they spring back. both are pushes in the fish's effect, added in frame_fish_fx.
+global MP_GRAB_CELL = -1 `the fish that is held, or -1
+global MP_GRAB_HELD = 0 `1 while the button is down on it
+global MP_DOWN_PX = 0 `where the button went down, in pixels
+global MP_DOWN_PY = 0
+global MP_GRAB_PULL# = 0.3 `how much of the drag the fish follows
+global MP_GRAB_REACH# = 0.32 `and how far it can go, in cells
+global MP_GRAB_SWELL# = 0.18 `how much bigger it gets
+global MP_LEAN_CELL = -1 `the fish that leans toward it, or -1
+global MP_LEAN_REACH# = 0.16 `how far it leans, in cells, when the drag is all but far enough
+
+` THE DRAG GOES ON (Chris, 2026-12-03). a drag that swapped, with the button still down, can be dragged on: the fish that
+` the cursor carried is held again, from its new cell, and the next cell it is dragged into is another swap. a swap that
+` popped the fish ends it: the next one waits until the board has looked, and does not go if the fish is popping.
+global dim MP_PLAN_CHAIN(64) `1 for a swap of a drag that went on
+global dim MP_PLAN_OUTSTEP(64) `1 for a step off of the edge of the board, out onto the quests or the ladder. it goes on a frame of its own: one that came straight after the step before it, on the same frame, did nothing (Chris, 2026-12-03).
+global MP_CHAIN_NEXT = 0 `1 when the next swap of this drag is one that goes on
+
+` THE STREAK, SEEN BEFORE THE CLICK. a click on a cell away from the cursor is a walk, and a walk halves the streak bonus.
+` while a walk to the cell under the mouse would break it, the outline is drawn darker. the way there goes over coral and
+` the steps that "streak delay" lets off, where it can, so that it breaks only if there is no way that does not.
+global MP_WALK_COST = 5000 `a step that would break the streak, while there is a streak to break
+global MP_PATH_BREAKS = 0 `1 when the way that mpPath found breaks the streak
+global MP_HOVER_BREAK_CELL = -1 `the cell that it was last worked out for, and from where
+global MP_HOVER_BREAK_FROM = -1
+global MP_HOVER_BREAKS = 0
+
+` THE BUBBLES AROUND A FISH (Chris, 2026-12-03). the right button, on a fish, sends the cursor there and opens bubbles
+` around it, rising up out of it, over a dark that covers the board, so that they stand out and no fish is clicked by
+` mistake. they are the bubbles of the upgrade screen (BubbledEffect), with the cards of the special moves in them, fanned
+` over the top half; and on the fish itself, a smaller one with a cross, that cancels. a move that is picked is primed,
+` for the drag that makes it, whatever move it is; its bubble flies to its row on the left, and the rest pop. one that is
+` not ready shows its clock and the moves that it has to wait. a click on the cross, anywhere on the dark, the right
+` button again, or a key, pops them all. (it was a double click for a while, with undo and redo under the fish, and the
+` ways of a move picked from smaller bubbles: none of those felt right.) the right button anywhere but on a fish is the
+` pause menu.
+global MP_MENU_FRAME = -1
+global MP_RAD_ON = 0 `1 while the bubbles are up
+global MP_RAD_MADE = 0
+global MP_RAD_FX = 0
+global MP_RAD_ROOM = 8
+global dim MP_RAD_SPR(8) `the rim of each
+global dim MP_RAD_SHADE(8) `the shadow under each
+global dim MP_RAD_BACK(8) `the deeper water inside it
+global dim MP_RAD_ICON(8) `the card of its move
+global dim MP_RAD_NUM(8) `the number of its clock, while its move is not ready
+global dim MP_RAD_CLOCK(8) `and the clock
+global MP_RAD_TAG_FX = 0
+global dim MP_RAD_TAG(8) `the tag under a move's bubble, with its name on it, as on the upgrade screen
+global dim MP_RAD_TAG_TEXT(8)
+global dim MP_RAD_TAG_W(8) `how big each tag is, from its name
+global dim MP_RAD_TAG_H(8)
+global MP_RAD_TAG_PAD = 4 `room on each side of the name
+global MP_RAD_TAG_TIP = 4 `how tall the point is
+global MP_RAD_TAG_HALF = 4 `and how wide, from its middle to each side, on the one under the mouse
+global MP_RAD_TAG_TEXT_H = 12 `how tall the names are, at most
+global dim MP_RAD_KIND(8)
+global dim MP_RAD_SLOT(8)
+global dim MP_RAD_SEED#(8) `a number of its own, so that no two wobble together
+global dim MP_RAD_X#(8) `where each goes
+global dim MP_RAD_Y#(8)
+global dim MP_RAD_SHOWN_X#(8) `and where it is now
+global dim MP_RAD_SHOWN_Y#(8)
+global dim MP_RAD_SHOWN#(8) `how far out it has come, from 0 to 1
+global dim MP_RAD_HOT#(8) `how swelled it is, by the mouse over it
+global MP_RAD_N = 0
+global MP_RAD_CELL = -1 `the fish that they are around
+global MP_RAD_CX# = 0.0
+global MP_RAD_CY# = 0.0
+global MP_RAD_FROM_X# = 0.0 `where they come out from
+global MP_RAD_FROM_Y# = 0.0
+global MP_RAD_AT_MS = 0
+global MP_RAD_MOVE = 1 `the kinds of bubble
+global MP_RAD_CANCEL = 2
+global MP_RAD_SIZE = 32 `(Chris, 2026-12-03: the same size as the ones of a box, which sit on the cells) how big the body of a bubble is across, in pixels of the world. 22 was much too small.
+global MP_RAD_CANCEL_SIZE# = .42 `and the one that cancels, against that
+global MP_RAD_BODY_FRAC# = .8 `how much of its sprite the body is: the rest is room for the rim to wobble. the upgrade screen's.
+global MP_RAD_GAP = 6 `the room between two bubbles, round the half circle
+global MP_RAD_REACH# = 40.0 `how far from the middle of the fish the moves are, at least
+global MP_RAD_RISE = 14 `how far under the fish they come up from
+global MP_RAD_STAGGER = 35 `how long after the one before each one comes out, in milliseconds
+global MP_RAD_OUT_TIME# = 240.0 `how long one takes to come out
+global MP_RAD_MATTE = 0 `the dark behind them
+global MP_RAD_MATTE_A# = 0.0
+global MP_RAD_MATTE_ALPHA = 170
+global dim MP_RAD_CROSS(2) `the two bars of the cross on the one that cancels
+global MP_RAD_FLY = -1 `the bubble that flies to its row, or -1
+global MP_RAD_FLY_MS = 0
+global MP_RAD_FLY_X# = 0.0
+global MP_RAD_FLY_Y# = 0.0
+global MP_RAD_FLY_TX# = 0.0
+global MP_RAD_FLY_TY# = 0.0
+global MP_RAD_FLY_TIME# = 320.0
+global MP_RAD_CANCEL_DROP = 38 `how far under the middle of the fish the one that cancels is: under it, not on it (Chris)
+global dim MP_RAD_SHAKE_MS(8) `when a bubble that is not ready was clicked, which shakes it
+global MP_RAD_SHAKE_TIME# = 420.0
+global MP_RAD_SHAKE_PX# = 4.0
+
+` THE HAND (Chris, 2026-12-03): the mouse pointer is his drawing of a hand, in three poses: pointing, clicking, and a fist
+` that holds what is being dragged. the pictures come from Assets/Fish/Textures/Cursor/hand.pdn by Tools/cursor_hand_gen.py.
+` it is a sprite of the game, over everything, so that the water of the screen ripples it like the rest; the system's own
+` pointer is hidden while it is up. mouseStep keeps it where the mouse is, in its pose. (it was the system's pointer, with
+` `set mouse cursor`, which never lags; Chris wanted it in the water.)
+` the textures are reserved the first time they are wanted, after every other: a texture reserved early shifts the ids of
+` the kinds of fish, which are their textures' ids.
+global TEX_HAND_POINT = 0
+global TEX_HAND_CLICK = 0
+global TEX_HAND_HOLD = 0
+global MP_HAND_MADE = 0
+global MP_HAND_READY = 0 `1 once setup_mouse has run, after the textures of the game
+global MP_HAND_FRAME = -1 `the frame that the hand was last put in its pose on
+global MP_HAND_POSE = -1 `0 pointing, 1 clicking, 2 holding, as it was last set
+global MP_HAND_HOT_X = 4 `the tip of the finger, in the pictures' pixels. cursor_hand_gen.py prints it.
+global MP_HAND_HOT_Y = 2
+global MP_HAND_DOWN_MS = 0 `when the button last went down
+global MP_HAND_CLICK_MS = 120 `how long the click shows, before a press that holds something becomes a fist
+global MP_HAND_SPRITE = 0
+global MP_HAND_PICTURE = 48 `how big the pictures are, in their own pixels. cursor_hand_gen.py makes them.
+global MP_HAND_SIZE = 15 `how big it is drawn, in pixels of the world. 24 was too big, and then 18 (Chris, 2026-12-03).
+global MP_HAND_WET# = 0.0 `how blue it is, from 0 to 1
+global MP_HAND_WET_R = 175 `the tint at its bluest
+global MP_HAND_WET_G = 210
+global MP_HAND_TINT_TOP# = 0.3 `how blue it is at the top of the screen
+global MP_HAND_TINT_BOTTOM# = 0.7 `and at the bottom
+global MP_HAND_LAST_X = 0 `where the mouse was on the last frame, for how fast it goes
+global MP_HAND_LAST_Y = 0
+global MP_HAND_VX# = 0.0 `how fast it has been going lately, across and down, in pixels a frame
+global MP_HAND_VY# = 0.0
+global MP_HAND_STRETCH# = 0.012 `how much the hand stretches, for every pixel a frame (Chris, 2026-12-03: subtle)
+global MP_HAND_STRETCH_MAX# = 0.12
+global MP_HAND_A# = 1.0 `how much of the hand shows
+global MP_HAND_PARTY_A# = 0.35 `while the fish dance at the end of a round (Chris, 2026-12-03)
+global MP_PARTY_FADE = 0 `1 while they do, so that the ring fades too
+global MP_HAND_ORDER = 400 `over everything, the menus too (210). not 500 or more: the depth that an order is drawn at is 1 - order / 500, and under 0 is not drawn
+
+` the columns beside the board: how far out from the board a click still counts as on the ladder or the stack, in cells
+global MP_SIDE_REACH = 3
+
+` the upgrade screen. see mpUpgradeStep.
+global MP_UP_MOUSE = -1
+global MP_UP_MADE = 0
+global MP_UP_SPRITE = 0
+global MP_UP_BORDER as infoBorder
+global MP_UP_TEXT = 0
+global MP_UP_HOT# = 0.0
+global MP_UP_SAID = 0 `which words the hint was given: 0 the keys', 1 the mouse's, 2 the mouse's with undo
+
+` NOT A QUEUE (Chris, 2026-12-03: "mouse movements should NOT be queued like keyboard/gamepad inputs"). a click replaces
+` whatever was waiting: the keys' moves that have not started, and the walk of the click before. it waits only for a step
+` that is already playing out, and then plans from where that left the cursor.
+global MP_PEND = 0 `1 while a click waits for the step that is playing out
+global MP_PEND_X = 0 `and where it goes
+global MP_PEND_Y = 0
+global MP_PEND_SLOT = -1 `a special move that goes off at the end of that walk, picked from the bubbles of a right drag
+global MP_PEND_DX = 0 `and which way
+global MP_PEND_DY = 0
+
+` THE RIGHT DRAG (Chris, 2026-12-03): the left button drags a swap, as it always did. the right button, dragged off of a
+` fish, says which way, and then the bubbles open, and the move that is picked from them goes that way at once, with no
+` priming: a vanish, or a shuffle, that needs no way, goes off on the fish. the fish leans with the drag as it does for
+` the left button, and springs back while the bubbles come out. a right click that is not a drag opens them as before.
+global MP_RDOWN = 0 `1 while the right button is held, after a press on a fish
+global MP_RDOWN_CELL = -1
+` THE RIGHT DRAG IS A MENU (Chris, 2026-12-03): the bubbles come out as the drag goes, one after another, all of them by
+` the time that it is as long as a swap, round the fish that it goes to, the way that it goes. the move is the bubble that
+` the button is let go on; let go anywhere else, it is nothing. dragged back to the fish, they go away again.
+global MP_RDRAG_START# = 0.25 `how far, in cells, before the first of them starts to come out
+global MP_RDRAG_FULL# = 1.0 `and by how far they are all out: the length of a swap. from there the way is held, so that the mouse can go out to one.
+global MP_RAD_DRAG = 0 `1 while the bubbles that are up are the right drag's, and come and go with it
+global MP_RAD_PROG# = 0.0 `how far out they have come, from 0 to 1
+global MP_RAD_LOCK = 0 `1 once they are all out, and the way is held
+global MP_RDRAG_WENT = 0 `1 once a right drag has brought any of them out, so that letting go is not a right click
+global MP_RAD_HOVER = -1 `the bubble under the mouse, or -1
+global dim MP_RAD_TDX(8) `which side of each bubble its tag is on: away from the fish (mpRadTag)
+global dim MP_RAD_TDY(8)
+global MP_RW_WX = 0 `the way of the right drag as it is now, worked out by mpRDragWay
+global MP_RW_WY = 0
+global MP_RW_DX = 0
+global MP_RW_DY = 0
+global MP_RAD_FAN_X# = 0.0 `the way that the bubbles fan out to, from the fish: the way of a right drag (Chris, 2026-12-03:
+global MP_RAD_FAN_Y# = 0.0 `"if I swipe left, I'd want to see them on the left side"). 0 and 0 is up, for a right click.
+global MP_RAD_UNIT = 50 `how far apart they are, along the line across the way: a bubble, room, and a tag above or under it no wider than this. the same every way (Chris, 2026-12-03)
+global MP_RAD_SIDE_TAG_W = 84 `how wide a tag beside its bubble can be: there is nothing beside it to run into
+global MP_RAD_AT = -1 `the fish that the bubbles spring out of, when it is not the one they are for: the end of a right drag
+global MP_RAD_WAY = 0 `1 while the bubbles that are up came from a drag, which way is MP_RAD_WDX and MP_RAD_WDY
+global MP_RAD_WDX = 0 `the way of the drag, straight, the longer of its two
+global MP_RAD_WDY = 0
+global MP_RAD_DDX = 0 `and slanted, for a "diagonal", when the drag went both ways far enough (or 0)
+global MP_RAD_DDY = 0
+
+` THE ROUND CURSOR (Chris, 2026-12-03: "I am curious if we swap out the cursor square for a similar slightly bigger circle,
+` even for key entry"). 1 draws the cursor with CursorRoundEffect.fx, a circle that touches the sides of its cell, a little
+` bigger than the ring under the mouse; 0 with CursorEffect.fx, the square. the space room's cursor shares the effect.
+global CURSOR_ROUND = 1
+
+` THE SCHOOLS ARE GONE AROUND (Chris, 2026-12-03). a step off of a fish onto another kind sends the school of its kind,
+` out in the background, away (THE CURSOR CALLS ON THE SCHOOLS, fish_headers_school). the way goes around the fish whose
+` schools would go, where it can, the bigger schools first. it is no dearer than a step onto a fish that pops.
+global MP_SCHOOL_COST = 40000 `a step that sends a school away: dearer than any way around it (it was 4000, which a way 5 steps longer lost to)
+global MP_SCHOOL_EACH = 1000 `and more for every fish of it, so that a bigger school is kept first
+global MP_SCHOOL_KINDS = 64
+global dim MP_SCHOOL_N(64) `how many fish of each kind are out in the background, that a step off of one would send away
+
+
+` THE MOUSE GOES ON: a "diagonal" or a "rotate" picked from the bubbles of a right drag takes its first step the way of the
+` drag, and is then held with no button while the mouse picks the corner, or walks the box; a click ends it. see
+` mpFollowStep in fish_routines_mouseplay.
+global MP_FOLLOW = 0 `1 while it is
+global MP_FOLLOW_SLOT = -1 `the slot of the move
+global MP_FOLLOW_WX = 0 `the way of the first step
+global MP_FOLLOW_WY = 0
+global MP_FOLLOW_CX = 0 `the cell that the first step goes to
+global MP_FOLLOW_CY = 0
+global MP_FOLLOW_MX = 0 `where the mouse was when the bubble was picked: it counts from there
+global MP_FOLLOW_MY = 0
+global MP_EAT_RIGHT = 0 `1 when a press of the right button has been used up already, this frame
+global MP_RAD_SHADOW_X = -2 `the shadow of each bubble, the way that the shadow of a text falls (Chris, 2026-12-03: instead of the dark over the board)
+global MP_RAD_SHADOW_Y = 2
+global MP_RAD_SHADOW_ALPHA = 150
+
+` THE WHEEL (Chris, 2026-12-04): a right drag's "diagonal" and "rotate" are not bubbles of its fan. a "diagonal" is an
+` arrow on each corner fish, which the mouse goes onto, or toward, in a narrow slice of the way to it (EIGHT WAYS); let
+` go there, it is the "diagonal" to it. a "rotate" is the wheel: a notch of it while the right button is held on a fish,
+` from the moment that it goes down, and the fan goes, and THE BOX is drawn from that fish to the fish that the mouse is
+` on, whichever way that is, lit all the way round, going round the way that the wheel went (MP_WHEEL_CW), with its fish
+` leaning the way that they will go; another notch the other way turns it the other way. the ring stays on the fish that
+` it started on, and another is on the far corner, where the cursor will be. let go, and THE ROTATE GOES AT ONCE, with
+` no walk to it; back on the fish that it started on, it is the fan again. the wheel's sign is behind that fish, dim,
+` and the hint of the special moves along the bottom says what the wheel does, while the undo and redo hints are put
+` away: the wheel is only an undo while no right button is held. see mpShapeStep in fish_routines_mouseplay.
+global MP_SHAPE_DSLOT = -1 `the slot of the "diagonal", or -1
+global MP_SHAPE_RSLOT = -1 `and of the "rotate"
+global MP_ROT_LABEL = 0 `1 while the wheel's sign is up, behind the fish that the drag started on
+global MP_ROT_LABEL_X# = 0.0
+global MP_ROT_LABEL_Y# = 0.0
+global MP_ROT_LABEL_BACK# = 3.0 `how far behind the edge of that fish its near edge is, in pixels
+global MP_ROT_LABEL_ALPHA = 235 `how bright it is: on a tag like the bubbles' names, with no point, so it is not a button
+global MP_ROT_LABEL_TEXT = 0
+global MP_ROT_LABEL_TAG = 0 `the tag under its words
+global MP_ROT_HINT = 0 `what the hint of the special moves says now: 0 them, 1 the wheel turns a box, 2 and 3 turn it the other way
+global MP_GHOST_FX = 0 `the ring where the cursor will be, on the far corner of the box
+global MP_GHOST_SPRITE = 0
+global MP_SQ_SPIN_PUSH# = 4.5 `how far the fish of the box lean the way that they will go, in pixels
+global MP_SQ_SWAY# = 2.0 `and how far they sway about that, at the edge of their cells
+global MP_SQ_SWAY_SPEED# = 7.0 `how fast, in radians a second
+global MP_SQ_SWAY_PHASE# = .9 `and how far behind each fish is the one before it, round the box
+global MP_WHEEL_ROLL_MS = 450 `how long the picture of the wheel shows each way that it rolls
+global MP_WHEEL_ICON_CELL = 20 `the picture that the wheel's icon is now
+global MP_BOX_LEFT = 0 `1 once the mouse has been off the fish that the box started on, after which back on it is the fan
+global MP_TELE_ROT = 0 `THE ROTATE GOES AT ONCE: 1 when process_input is to turn a box, as below
+global MP_TELE_SLOT = 0
+global MP_TELE_FX = 0 `the fish that it starts on,
+global MP_TELE_FY = 0
+global MP_TELE_CX = 0 `its far corner, where the cursor is left,
+global MP_TELE_CY = 0
+global MP_TELE_CW = 1 `and 1 clockwise, -1 the other way
+global MP_WHEEL_ROT = 0 `a notch of the wheel while the right button is held: 1 clockwise, -1 the other way, 0 none
+global MP_WHEEL_CW = 1 `which way a notch toward the player turns a box: 1 clockwise
+global MP_BOX_EASE_ON = 0 `1 once the lit box has a place to ease from
+global MP_BOX_L# = 0.0 `where it is drawn, easing toward where it is
+global MP_BOX_R# = 0.0
+global MP_BOX_T# = 0.0
+global MP_BOX_B# = 0.0
+global MP_BOX_EASE# = .35 `how much of the way it goes on each frame
+global MP_DIAG_NEAR# = .6 `EIGHT WAYS: how far out the mouse must be, in cells, for a drag to a corner to count,
+global MP_DIAG_FAR# = 1.9 `and no further than this, where the fan is
+global MP_DIAG_SLICE# = .5 `and how near to slanted: across over out, and out over across, no less than this (about 18 degrees either side)
+global MP_SHAPE_SPIN_DIR = 1 `the way that the box spins: 1 clockwise, -1 the other way
+global MP_PEND_SHAPE_SPIN = 0 `and for the move that goes on the end of the walk: the walk goes across first, if it must, to spin that way (0: as it walks)
+global MP_RAD_GONE# = 0.0 `how far the fan has gone, while a box is drawn, from 0 to 1
+global MP_BOX_EDGE# = .5 `the lit edge of a box is this far out from the middles of its outside fish, in cells
+global MP_BOX_WIDE# = 5.0 `how wide its glow is, in pixels, from the edge out to either side
+global MP_BOX_DASH# = 22.0 `about how far apart its brighter dashes are, in pixels
+global MP_SQ_FAN_SHRINK# = .3 `the fish under a right drag's bubbles are this much smaller, to make room
+global MP_SHAPE_ON = 0 `1 while a box is being drawn
+global MP_SHAPE_A = 0 `how many cells out along the way the box goes
+global MP_SHAPE_B = 0 `and how many across, + down or right, - up or left
+global MP_SHAPE_MADE = 0
+global dim MP_SHAPE_BAR(4) `the edges of the box
+global MP_SHAPE_HIT# = .4 `how near to the middle of a marker's cell the mouse must go, in cells
+global MP_SHAPE_SCALE# = 1.0 `how big their bubbles are, against the fan's: the same (Chris, 2026-12-03)
+global MP_PEND_SHAPE_A = 0 `a box that a move goes on the end of the walk with: how far out (0 for none)
+global MP_PEND_SHAPE_B = 0 `and across
+global MP_SHAPE_PING_MS = 1700 `how often
+global MP_SHAPE_MARK_D# = 16.0 `how big a marker is across
+global MP_SHAPE_SPIN_FX = 0 `THE BOX's light, all the way round its edge (MouseSpinEffect)
+global MP_SHAPE_SPIN = 0 `its sprite, over the whole screen
+global MP_SPIN_SPEED# = 40.0 `how fast its dashes go round, in pixels a second
+global MP_DIAG_SIDE = 0 `the corner arrow that the mouse is on: -1 or 1 across, or 0
+global MP_ARW_ROOM = 24 `THE ARROWS: how many there can be
+global MP_ARW_N = 0 `how many there are, this frame
+global MP_ARW_HOT = -1 `the one that the mouse is on
+global MP_ARW_DIAG = 1 `the kinds: to a corner,
+global MP_ARW_ROTATE = 2 `straight on past the fish, to start a box,
+global MP_ARW_ON = 3 `further on, along the way,
+global MP_ARW_TURN = 4 `to turn, from a cell that the box has gone out to,
+global MP_ARW_WIDER = 5 `and further across, once it has
+global dim MP_ARW_KIND(24)
+global dim MP_ARW_CX(24) `the cell that it is on
+global dim MP_ARW_CY(24)
+global dim MP_ARW_DX(24) `the way that it points
+global dim MP_ARW_DY(24)
+global dim MP_ARW_A(24) `what it is for: how far out the box goes,
+global dim MP_ARW_B(24) `and how far across
+global dim MP_ARW_BACK(24) `its sprites: the dark spot,
+global dim MP_ARW_PING(24) `the ring that ripples out of it,
+global dim MP_ARW_BAR(48) `and the two strokes of its head
+global dim MP_ARW_SHAFT(24) `and its shaft
+global MP_ARW_TAG = 0 `the name of the corner that the mouse is on
+global MP_ARW_TAG_TEXT = 0
+global dim MP_ARW_X#(24) `where it is drawn: past the middle of its fish, the way that it points (Chris, 2026-12-03: "a bit beyond their fish")
+global dim MP_ARW_Y#(24)
+global MP_ARW_OUT# = .5 `how far past, in cells
+global MP_SHAPE_LABEL_ON = 0 `1 while the name of the move that letting go would do is up beside the box or a corner
+` THE SQUASH: the fish that an arrow is on squashes a little, back from it, to make room (Chris, 2026-12-03)
+global dim MP_SQ#(400) `how squashed each cell's fish is, from 0 to 1. it eases toward MP_SQ_T.
+global dim MP_SQ_T#(400) `how squashed it should be, this frame
+global dim MP_SQ_X#(400) `the way that it is pushed, away from its arrow
+global dim MP_SQ_Y#(400)
+global MP_SQ_ANY = 0 `1 while any fish is squashed at all
+global dim MP_SQ_S#(400) `how much smaller it gets, all the way squashed (Chris, 2026-12-03: less than at first)
+global MOUSE_LIT_SLOT = -1 `the move whose row on the left lights up: the bubble, the corner or the box that the mouse is on. see moveHoldWant in fish_routines_ability.
+` how much each kind of arrow's fish is pushed back (in pixels) and made smaller. a corner's fish goes toward the fish
+` that the drag started on; the one that it goes to is leaning in to swap already, and hardly moves.
+global MP_SQ_DIAG_PUSH# = 6.0
+global MP_SQ_DIAG_SHRINK# = .08
+global MP_SQ_ON_PUSH# = 1.0
+global MP_SQ_ON_SHRINK# = .06
+global MP_SQ_TURN_PUSH# = 3.0
+global MP_SQ_TURN_SHRINK# = .1
+global MP_RAD_DRAG_REACH# = 48.0 `how far out the fan of a right drag is: further along the way than the click's, so that it is nearer to straight on (Chris, 2026-12-03)
+global MP_RAD_DRAG_UNIT = 44 `and how far apart its bubbles are, across: closer, and still room for a tag above or under each
+global MP_SHAPE_FAN_GONE = 0 `1 while a turned box has put the fan away; it comes back when the box is not turned
+global MP_SHAPE_D1X = 0 `the way that a box of a "rotate" goes out first: across the drag, from the fish that it started on (Chris, 2026-12-03)
+global MP_SHAPE_D1Y = 0
+global MP_SQ_DIAG_HOT_PUSH# = 6.0 `a corner's fish, while the mouse is on its arrow, leans further toward the fish that the drag started on
+global MP_SHAPE_DRAW_BOX = 0 `1 draws an outline round the box too; Chris wanted only the comet (2026-12-03)

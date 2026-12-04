@@ -1168,8 +1168,20 @@ public class Game1 : Microsoft.Xna.Framework.Game
         var io = ImGui.GetIO();
         if (io.WantCaptureKeyboard)
             keyState = default;
+        // over an ImGui window, the computer's pointer shows, so that the window can be used, and the program's own pointer
+        // sprite does not. away from it, the pointer is what the program asked for.
+        IsMouseVisible = io.WantCaptureMouse || GameSystem.pointerWanted;
+        RenderSystem.pointerOverDebug = io.WantCaptureMouse;
         if (io.WantCaptureMouse)
-            mouseState = default;
+        {
+            // no buttons, but the mouse stays where it was, and so does its wheel. a blank state put the wheel at 0,
+            // which the game read as the wheel turned all the way back from where it was (an undo, in the fish game,
+            // where the wheel is undo and redo), and all the way forward again when ImGui let go of it.
+            var held = InputSystem.mouseState;
+            mouseState = new Microsoft.Xna.Framework.Input.MouseState(held.X, held.Y, held.ScrollWheelValue,
+                Microsoft.Xna.Framework.Input.ButtonState.Released, Microsoft.Xna.Framework.Input.ButtonState.Released, Microsoft.Xna.Framework.Input.ButtonState.Released,
+                Microsoft.Xna.Framework.Input.ButtonState.Released, Microsoft.Xna.Framework.Input.ButtonState.Released, held.HorizontalScrollWheelValue);
+        }
 #endif
 
         InputSystem.ApplyNewMouse(ref mouseState, ref keyState);

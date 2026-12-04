@@ -613,6 +613,7 @@ public partial class FadeMonoGameCommands
     [FadeBasicCommand("show mouse")]
     public static void ShowMouse()
     {
+        GameSystem.pointerWanted = true;
         if (GameSystem.game != null) GameSystem.game.IsMouseVisible = true;
     }
 
@@ -628,7 +629,68 @@ public partial class FadeMonoGameCommands
     [FadeBasicCommand("hide mouse")]
     public static void HideMouse()
     {
+        GameSystem.pointerWanted = false;
         if (GameSystem.game != null) GameSystem.game.IsMouseVisible = false;
+    }
+
+    // the pointers made from textures, one for each texture and hot spot, so that changing back and forth between them
+    // does not make a new one every time
+    private static readonly System.Collections.Generic.Dictionary<(int, int, int), MouseCursor> _cursors = new();
+
+    /// <summary>
+    /// <para>Makes the computer's mouse pointer a picture: the texture, whole, at its own size, in the pixels of the
+    /// screen. The hot spot is the pixel of it that points, from its top left corner.</para>
+    /// <para>The pointer is the system's own, so it moves as soon as the mouse does, with no frame of lag.</para>
+    /// </summary>
+    /// <remarks>
+    /// The texture has to have loaded already. Changing between pictures that have been used before is cheap.
+    /// In a browser, this does nothing.
+    /// </remarks>
+    /// <param name="textureId">The ID of the texture.</param>
+    /// <param name="hotX">The pixel of the picture that points, across.</param>
+    /// <param name="hotY">And down.</param>
+    /// <seealso cref="ResetMouseCursor">reset mouse cursor</seealso>
+    /// <seealso cref="ShowMouse">show mouse</seealso>
+    [FadeBasicCommand("set mouse cursor")]
+    public static void SetMouseCursor(int textureId, int hotX, int hotY)
+    {
+#if !BROWSER
+        TextureSystem.GetTextureIndex(textureId, out _, out var tex);
+        var t = tex.texture;
+        if (t == null) return;
+        var key = (textureId, hotX, hotY);
+        try
+        {
+            if (!_cursors.TryGetValue(key, out var cursor))
+            {
+                cursor = MouseCursor.FromTexture2D(t, hotX, hotY);
+                _cursors[key] = cursor;
+            }
+            Mouse.SetCursor(cursor);
+        }
+        catch (Exception)
+        {
+            // a platform that can not make a pointer of a picture keeps the one it has
+        }
+#endif
+    }
+
+    /// <summary>
+    /// <para>Puts the computer's own arrow back as the mouse pointer.</para>
+    /// </summary>
+    /// <seealso cref="SetMouseCursor">set mouse cursor</seealso>
+    [FadeBasicCommand("reset mouse cursor")]
+    public static void ResetMouseCursor()
+    {
+#if !BROWSER
+        try
+        {
+            Mouse.SetCursor(MouseCursor.Arrow);
+        }
+        catch (Exception)
+        {
+        }
+#endif
     }
 
     /// <summary>

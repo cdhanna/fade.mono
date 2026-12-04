@@ -1,0 +1,152 @@
+` THE SUNBEAM (fish_headers_sunbeam): a beam of sunlight on a fish that can be swapped into a group, after the board has
+` been left alone for a moment.
+
+global TSN_INPUT = 0 `a key, as far as the sunbeam can tell
+
+
+` the fish that the light picks makes a group by moving one cell, and it is the one nearest the cursor. a board with no
+` such swap gets none.
+test sunbeam_finds_the_nearest_fish_that_makes_a_group from fishBoard
+    tsnNone = sunbeamFind()
+    assert tsnNone = -1, "the test board has no swap that makes a group"
+
+    ` a pair of 6s on row 2, and a 6 under the cell beside them: it goes up, and makes three
+    testPut(2, 2, 6)
+    testPut(3, 2, 6)
+    testPut(4, 3, 6)
+    ` and far off, a pair of 7s on the bottom row, and a 7 over the cell beside them: it goes down
+    testPut(7, 8, 7)
+    testPut(8, 8, 7)
+    testPut(6, 7, 7)
+
+    testCursor(0, 0)
+    tsnFound = sunbeamFind()
+    assert tsnFound = testIndex(4, 3), "from the top left corner, the 6 that goes up"
+    testCursor(8, 8)
+    tsnFound = sunbeamFind()
+    assert tsnFound = testIndex(6, 7), "from the bottom right corner, the 7 that goes down"
+
+    ` the light does not move anything
+    tsnKind = CELLS(testIndex(4, 3)).value
+    assert tsnKind = 6, "the fish are where they were"
+    tsnKind = CELLS(testIndex(4, 2)).value
+    assert tsnKind <> 6, "and the cell that it would go to is not a 6"
+
+    ` "think bigger" needs four, so the same board has nothing
+    CARDS(ABILITY_INDEX_THINK_BIGGER).obtained = 1
+    tsnFound = sunbeamFind()
+    assert tsnFound = -1, "with think bigger, three is not a group"
+    CARDS(ABILITY_INDEX_THINK_BIGGER).obtained = 0
+    end
+endtest
+
+
+` it comes once the board has been left alone for SUN_IDLE_MS, and any key sends it away
+test sunbeam_comes_after_a_still_moment_and_goes_on_a_key from fishBoard
+    mock new any input
+    endmock TSN_INPUT
+    TSN_INPUT = 0
+    OPTION_SUNBEAM = 1
+    testPut(2, 2, 6)
+    testPut(3, 2, 6)
+    testPut(4, 3, 6)
+    testCursor(0, 0)
+
+    ` not straight away
+    runto _loop
+    runto _loop
+    assert SUN_CELL = -1, "no light the moment the board settles"
+
+    tsnF = 0
+    tsnFull = 0
+    while tsnFull = 0 and tsnF < 2000
+        runto _loop
+        tsnF = tsnF + 1
+        if SUN_SHOWN# >= 1 then tsnFull = 1
+    endwhile
+    assert tsnFull = 1, "the light comes in, after a while"
+    assert SUN_CELL = testIndex(4, 3), "on the fish that makes a group"
+    tsnWait = SUN_CALM_FROM + SUN_IDLE_MS
+    tsnLate = 0
+    if game ms() >= tsnWait then tsnLate = 1
+    assert tsnLate = 1, "and not before the board had been left alone for long enough"
+
+    ` a key, and it goes
+    TSN_INPUT = 1
+    runto _loop
+    TSN_INPUT = 0
+    tsnF = 0
+    while SUN_SHOWN# > 0 and tsnF < 200
+        runto _loop
+        tsnF = tsnF + 1
+    endwhile
+    tsnGone = 0
+    if SUN_SHOWN# <= 0 then tsnGone = 1
+    assert tsnGone = 1, "a key sends it away"
+    assert SUN_CELL = -1, "and it forgets the fish"
+    OPTION_SUNBEAM = 0
+    end
+endtest
+
+
+` no light with the option off, and none at night, when nothing pops
+test sunbeam_stays_away_when_turned_off_and_at_night from fishBoard
+    mock new any input
+    endmock TSN_INPUT
+    TSN_INPUT = 0
+    testPut(2, 2, 6)
+    testPut(3, 2, 6)
+    testPut(4, 3, 6)
+
+    for tsnCase = 0 to 1
+        OPTION_SUNBEAM = 0
+        TIDE_NIGHT = 0
+        if tsnCase = 0 then OPTION_SUNBEAM = 0
+        if tsnCase = 1
+            OPTION_SUNBEAM = 1
+            TIDE_NIGHT = 1
+        endif
+        runto _loop
+        tsnStart = game ms()
+        tsnEver = 0
+        tsnF = 0
+        while game ms() - tsnStart < SUN_IDLE_MS + 1500 and tsnF < 2000
+            runto _loop
+            tsnF = tsnF + 1
+            if SUN_SHOWN# > 0 then tsnEver = 1
+        endwhile
+        assert tsnEver = 0, "no light"
+    next
+    TIDE_NIGHT = 0
+    OPTION_SUNBEAM = 0
+    end
+endtest
+
+
+` the "jellies" card says how many new fish are jellyfish. on the upgrade screen, that is with the copy on offer; and
+` everywhere else, with the copies that are owned.
+test jellies_card_says_the_chance_of_the_copy_on_offer from fishBoard
+    tsnOne$ = loc$("ability.jellies.desc", "percent", JELLY_SPAWN_CHANCE)
+    tsnTwo$ = loc$("ability.jellies.desc", "percent", JELLY_SPAWN_CHANCE + JELLY_SPAWN_STEP)
+    tsnThree$ = loc$("ability.jellies.desc", "percent", JELLY_SPAWN_CHANCE + JELLY_SPAWN_STEP * 2)
+
+    tsnSays$ = upgradeCardDesc(ABILITY_INDEX_JELLIES)
+    assert tsnSays$ = tsnOne$, "the first copy on offer says the first chance"
+    tsnSays$ = CARDS(ABILITY_INDEX_JELLIES).desc$
+    assert tsnSays$ = tsnOne$, "and so does the card, before any is owned"
+
+    grantPassive(ABILITY_INDEX_JELLIES)
+    tsnSays$ = upgradeCardDesc(ABILITY_INDEX_JELLIES)
+    assert tsnSays$ = tsnTwo$, "with one owned, the copy on offer says the second"
+    tsnSays$ = CARDS(ABILITY_INDEX_JELLIES).desc$
+    assert tsnSays$ = tsnOne$, "and the one that is owned still says the first"
+
+    grantPassive(ABILITY_INDEX_JELLIES)
+    grantPassive(ABILITY_INDEX_JELLIES)
+    tsnSays$ = CARDS(ABILITY_INDEX_JELLIES).desc$
+    assert tsnSays$ = tsnThree$, "with all three owned, the third"
+    tsnSays$ = upgradeCardDesc(ABILITY_INDEX_JELLIES)
+    assert tsnSays$ = tsnThree$, "and never more than that"
+    end
+endtest
+

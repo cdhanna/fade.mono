@@ -571,7 +571,12 @@ setup_selection:
     ` the outline is the color of the game's background, rgb(32, 40, 64), three and a half times as bright.
     global CURSOR_FX_ID
     reserve effect id(CURSOR_FX_ID)
-    effect CURSOR_FX_ID, "Fish/Shaders/CursorEffect"
+    ` round or square: see THE ROUND CURSOR in fish_headers_mouseplay
+    if CURSOR_ROUND
+        effect CURSOR_FX_ID, "Fish/Shaders/CursorRoundEffect"
+    else
+        effect CURSOR_FX_ID, "Fish/Shaders/CursorEffect"
+    endif
     set sprite effect SELECTION_SPRITE, CURSOR_FX_ID
     color sprite SELECTION_SPRITE, rgb(10, 14, 30, 90) `the fill is faint, so that the background shows through it
     set sprite all texcoord1 SELECTION_SPRITE, 112 / 255.0, 140 / 255.0, 224 / 255.0, 1
@@ -612,6 +617,7 @@ return
 
 time# = 0
 update_frame:
+    mpHandStep() `the hand's pose, in the loops that have no mouse of their own (the trips to and from space). once a frame.
     ` the banner of a demo blinks, and a press stops it, even in the middle of a run of pops. see THE DEMO in fish_headers_demo.
     if DEMO_MODE
         demoTick()
@@ -704,6 +710,9 @@ return
 
 ` tell the fish effect how to draw every fish on the board. see FishEffect.fx for what the numbers mean.
 frame_fish_fx:
+
+    ` the fish that the mouse holds, and the one that leans toward it. see THE GRAB in fish_headers_mouseplay.
+    if MP_GRAB_CELL >= 0 then mpGrabStep()
 
     ` work out where every shockwave has got to on this frame, and which ones there are, so that
     ` the fish do not each have to
@@ -1021,6 +1030,23 @@ frame_fish_fx:
         ` the fish goes to its place in the QR code, and gets smaller. see TUNA in fish_headers.
         tunaPushX# = TUNA_CELL_DX(i) * TUNA_EASED#
         tunaPushY# = TUNA_CELL_DY(i) * TUNA_EASED#
+        ` and the fish that the mouse holds is pulled along, and swells, and the one that it would swap with leans in.
+        ` see THE GRAB in fish_headers_mouseplay.
+        if i = MP_GRAB_CELL
+            tunaPushX# = tunaPushX# + MP_SPR_X#(2)
+            tunaPushY# = tunaPushY# + MP_SPR_X#(3)
+        endif
+        if i = MP_LEAN_CELL
+            tunaPushX# = tunaPushX# + MP_SPR_X#(5)
+            tunaPushY# = tunaPushY# + MP_SPR_X#(6)
+        endif
+        ` and one that an arrow of a right drag is on squashes back from it. see THE SQUASH in fish_headers_mouseplay.
+        if MP_SQ_ANY
+            if MP_SQ#(i) > 0
+                tunaPushX# = tunaPushX# + MP_SQ_X#(i) * MP_SQ#(i)
+                tunaPushY# = tunaPushY# + MP_SQ_Y#(i) * MP_SQ#(i)
+            endif
+        endif
 
         ` at night the fish glow, but not a dead one, and not a bottle or anything of a quest's. the
         ` effect takes -1 for a fish that does not. see THE NIGHT DIVE in fish_headers_tide.
@@ -1095,6 +1121,10 @@ frame_fish_fx:
             lift# = lift# - squidShrink * .001
         endif
 
+        if i = MP_GRAB_CELL then lift# = lift# + MP_SPR_X#(4) `the fish that the mouse holds swells. see THE GRAB.
+        if MP_SQ_ANY
+            if MP_SQ#(i) > 0 then lift# = lift# - MP_SQ#(i) * MP_SQ_S#(i)
+        endif
         set sprite all texcoord2 c.spriteId, pushX# * fishSize# + tunaPushX#, pushY# * fishSize# + tunaPushY#, lift# + TUNA_SHRINK#, nightGlow#
     next
 
@@ -2453,9 +2483,15 @@ handle_combos:
     ` the pops of the little boards of the very first game bring the pieces of the game in, and the next
     ` board. see THE FIRST DIVE, in fish_routines_intro. only the pop that a move makes counts, and not
     ` the ones that follow from it.
+    ` the streak board counts every pop: its new fish make no group of their own, so every pop there is a swap's, and a
+    ` quick player swaps the next one in while the last one is still falling, before the board has settled. a pop
+    ` missed there brings in the wrong new fish, and nothing can pop again (Chris, 2026-12-03: a soft lock).
     if TUTORIAL_BOARD
         if totalComboCount > 0
-            if SEABED_COMBO = 0
+            tutorialPopCounts = 0
+            if SEABED_COMBO = 0 then tutorialPopCounts = 1
+            if TUTORIAL_STAGE = TUTORIAL_STAGE_STREAK then tutorialPopCounts = 1
+            if tutorialPopCounts
                 gosub tutorial_pop
             endif
         endif
