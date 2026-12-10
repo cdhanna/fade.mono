@@ -24,7 +24,13 @@ namespace Fade.MonoGame.Core;
 /// </summary>
 public static class GraphicsBackend
 {
-#if BROWSER
+#if WEB2
+    /// <summary>"webgl2" — a Web2 build (MonoGame's WebGL2 platform) bakes and ships only its own variant.</summary>
+    public static string Suffix { get; } = "webgl2";
+
+    /// <summary>Human-readable name: "WebGL2".</summary>
+    public static string Name { get; } = "WebGL2";
+#elif BROWSER
     /// <summary>"ogl" — a Web/KNI build bakes and ships only the ogl variant.</summary>
     public static string Suffix { get; } = "ogl";
 

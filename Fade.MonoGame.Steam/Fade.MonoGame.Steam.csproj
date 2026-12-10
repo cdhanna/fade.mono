@@ -34,7 +34,7 @@
              when it is built as a reference. This project is not agnostic: which Facepunch
              assembly and which native library it brings depends on the platform it is FOR.
              Without this line a macOS publish from Windows ships the Windows interop layer. -->
-        <RuntimeIdentifiers>win-x64;osx-arm64;osx-x64;linux-x64</RuntimeIdentifiers>
+        <RuntimeIdentifiers Condition="'$(FadeMonoGamePlatform)' != 'Web2'">win-x64;osx-arm64;osx-x64;linux-x64</RuntimeIdentifiers>
 
         <!-- The RID picks the references. It must not also stamp the assembly with a CPU,
              which it does by default. The Fade build tasks LOAD this assembly to read its
@@ -49,7 +49,24 @@
         <_SteamNativeDir>$(FacepunchDir)\UnityPlugin\redistributable_bin</_SteamNativeDir>
     </PropertyGroup>
 
-    <Target Name="CheckFacepunchSteamworks" BeforeTargets="BeforeBuild">
+    <!-- THE WEB2 BUILD HAS NO STEAM. Only Web2/FadeSteamCommands.Web2.cs is compiled: every
+         command, answering as it does when Steam is not running, so that a game's program that
+         calls them still compiles. No Facepunch, no SteamSystem, no native library, and no
+         engine reference, which nothing in the stubs needs. The project is RID-agnostic there
+         too (RuntimeIdentifiers above), since there is no native library to pick. -->
+    <PropertyGroup Condition="'$(FadeMonoGamePlatform)' == 'Web2'">
+        <DefineConstants>$(DefineConstants);BROWSER;WEB2</DefineConstants>
+        <_SteamWeb2>true</_SteamWeb2>
+    </PropertyGroup>
+    <ItemGroup Condition="'$(_SteamWeb2)' == 'true'">
+        <Compile Remove="**\*.cs" />
+        <Compile Include="Web2\FadeSteamCommands.Web2.cs" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(_SteamWeb2)' != 'true'">
+        <Compile Remove="Web2\**" />
+    </ItemGroup>
+
+    <Target Name="CheckFacepunchSteamworks" BeforeTargets="BeforeBuild" Condition="'$(_SteamWeb2)' != 'true'">
         <Error Condition="!Exists('$(FacepunchDir)\Facepunch.Steamworks\Facepunch.Steamworks.Posix.csproj')"
                Text="Facepunch.Steamworks is missing from $(FacepunchDir). It is not in git. Run build\fetch-steamworks.ps1 (or ./build/fetch-steamworks.sh) and build again." />
     </Target>
@@ -59,7 +76,7 @@
         <PackageReference Include="FadeBasic.Lang.CommandSourceGenerator" Version="$(FadeVersion)" />
     </ItemGroup>
 
-    <ItemGroup>
+    <ItemGroup Condition="'$(_SteamWeb2)' != 'true'">
         <!-- For IFadeHostSystem. -->
         <ProjectReference Include="..\Fade.MonoGame.Contracts\Fade.MonoGame.Contracts.csproj" />
         <!-- For TextureSystem, which is where the icon of an achievement becomes a texture. -->
@@ -69,7 +86,7 @@
     <!-- The engine's types mention MonoGame's, so the compiler has to be able to see them.
          COMPILE-ONLY, for the reason that Fade.MonoGame.Lib.csproj gives at length: the game
          owns the MonoGame that ships, and which backend it is. -->
-    <ItemGroup>
+    <ItemGroup Condition="'$(_SteamWeb2)' != 'true'">
         <PackageReference Include="MonoGame.Framework.DesktopGL" Version="$(MonogameVersion)"
                           PrivateAssets="all" IncludeAssets="compile" />
     </ItemGroup>
@@ -93,11 +110,17 @@
          The Win64 project copies its own steam_api64.dll to the output. The Posix one
          brings no native library, so the two below are copied from the same checkout,
          which keeps them the version that this interop layer was generated for. -->
+    <PropertyGroup Condition="'$(_SteamWeb2)' == 'true'">
+        <_TargetsWindows>false</_TargetsWindows>
+        <_TargetsOSX>false</_TargetsOSX>
+        <_TargetsLinux>false</_TargetsLinux>
+    </PropertyGroup>
+
     <ItemGroup Condition="'$(_TargetsWindows)' == 'true'">
         <ProjectReference Include="$(FacepunchDir)\Facepunch.Steamworks\Facepunch.Steamworks.Win64.csproj" />
     </ItemGroup>
 
-    <ItemGroup Condition="'$(_TargetsWindows)' != 'true'">
+    <ItemGroup Condition="'$(_TargetsWindows)' != 'true' AND '$(_SteamWeb2)' != 'true'">
         <ProjectReference Include="$(FacepunchDir)\Facepunch.Steamworks\Facepunch.Steamworks.Posix.csproj" />
     </ItemGroup>
 

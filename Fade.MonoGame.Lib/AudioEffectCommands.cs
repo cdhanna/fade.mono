@@ -21,7 +21,7 @@ public partial class FadeMonoGameCommands
     [FadeBasicCommand("sfx backend$")]
     public static string SfxBackend()
     {
-#if BROWSER
+#if KNI
         return "Browser";
 #else
         return SoLoudAudio.BackendName;
@@ -33,7 +33,7 @@ public partial class FadeMonoGameCommands
     [FadeBasicCommand("sfx effects on")]
     public static int SfxEffectsOn()
     {
-#if BROWSER
+#if KNI
         return 0;
 #else
         return SoLoudAudio.On ? 1 : 0;
@@ -61,7 +61,7 @@ public partial class FadeMonoGameCommands
     [FadeBasicCommand("set sfx group muffle")]
     public static void SetSfxGroupMuffle(int groupId, float hz, float resonance = .8f, float seconds = 0)
     {
-#if !BROWSER
+#if !KNI
         SoLoudAudio.SetGroupFilter(groupId, SoLoudAudio.SLOT_MUFFLE, SoLoudAudio.MUFFLE_FREQ, System.Math.Clamp(hz, 20, 22000), seconds);
         SoLoudAudio.SetGroupFilter(groupId, SoLoudAudio.SLOT_MUFFLE, SoLoudAudio.MUFFLE_RESONANCE, System.Math.Clamp(resonance, .1f, 20), seconds);
 #endif
@@ -86,7 +86,7 @@ public partial class FadeMonoGameCommands
     [FadeBasicCommand("set sfx group reverb")]
     public static void SetSfxGroupReverb(int groupId, float wet, float room, float damp, float width = 1, float seconds = 0)
     {
-#if !BROWSER
+#if !KNI
         SoLoudAudio.SetGroupFilter(groupId, SoLoudAudio.SLOT_REVERB, SoLoudAudio.WET, System.Math.Clamp(wet, 0, 1), seconds);
         SoLoudAudio.SetGroupFilter(groupId, SoLoudAudio.SLOT_REVERB, SoLoudAudio.REVERB_ROOM, System.Math.Clamp(room, 0, 1), seconds);
         SoLoudAudio.SetGroupFilter(groupId, SoLoudAudio.SLOT_REVERB, SoLoudAudio.REVERB_DAMP, System.Math.Clamp(damp, 0, 1), seconds);
@@ -110,7 +110,7 @@ public partial class FadeMonoGameCommands
     [FadeBasicCommand("set sfx group echo")]
     public static void SetSfxGroupEcho(int groupId, float wet, float delay, float decay, float dull = .5f, float seconds = 0)
     {
-#if !BROWSER
+#if !KNI
         SoLoudAudio.SetGroupEchoDelay(groupId, delay);
         SoLoudAudio.SetGroupFilter(groupId, SoLoudAudio.SLOT_ECHO, SoLoudAudio.WET, System.Math.Clamp(wet, 0, 1), seconds);
         SoLoudAudio.SetGroupFilter(groupId, SoLoudAudio.SLOT_ECHO, SoLoudAudio.ECHO_DECAY, System.Math.Clamp(decay, 0, .98f), seconds);
@@ -129,7 +129,7 @@ public partial class FadeMonoGameCommands
     [FadeBasicCommand("set sfx group wobble")]
     public static void SetSfxGroupWobble(int groupId, float wet, float depth, float hz, float seconds = 0)
     {
-#if !BROWSER
+#if !KNI
         SoLoudAudio.SetGroupFilter(groupId, SoLoudAudio.SLOT_WOBBLE, SoLoudAudio.WET, System.Math.Clamp(wet, 0, 1), seconds);
         SoLoudAudio.SetGroupFilter(groupId, SoLoudAudio.SLOT_WOBBLE, SoLoudAudio.WOBBLE_DELAY, System.Math.Clamp(depth, .0005f, .05f), seconds);
         SoLoudAudio.SetGroupFilter(groupId, SoLoudAudio.SLOT_WOBBLE, SoLoudAudio.WOBBLE_FREQ, System.Math.Clamp(hz, .01f, 20), seconds);
@@ -147,7 +147,7 @@ public partial class FadeMonoGameCommands
     [FadeBasicCommand("set sfx group grit")]
     public static void SetSfxGroupGrit(int groupId, float wet, float rate, float bits, float seconds = 0)
     {
-#if !BROWSER
+#if !KNI
         SoLoudAudio.SetGroupFilter(groupId, SoLoudAudio.SLOT_GRIT, SoLoudAudio.WET, System.Math.Clamp(wet, 0, 1), seconds);
         SoLoudAudio.SetGroupFilter(groupId, SoLoudAudio.SLOT_GRIT, SoLoudAudio.GRIT_RATE, System.Math.Clamp(rate, 100, 48000), seconds);
         SoLoudAudio.SetGroupFilter(groupId, SoLoudAudio.SLOT_GRIT, SoLoudAudio.GRIT_BITS, System.Math.Clamp(bits, 1, 16), seconds);
@@ -162,7 +162,7 @@ public partial class FadeMonoGameCommands
     [FadeBasicCommand("set sfx group dry")]
     public static void SetSfxGroupDry(int groupId, float seconds = 0)
     {
-#if !BROWSER
+#if !KNI
         SoLoudAudio.SetGroupFilter(groupId, SoLoudAudio.SLOT_WOBBLE, SoLoudAudio.WET, 0, seconds);
         SoLoudAudio.SetGroupFilter(groupId, SoLoudAudio.SLOT_ECHO, SoLoudAudio.WET, 0, seconds);
         SoLoudAudio.SetGroupFilter(groupId, SoLoudAudio.SLOT_REVERB, SoLoudAudio.WET, 0, seconds);

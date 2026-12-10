@@ -125,7 +125,7 @@ namespace Microsoft.Xna.Framework.Graphics.Fade
 			// Glyph directly.
 			foreach (var g in xnaFont.Glyphs)
 			{
-#if BROWSER
+#if BROWSER && !WEB2
 				// KNI's SpriteFont.Glyphs is Dictionary<char, Glyph>; the
 				// character is the KEY (Glyph itself doesn't carry it).
 				var glyph = g.Value;

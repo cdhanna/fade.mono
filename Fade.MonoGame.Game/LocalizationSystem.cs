@@ -86,7 +86,7 @@ public static class LocalizationSystem
     /// </summary>
     public static int Load(string folder)
     {
-#if BROWSER
+#if KNI
         Report("string tables are not supported in the browser yet");
         return 0;
 #else

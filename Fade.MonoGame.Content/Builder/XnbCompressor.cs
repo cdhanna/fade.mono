@@ -17,7 +17,8 @@ public static class XnbCompressor
     public const string CompressedListName = "compressed.txt";
 
     /// <param name="skip">Names (as in the list) to leave alone: the sounds that ship as .ogg.</param>
-    public static void CompressAll(string contentDir, string brDir, ISet<string> skip)
+    /// <param name="platform">Web2 gets GZip (.xnb.gz), as the browser has no Brotli; see CompressedContent.SuffixFor.</param>
+    public static void CompressAll(string contentDir, string brDir, ISet<string> skip, string platform)
     {
         if (!Directory.Exists(contentDir))
             throw new DirectoryNotFoundException($"no built content to compress at {contentDir}");
@@ -27,6 +28,8 @@ public static class XnbCompressor
         int written = 0, kept = 0;
         long xnbBytes = 0, brBytes = 0;
         var sync = new object();
+        var suffix = CompressedContent.SuffixFor(platform);
+        bool gzip  = suffix == CompressedContent.GzipSuffix;
 
         Parallel.ForEach(Directory.GetFiles(contentDir, "*.xnb", SearchOption.AllDirectories), xnbPath =>
         {
@@ -34,7 +37,7 @@ public static class XnbCompressor
             var relName = rel.Substring(0, rel.Length - ".xnb".Length);
             if (skip.Contains(relName)) return;
 
-            var brPath   = Path.Combine(brDir, relName + CompressedContent.Suffix);
+            var brPath   = Path.Combine(brDir, relName + suffix);
             bool upToDate = File.Exists(brPath) &&
                             File.GetLastWriteTimeUtc(brPath) >= File.GetLastWriteTimeUtc(xnbPath);
             if (!upToDate)
@@ -43,8 +46,10 @@ public static class XnbCompressor
                 var temp = brPath + ".tmp";
                 using (var input = File.OpenRead(xnbPath))
                 using (var output = File.Create(temp))
-                using (var brotli = new BrotliStream(output, CompressionLevel.SmallestSize))
-                    input.CopyTo(brotli);
+                using (Stream packer = gzip
+                           ? new GZipStream(output, CompressionLevel.SmallestSize)
+                           : new BrotliStream(output, CompressionLevel.SmallestSize))
+                    input.CopyTo(packer);
                 File.Move(temp, brPath, overwrite: true);
             }
 
@@ -60,7 +65,7 @@ public static class XnbCompressor
         compressed.Sort(StringComparer.Ordinal);
         File.WriteAllLines(Path.Combine(brDir, CompressedListName), compressed);
         Console.WriteLine(
-            $"[fadecontent] brotli: {compressed.Count} XNBs ({written} compressed, {kept} up to date), " +
+            $"[fadecontent] {(gzip ? "gzip" : "brotli")}: {compressed.Count} XNBs ({written} compressed, {kept} up to date), " +
             $"{xnbBytes / 1048576.0:F1} MB -> {brBytes / 1048576.0:F2} MB");
     }
 }

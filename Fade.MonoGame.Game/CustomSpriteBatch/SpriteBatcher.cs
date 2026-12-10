@@ -254,30 +254,65 @@ namespace Microsoft.Xna.Framework.Graphics.Fade
                     // ends up in Textures[0].
                     _device.Textures[0] = texture;
 
-                    _device.DrawUserIndexedPrimitives(
-                        PrimitiveType.TriangleList,
-                        _vertexArray,
-                        0,
-                        vertexCount,
-                        _index,
-                        0,
-                        (vertexCount / 4) * 2,
-                        FadeSpriteVertex.VertexDeclaration);
+                    DrawQuads(vertexCount);
                 }
             }
             else
             {
                 // If no custom effect is defined, then simply render.
-                _device.DrawUserIndexedPrimitives(
-                    PrimitiveType.TriangleList,
-                    _vertexArray,
-                    0,
-                    vertexCount,
-                    _index,
-                    0,
-                    (vertexCount / 4) * 2,
-                    FadeSpriteVertex.VertexDeclaration);
+                DrawQuads(vertexCount);
             }
         }
+
+#if WEB2
+        // IN THE BROWSER, NO USER PRIMITIVES. DrawUserIndexedPrimitives uploads the vertices AND the
+        // indices into one shared buffer for every batch, and on Chrome's Metal backend (ANGLE) a
+        // write into a buffer that a draw of the same frame still uses is very expensive: measured
+        // 2026-12-10, the title menu ran at 13.6 fps on an M1 Pro with the GPU process busy 99% of
+        // the time, for ~220 draws a frame. Here the indices, which are always the same pattern, live
+        // in one static buffer, and the vertices go round a ring of buffers, each written with
+        // Discard, so that no write lands in a buffer a pending draw reads.
+        private const int RingSize = 16;
+        private readonly DynamicVertexBuffer[] _ring = new DynamicVertexBuffer[RingSize];
+        private int _ringNext;
+        private IndexBuffer _indexBuffer;
+
+        private void DrawQuads(int vertexCount)
+        {
+            if (_indexBuffer == null || _indexBuffer.IndexCount < _index.Length)
+            {
+                _indexBuffer?.Dispose();
+                _indexBuffer = new IndexBuffer(_device, IndexElementSize.SixteenBits, _index.Length, BufferUsage.WriteOnly);
+                _indexBuffer.SetData(_index);
+            }
+
+            var vb = _ring[_ringNext];
+            if (vb == null || vb.VertexCount < vertexCount)
+            {
+                vb?.Dispose();
+                vb = _ring[_ringNext] = new DynamicVertexBuffer(_device, FadeSpriteVertex.VertexDeclaration,
+                    Math.Max(vertexCount, _vertexArray.Length), BufferUsage.WriteOnly);
+            }
+            _ringNext = (_ringNext + 1) % RingSize;
+
+            vb.SetData(_vertexArray, 0, vertexCount, SetDataOptions.Discard);
+            _device.SetVertexBuffer(vb);
+            _device.Indices = _indexBuffer;
+            _device.DrawIndexedPrimitives(PrimitiveType.TriangleList, 0, 0, (vertexCount / 4) * 2);
+        }
+#else
+        private void DrawQuads(int vertexCount)
+        {
+            _device.DrawUserIndexedPrimitives(
+                PrimitiveType.TriangleList,
+                _vertexArray,
+                0,
+                vertexCount,
+                _index,
+                0,
+                (vertexCount / 4) * 2,
+                FadeSpriteVertex.VertexDeclaration);
+        }
+#endif
 	}
 }

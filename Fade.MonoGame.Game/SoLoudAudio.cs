@@ -1,4 +1,4 @@
-#if !BROWSER
+#if !KNI
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -82,6 +82,8 @@ public static class SoLoudAudio
     }
 
     static readonly Dictionary<int, IntPtr> _clips = new();
+    /// <summary>The clips that are WavStreams, not Wavs: decoded as they play. Only in the browser; see LoadClip.</summary>
+    static readonly HashSet<int> _streams = new();
     static readonly Dictionary<int, Voice> _voices = new();
     static readonly Dictionary<int, Bus> _buses = new();
 
@@ -100,7 +102,10 @@ public static class SoLoudAudio
         try
         {
             var engine = SoLoudNative.Soloud_create();
-            var err = SoLoudNative.Soloud_initEx(engine, SoLoudNative.CLIP_ROUNDOFF, SoLoudNative.BACKEND_AUTO, 0, 0, 2);
+            // the size of the buffer it mixes into, in frames; 0 is SoLoud's own choice. the browser's Program.cs sets a
+            // small one, as a sound waits for about two of them there (build/soloud-wasm.sh).
+            uint.TryParse(Environment.GetEnvironmentVariable("FADE_AUDIO_BUFFER"), out var bufferFrames);
+            var err = SoLoudNative.Soloud_initEx(engine, SoLoudNative.CLIP_ROUNDOFF, SoLoudNative.BACKEND_AUTO, 0, bufferFrames, 2);
             if (err != 0)
             {
                 Console.Error.WriteLine($"[fade] SoLoud did not start (error {err}); the sounds play through MonoGame");
@@ -137,6 +142,14 @@ public static class SoLoudAudio
     /// <summary>Loads a clip from the content, as `load sfx clip` does. Returns whether it loaded.</summary>
     public static unsafe bool LoadClip(int clipId, string path)
     {
+#if BROWSER
+        // IN THE BROWSER the sounds are Ogg (the Web2 build converts them), and SoLoud reads an Ogg itself, in native
+        // code, many times faster than NVorbis decodes one into an XNB. A short sound is decoded whole now, as on the
+        // desktop; a long one (the music) is a WavStream, decoded as it plays, so that it costs nothing to load and
+        // little memory: SoLoud keeps a decoded sound as floats, and the game's music alone would be hundreds of MB.
+        if (GameSystem.game?.Content is FadeContentManager browserContent && browserContent.ReadOgg(path) is { } ogg)
+            return LoadOgg(clipId, path, ogg);
+#endif
         byte[] wavBytes;
         try
         {
@@ -164,13 +177,51 @@ public static class SoLoudAudio
         // do, so `is sfx done` comes true when it would have
         SoLoudNative.Wav_setInaudibleBehavior(wav, 1, 0);
 
-        if (_clips.TryGetValue(clipId, out var old)) SoLoudNative.Wav_destroy(old);
+        DestroyClip(clipId);
         _clips[clipId] = wav;
         return true;
     }
 
+#if BROWSER
+    /// <summary>An Ogg longer than this (in bytes; about 20 s of a sound at the build's quality) is streamed.</summary>
+    const int STREAM_OVER_BYTES = 256 * 1024;
+
+    static unsafe bool LoadOgg(int clipId, string path, byte[] ogg)
+    {
+        var stream = ogg.Length > STREAM_OVER_BYTES;
+        var clip = stream ? SoLoudNative.WavStream_create() : SoLoudNative.Wav_create();
+        int err;
+        fixed (byte* mem = ogg)
+            err = stream
+                ? SoLoudNative.WavStream_loadMemEx(clip, mem, (uint)ogg.Length, 1, 0)
+                : SoLoudNative.Wav_loadMemEx(clip, mem, (uint)ogg.Length, 1, 0);
+        if (err != 0)
+        {
+            Console.Error.WriteLine($"[fade] sfx load failed: '{path}': SoLoud could not read the Ogg (error {err})");
+            if (stream) SoLoudNative.WavStream_destroy(clip); else SoLoudNative.Wav_destroy(clip);
+            return false;
+        }
+        if (stream) SoLoudNative.WavStream_setInaudibleBehavior(clip, 1, 0);
+        else SoLoudNative.Wav_setInaudibleBehavior(clip, 1, 0);
+        DestroyClip(clipId);
+        _clips[clipId] = clip;
+        if (stream) _streams.Add(clipId);
+        return true;
+    }
+#endif
+
+    static void DestroyClip(int clipId)
+    {
+        if (!_clips.TryGetValue(clipId, out var clip)) return;
+        if (_streams.Remove(clipId)) SoLoudNative.WavStream_destroy(clip);
+        else SoLoudNative.Wav_destroy(clip);
+        _clips.Remove(clipId);
+    }
+
     public static float ClipSeconds(int clipId) =>
-        _clips.TryGetValue(clipId, out var wav) ? (float)SoLoudNative.Wav_getLength(wav) : 0;
+        !_clips.TryGetValue(clipId, out var clip) ? 0
+        : _streams.Contains(clipId) ? (float)SoLoudNative.WavStream_getLength(clip)
+        : (float)SoLoudNative.Wav_getLength(clip);
 
     static Stream OpenContent(string path)
     {
@@ -236,8 +287,7 @@ public static class SoLoudAudio
     public static void ResetClips()
     {
         if (!On) return;
-        foreach (var wav in _clips.Values) SoLoudNative.Wav_destroy(wav);
-        _clips.Clear();
+        foreach (var clipId in new List<int>(_clips.Keys)) DestroyClip(clipId);
     }
 
     // ---- sfx ids ----------------------------------------------------------------------------
