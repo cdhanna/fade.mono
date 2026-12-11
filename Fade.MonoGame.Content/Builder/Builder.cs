@@ -17,10 +17,25 @@ public static class FadeContentSystem
     //
     // Web rides the DesktopGL pipeline deliberately — KNI is a WebGL runtime and
     // has no idea what SPIR-V is.
-    public static TargetPlatform TargetFor(string platform) =>
-        string.Equals(platform, "DesktopVK", StringComparison.OrdinalIgnoreCase)
-            ? TargetPlatform.DesktopVK
-            : TargetPlatform.DesktopGL;
+    //
+    //   Web2          → WebGL2: MonoGame's own browser platform (3.8.7). Named through
+    //                   Enum.Parse because TargetPlatform.WebGL2 is only in the 3.8.7 pipeline,
+    //                   which only the Web2 build of this tool is compiled against (see
+    //                   Directory.Build.props); the desktop builds of it are on 3.8.6 and must
+    //                   still compile. Asking the 3.8.6 one for Web2 fails here, loudly.
+    public static TargetPlatform TargetFor(string platform)
+    {
+        if (string.Equals(platform, "DesktopVK", StringComparison.OrdinalIgnoreCase))
+            return TargetPlatform.DesktopVK;
+        if (string.Equals(platform, "Web2", StringComparison.OrdinalIgnoreCase))
+        {
+            if (Enum.TryParse<TargetPlatform>("WebGL2", out var webGl2)) return webGl2;
+            throw new InvalidOperationException(
+                "This build of the content tool has no WebGL2 target: it was compiled against a MonoGame "
+                + "pipeline older than 3.8.7. Build it with -p:FadeMonoGamePlatform=Web2.");
+        }
+        return TargetPlatform.DesktopGL;
+    }
 
     // Builds all assets in assetsFolder for the given platform. When
     // platform="Web", the DesktopGL output is post-processed in place for KNI

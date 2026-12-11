@@ -19,6 +19,11 @@ public struct AudioInstance
     public int clipId; // the clip it was made from
 
     public double playingDelayedUntil;
+
+    // Web2: the clip was not decoded yet when `sfx` made this, so the SoundEffectInstance is made the first time
+    // that it is wanted (AudioInstanceSystem.Realize), and whether it loops is kept until then. see THE DECODE QUEUE.
+    public bool pending;
+    public bool looped;
 }
 
 
@@ -30,12 +35,17 @@ public static class AudioSystem
 
     public static void Reset()
     {
-#if !BROWSER
+#if !KNI
         SoLoudAudio.ResetClips();
 #endif
         sfxClips.Clear();
         _clipMap.Clear();
         highestClipId = 0;
+#if WEB2
+        _decodeQueue.Clear();
+        _decoding?.Dispose();
+        _decoding = null;
+#endif
     }
     
     public static void GetAudioEffectIndex(int sfxClipId, out int index, out RuntimeSfxClip sfxClipEffect)
@@ -58,7 +68,7 @@ public static class AudioSystem
     
     public static void LoadSfxFromContent(int audioId, string path)
     {
-#if !BROWSER
+#if !KNI
         if (SoLoudAudio.On)
         {
             // THE SOLOUD BACKEND (SoLoudAudio): the clip is SoLoud's. It is written down here as well,
@@ -72,6 +82,18 @@ public static class AudioSystem
             return;
         }
 #endif
+#if WEB2
+        // In the browser it is only written down here, and decoded later: see THE DECODE QUEUE, below. Unless the
+        // page decoded it already, before the game started (AddPredecoded).
+        GetAudioEffectIndex(audioId, out var queuedIndex, out var queued);
+        queued.source = null;
+        queued.path = path;
+        if (_predecoded.TryGetValue(path, out var predecoded)) queued.source = predecoded;
+        sfxClips[queuedIndex] = queued;
+        if (queued.source == null) _decodeQueue.Enqueue(audioId);
+        return;
+#endif
+#pragma warning disable CS0162 // unreachable in the Web2 build, which returns above
         SoundEffect clip;
         try
         {
@@ -94,7 +116,133 @@ public static class AudioSystem
         runtimeAudio.source = clip;
         runtimeAudio.path = path;
         sfxClips[index] = runtimeAudio;
+#pragma warning restore CS0162
     }
+
+    /// <summary>
+    /// Makes sure that a clip's sound is there, for something that is about to play it. Everywhere but the
+    /// browser it is there as soon as it is loaded.
+    /// </summary>
+    /// <summary>Web2: is this clip loaded, and still waiting to be decoded? see THE DECODE QUEUE.</summary>
+    public static bool IsPending(int audioId)
+    {
+        if (!_clipMap.TryGetValue(audioId, out var index)) return false;
+        var clip = sfxClips[index];
+        return clip.source == null && clip.path != null;
+    }
+
+    public static void EnsureLoaded(int audioId)
+    {
+#if WEB2
+        if (!_clipMap.TryGetValue(audioId, out var index)) return;
+        var clip = sfxClips[index];
+        if (clip.source != null || clip.path == null) return;
+        SoundEffect sound = null;
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        if (_decoding != null && _decodingId == audioId)
+        {
+            sound = FinishDecoding();
+        }
+        else
+        {
+            sound = LoadNow(clip.path);
+        }
+        SetSource(audioId, sound);
+        if (waited.Elapsed.TotalMilliseconds > 50)
+            Console.WriteLine($"[fade] sfx '{clip.path}' was played before its turn to decode: {waited.Elapsed.TotalMilliseconds:F0} ms");
+#endif
+    }
+
+#if WEB2
+    // THE DECODE QUEUE (Web2). The browser gives the game one thread, and the fish game loads a few hundred sounds,
+    // over half an hour of them, before its first frame: decoding them all there took about seven seconds of a page
+    // that showed nothing (measured 2026-12-10). So `load sfx` only writes the clip down and queues it, and every
+    // frame decodes for a few milliseconds (DecodeSome, from Game1.Update), a piece of a sound at a time, in the order
+    // that they were loaded. A sound that is played before its turn is finished there and then (EnsureLoaded).
+    private static readonly Queue<int> _decodeQueue = new Queue<int>();
+
+    // Sounds that the browser host decoded before the game started, behind its loading screen, so that the game's
+    // setup does not wait for them with nothing on the screen (Fade.MonoGame.Web2's Program.cs). By content path.
+    // Kept across Reset: they are the same files for every run of the program.
+    private static readonly Dictionary<string, SoundEffect> _predecoded = new Dictionary<string, SoundEffect>(StringComparer.Ordinal);
+
+    public static void AddPredecoded(string path, SoundEffect sound)
+    {
+        if (sound != null) _predecoded[path] = sound;
+    }
+    private static FadeContentManager.OggDecodeJob _decoding;
+    private static int _decodingId;
+
+    /// <summary>How many sounds are still waiting to be decoded.</summary>
+    public static int PendingDecodes => _decodeQueue.Count + (_decoding != null ? 1 : 0);
+
+    public static void DecodeSome(double budgetMs)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        while (clock.Elapsed.TotalMilliseconds < budgetMs)
+        {
+            if (_decoding == null)
+            {
+                if (_decodeQueue.Count == 0) return;
+                var next = _decodeQueue.Dequeue();
+                if (!_clipMap.TryGetValue(next, out var index)) continue;
+                var clip = sfxClips[index];
+                if (clip.source != null || clip.path == null) continue; // played already
+                var content = GameSystem.game.Content as FadeContentManager;
+                _decoding = content?.StartOggDecode(clip.path);
+                if (_decoding == null)
+                {
+                    // not an .ogg: an XNB, which loads in one go
+                    SetSource(next, LoadNow(clip.path));
+                    continue;
+                }
+                _decodingId = next;
+            }
+            try
+            {
+                if (_decoding.Step(budgetMs - clock.Elapsed.TotalMilliseconds))
+                    SetSource(_decodingId, FinishDecoding());
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[fade] sfx decode failed: '{_decoding.AssetName}': {ex}");
+                _decoding.Dispose();
+                _decoding = null;
+            }
+        }
+    }
+
+    private static SoundEffect FinishDecoding()
+    {
+        var job = _decoding;
+        _decoding = null;
+        try { return job.Finish(); }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[fade] sfx decode failed: '{job.AssetName}': {ex}");
+            job.Dispose();
+            return null;
+        }
+    }
+
+    private static SoundEffect LoadNow(string path)
+    {
+        try { return GameSystem.game.Content.Load<SoundEffect>(path); }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[fade] sfx load failed: '{path}': {ex}");
+            return null;
+        }
+    }
+
+    private static void SetSource(int audioId, SoundEffect sound)
+    {
+        if (sound == null || !_clipMap.TryGetValue(audioId, out var index)) return;
+        var clip = sfxClips[index];
+        clip.source = sound;
+        sfxClips[index] = clip;
+    }
+#endif
 }
 
 
@@ -115,7 +263,7 @@ public static class AudioInstanceSystem
     
     public static void Reset()
     {
-#if !BROWSER
+#if !KNI
         SoLoudAudio.ResetVoices();
 #endif
         foreach (var audio in audioEffects)
@@ -136,7 +284,7 @@ public static class AudioInstanceSystem
     // Stop button. Hitting it twice is a no-op.
     public static void StopAll()
     {
-#if !BROWSER
+#if !KNI
         SoLoudAudio.StopAll();
 #endif
         foreach (var audio in audioEffects)
@@ -163,9 +311,37 @@ public static class AudioInstanceSystem
         }
     }
 
+    /// <summary>
+    /// The instance at this index, made now if it was waiting for its clip to be decoded (Web2; see THE DECODE
+    /// QUEUE in AudioSystem). Null when there is none to be had.
+    /// </summary>
+    public static SoundEffectInstance Realize(int index)
+    {
+        var sfx = audioEffects[index];
+        if (sfx.instance != null || !sfx.pending) return sfx.instance;
+        AudioSystem.EnsureLoaded(sfx.clipId);
+        AudioSystem.GetAudioEffectIndex(sfx.clipId, out _, out var clip);
+        sfx.pending = false;
+        if (clip.source != null)
+        {
+            try
+            {
+                sfx.instance = clip.source.CreateInstance();
+                sfx.instance.IsLooped = sfx.looped;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[fade] sfx: CreateInstance() threw for clip {sfx.clipId}: {ex}");
+            }
+        }
+        audioEffects[index] = sfx;
+        if (sfx.instance != null) AudioMixSystem.Apply(sfx.id);
+        return sfx.instance;
+    }
+
     public static void HandleAudio()
     {
-#if !BROWSER
+#if !KNI
         if (SoLoudAudio.On)
         {
             SoLoudAudio.Step(currentTime);

@@ -1,0 +1,262 @@
+<Project Sdk="Microsoft.NET.Sdk.WebAssembly">
+    <!--
+        FISH FISH POP IN THE BROWSER, on MonoGame's own WebGL2 platform (MonoGame 3.8.7, in
+        preview). The platform is "Web2" (Directory.Build.props), to stand beside the KNI one
+        ("Web", WebRuntime.MonoGame) until it has replaced it.
+
+        The same program as Fade.MonoGame: its sources come from that project (FishFadeSources
+        there), so its list stays the one list. Built for the web it has:
+          - no Steam. Fade.MonoGame.Steam is the stubs in its Web2 folder, so the program still
+            compiles; the program sees FISH_WEB and leaves the Steam features out.
+          - no tests, no debug data, no hot reload.
+          - its content built for TargetPlatform.WebGL2 into wwwroot/Content, which MonoGame's
+            browser host downloads and stages into the page's file system before the game starts.
+          - its preferences (and with them the saved game) in localStorage. See BrowserStorage.
+
+            build/web2.sh build      build it
+            build/web2.sh run        build it and serve it locally
+            build/web2.sh publish    a Release site in publish/web2/wwwroot
+
+        The script passes -p:FadeMonoGamePlatform=Web2, a global property, so that it reaches
+        every project this one references (see Directory.Build.props). It cannot be set in here:
+        a property set in a project does not reach the projects it references, and those would
+        be built for the desktop. A build without it is stopped (FishRequireWeb2).
+    -->
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <RuntimeIdentifier>browser-wasm</RuntimeIdentifier>
+        <WasmBuildNative>true</WasmBuildNative>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <MonoGamePlatform>WebGL2</MonoGamePlatform>
+        <DefineConstants>$(DefineConstants);BROWSER;WEB2</DefineConstants>
+        <AssemblyName>FishFishPop</AssemblyName>
+        <RootNamespace>FishFishPop</RootNamespace>
+        <!-- No Main from the Fade compiler: Program.cs runs the game through BrowserGame. -->
+        <FadeGenerateMain>false</FadeGenerateMain>
+        <!-- Release (build/web2.sh publish) compiles ahead of time to WebAssembly. Debug runs
+             everything in .NET's interpreter, where decoding the Ogg sounds is very slow. -->
+        <RunAOTCompilation Condition="'$(Configuration)' == 'Release'">true</RunAOTCompilation>
+    </PropertyGroup>
+    <ItemGroup>
+        <!-- Except the game itself: the C# generated from the fish program has methods too big
+             for the AOT compiler (clang crashed on FishFishPop.dll.bc, .NET 10.0.10). It stays
+             interpreted; the engine, MonoGame and NVorbis are compiled. The item is internal to
+             the WebAssembly SDK (WasmApp.Common.targets, "Skip known-huge assemblies"). -->
+        <_AOT_InternalForceInterpretAssemblies Include="FishFishPop.dll" />
+
+        <!-- The pack is not one of the files MonoGame's host downloads before the game starts (an asset pack is
+             left out of its list; nothing asks for this one): index.html downloads it itself, from the moment the
+             page opens, alongside the runtime, and shows how far it has got. Program.cs takes it from there. -->
+        <MonoGameAsset Include="Content/fish.pack" AssetPack="fish" />
+
+        <!-- SoLoud, built for WebAssembly by build/soloud-wasm.sh (build/web2.sh runs it), linked into the page: the
+             sounds play through it, with their filters, as in a desktop Debug build. See SoLoudAudio. -->
+        <NativeFileReference Include="native/soloud.a" />
+    </ItemGroup>
+    <Target Name="FishRequireSoLoud" BeforeTargets="BeforeBuild" Condition="!Exists('native/soloud.a')">
+        <Error Text="native/soloud.a is missing: run build/soloud-wasm.sh (build/web2.sh does)." />
+    </Target>
+
+    <Target Name="FishRequireWeb2" BeforeTargets="BeforeBuild;CollectPackageReferences">
+        <Error Condition="'$(FadeMonoGamePlatform)' != 'Web2'"
+               Text="Fade.MonoGame.Web2 must be built with -p:FadeMonoGamePlatform=Web2 (it is '$(FadeMonoGamePlatform)'), or the projects it references are built for the desktop. build/web2.sh passes it." />
+    </Target>
+
+    <ItemGroup>
+        <ProjectReference Include="..\Fade.MonoGame.Game\Fade.MonoGame.Game.csproj" />
+        <ProjectReference Include="..\Fade.MonoGame.Lib\Fade.MonoGame.Lib.csproj" />
+        <ProjectReference Include="..\Fade.MonoGame.Steam\Fade.MonoGame.Steam.csproj" />
+
+        <!-- The MonoGame that ships: Native (the managed framework) and the browser runtime. -->
+        <PackageReference Include="MonoGame.Framework.Native" Version="$(MonogameVersion)" />
+        <PackageReference Include="MonoGame.Runtime.Browser.WebGL2" Version="$(MonogameVersion)" />
+
+        <PackageReference Include="FadeBasic.Lang.Core" Version="$(FadeVersion)" />
+        <PackageReference Include="FadeBasic.Build" Version="$(FadeVersion)" />
+        <PackageReference Include="FadeBasic.Lib.Standard" Version="$(FadeVersion)" />
+
+        <FadeCommand Include="FadeBasic.Lib.Standard" FullName="FadeBasic.Lib.Standard.StandardCommands" />
+        <FadeCommand Include="Fade.MonoGame.Lib" FullName="Fade.MonoGame.Lib.FadeMonoGameCommands" />
+        <FadeCommand Include="Fade.MonoGame.Steam" FullName="Fade.MonoGame.Steam.FadeSteamCommands" />
+    </ItemGroup>
+
+    <!-- THE PROGRAM. Compiled to C# (the fast one; the debugger and module reload are not here),
+         with no tests and no debug data in any configuration: neither is any use in a browser,
+         and the debug data alone is megabytes of download. -->
+    <PropertyGroup>
+        <FishGameProject>$(MSBuildProjectDirectory)/../Fade.MonoGame/Fade.MonoGame.csproj</FishGameProject>
+        <FadeBackend Condition="'$(FadeBackend)' == ''">CSharp</FadeBackend>
+        <FadeBasicDebug>false</FadeBasicDebug>
+        <FadeIncludeTests>false</FadeIncludeTests>
+        <FadeGeneratedLaunchFile>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)$(Configuration)/GeneratedFade.g.cs</FadeGeneratedLaunchFile>
+    </PropertyGroup>
+
+    <!-- The sources, from the game project, as a Release build has them (no fish_tests*). Evaluated
+         there for the desktop, which is all the list needs; nothing of it is built. -->
+    <Target Name="FishImportFadeSources" BeforeTargets="GenerateFadeBasic">
+        <MSBuild Projects="$(FishGameProject)"
+                 Targets="FishFadeSources"
+                 Properties="Configuration=Release"
+                 RemoveProperties="FadeMonoGamePlatform;TargetFramework;RuntimeIdentifier;RuntimeIdentifiers;SelfContained;PublishTrimmed;PublishReadyToRun">
+            <Output TaskParameter="TargetOutputs" ItemName="FadeSource" />
+        </MSBuild>
+        <Error Condition="'@(FadeSource)' == ''" Text="Got no Fade sources from $(FishGameProject)." />
+    </Target>
+
+    <!-- As in Fade.MonoGame.csproj: the generated file is under obj/, so it is added to the
+         compile every time, and once. -->
+    <Target Name="FadeCompileGeneratedLaunch" DependsOnTargets="GenerateFadeBasic" BeforeTargets="CoreCompile"
+            Condition="Exists('$(FadeGeneratedLaunchFile)')">
+        <ItemGroup>
+            <Compile Remove="@(Compile)" Condition="'%(Filename)%(Extension)' == 'GeneratedFade.g.cs'" />
+            <Compile Include="$(FadeGeneratedLaunchFile)" />
+        </ItemGroup>
+    </Target>
+
+    <!-- THE CONTENT. Fade.MonoGame/Assets, built for TargetPlatform.WebGL2 by the content CLI (built
+         for Web2 itself, which is what gives it the 3.8.7 pipeline) into obj/, and what ships of it
+         copied into wwwroot/Content. MonoGame's browser host lists everything under wwwroot/Content
+         in its startup manifest and downloads and stages all of it before the first frame, so what
+         is in there is what every player waits for:
+
+           FishWebOggAudio=true          each sound as Ogg Vorbis, not the 16-bit PCM XNB the pipeline
+                                         makes (282 MB of the fish game's 320). FadeContentManager makes
+                                         each back into its XNB, in memory, the first time it is loaded.
+           FishWebOggQuality=5           Vorbis quality, -1 (smallest) to 10 (best). The desktop's default.
+           FishWebCompressContent=true   every other XNB GZip-compressed, as .xnb.gz (no Brotli in the browser); inflated as it
+                                         is loaded. Lossless; mostly the textures, which shrink a lot.
+
+         All three are the desktop release's own steps (see Fade.MonoGame.csproj): the same CLI
+         flags, and the same FadeContentManager reading the result. The CLI only rebuilds what
+         changed, and only re-encodes a sound whose XNB is newer than its .ogg. Done in every
+         configuration: there is no in-game content builder here. -->
+    <PropertyGroup>
+        <FishWebOggAudio Condition="'$(FishWebOggAudio)' == ''">true</FishWebOggAudio>
+        <FishWebOggQuality Condition="'$(FishWebOggQuality)' == ''">5</FishWebOggQuality>
+        <FishWebCompressContent Condition="'$(FishWebCompressContent)' == ''">true</FishWebCompressContent>
+
+        <_FishAssetsDir>$(MSBuildProjectDirectory)/../Fade.MonoGame/Assets</_FishAssetsDir>
+        <_FishContentProject>$(MSBuildProjectDirectory)/../Fade.MonoGame.Content/Fade.MonoGame.Content.csproj</_FishContentProject>
+        <_FishContentIntermediate>$(MSBuildProjectDirectory)/$(BaseIntermediateOutputPath)gamecontent</_FishContentIntermediate>
+        <!-- No trailing slashes: these are quoted on a command line. -->
+        <_FishContentBuilt>$(_FishContentIntermediate)/built</_FishContentBuilt>
+        <_FishContentOgg>$(_FishContentIntermediate)/ogg-q$(FishWebOggQuality)</_FishContentOgg>
+        <_FishContentBr>$(_FishContentIntermediate)/br</_FishContentBr>
+        <_FishContentOggArgs Condition="'$(FishWebOggAudio)' == 'true'">--ogg-output &quot;$(_FishContentOgg)&quot; --ogg-quality $(FishWebOggQuality)</_FishContentOggArgs>
+        <_FishContentBrArgs Condition="'$(FishWebCompressContent)' == 'true'">--compress-output &quot;$(_FishContentBr)&quot;</_FishContentBrArgs>
+    </PropertyGroup>
+
+    <Target Name="FishBuildContent" AfterTargets="BeforeBuild" Condition="'$(DesignTimeBuild)' != 'true'">
+        <Error Condition="!Exists('$(_FishAssetsDir)/Fish/Textures')"
+               Text="Fade.MonoGame/Assets/Fish/Textures is missing. The textures, audio and fonts live in Cloudflare R2, not git. Run build/fetch-assets.sh and build again." />
+        <Message Importance="high" Text="Building game content from $(_FishAssetsDir) for Web2..." />
+
+        <!-- Restore in its own process first: see the note on the same pair of steps in
+             Fade.MonoGame.Game.csproj (BakeEngineSpriteEffect). -->
+        <Exec Command="dotnet restore &quot;$(_FishContentProject)&quot; -p:FadeMonoGamePlatform=Web2" StandardOutputImportance="low" />
+        <MSBuild Projects="$(_FishContentProject)"
+                 Targets="Build"
+                 RemoveProperties="TargetFramework;RuntimeIdentifier;RuntimeIdentifiers;SelfContained;PublishTrimmed;PublishReadyToRun">
+            <Output TaskParameter="TargetOutputs" ItemName="_FishContentCli" />
+        </MSBuild>
+
+        <Exec Command="dotnet &quot;@(_FishContentCli)&quot; --platform Web2 --source &quot;$(_FishAssetsDir)&quot; --output &quot;$(_FishContentBuilt)&quot; --intermediate &quot;$(_FishContentIntermediate)/obj&quot; $(_FishContentOggArgs) $(_FishContentBrArgs)"
+              CustomErrorRegularExpression="\[E\] .+" />
+
+        <!-- The sounds that go as .ogg and the XNBs that go as .xnb.gz, as paths under Content/
+             with no extension. Each of them ships in place of its .xnb. -->
+        <ReadLinesFromFile Condition="'$(FishWebOggAudio)' == 'true'" File="$(_FishContentOgg)/converted.txt">
+            <Output TaskParameter="Lines" ItemName="_FishOggSound" />
+        </ReadLinesFromFile>
+        <ReadLinesFromFile Condition="'$(FishWebCompressContent)' == 'true'" File="$(_FishContentBr)/compressed.txt">
+            <Output TaskParameter="Lines" ItemName="_FishBrXnb" />
+        </ReadLinesFromFile>
+
+        <!-- What ships, and where it goes under wwwroot. Plain item transforms only: metadata
+             declared on an item inside a target does not see %(RecursiveDir). -->
+        <ItemGroup>
+            <_FishPlain Include="$(_FishContentBuilt)/Content/**/*"
+                        Exclude="@(_FishOggSound->'$(_FishContentBuilt)/Content/%(Identity).xnb');@(_FishBrXnb->'$(_FishContentBuilt)/Content/%(Identity).xnb')" />
+            <_FishSrc Include="@(_FishPlain)" />
+            <_FishSrc Include="@(_FishOggSound->'$(_FishContentOgg)/%(Identity).ogg')" />
+            <_FishSrc Include="@(_FishBrXnb->'$(_FishContentBr)/%(Identity).xnb.gz')" />
+            <_FishDest Include="@(_FishPlain->'wwwroot/Content/%(RecursiveDir)%(Filename)%(Extension)')" />
+            <_FishDest Include="@(_FishOggSound->'wwwroot/Content/%(Identity).ogg')" />
+            <_FishDest Include="@(_FishBrXnb->'wwwroot/Content/%(Identity).xnb.gz')" />
+        </ItemGroup>
+        <!-- ONE PACK. every file goes into Content/fish.pack, and that is all that wwwroot/Content holds. the
+             browser host downloads the content one request a file, before the game starts, and ~630 of them took
+             a long time on itch.io's CDN (Firefox, 2026-12-10). Program.cs unpacks it into the page's file system
+             before the game opens anything, so the game opens the same paths it always did. it also keeps a host
+             from touching the files one by one: itch.io serves a .gz with Content-Encoding: gzip, so the browser
+             inflated the XNBs before the game could. -->
+        <FishWritePack Sources="@(_FishSrc)" Names="@(_FishDest)" Prefix="wwwroot/Content/" Pack="wwwroot/Content/fish.pack" />
+        <ItemGroup>
+            <_FishShipped Include="wwwroot/Content/fish.pack" />
+        </ItemGroup>
+
+        <!-- And nothing else: what an earlier build put there (the loose files, before the pack) would be downloaded too. -->
+        <ItemGroup>
+            <_FishStale Include="wwwroot/Content/**/*" Exclude="@(_FishShipped)" />
+        </ItemGroup>
+        <Delete Files="@(_FishStale)" />
+
+        <!-- Declared now, because the files did not exist (or were different) when the project was
+             evaluated. The evaluated wwwroot/Content items are dropped by path: a glob Remove would
+             only match the files still on disk, and the stale ones are gone. -->
+        <ItemGroup>
+            <_FishBuiltContent Include="@(_FishShipped)" />
+            <_FishOldContent Include="@(Content)"
+                             Condition="$([System.String]::Copy('%(Identity)').Replace('\','/').StartsWith('wwwroot/Content/'))" />
+            <Content Remove="@(_FishOldContent)" />
+            <Content Include="@(_FishBuiltContent)">
+                <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+            </Content>
+        </ItemGroup>
+        <Message Importance="high" Text="Web2 content: @(_FishSrc->Count()) files in Content/fish.pack; @(_FishOggSound->Count()) sounds as .ogg, @(_FishBrXnb->Count()) XNBs as .xnb.gz." />
+    </Target>
+
+    <!-- The pack: "FPK1", the number of files, then for each its path under Content/ and its length, then the files
+         one after the other. Program.cs reads it (ContentPack). Written only when it would change, so that an
+         unchanged build leaves it, and the fingerprint the browser caches it under, alone. -->
+    <UsingTask TaskName="FishWritePack" TaskFactory="RoslynCodeTaskFactory" AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+        <ParameterGroup>
+            <Sources ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+            <Names ParameterType="Microsoft.Build.Framework.ITaskItem[]" Required="true" />
+            <Prefix ParameterType="System.String" Required="true" />
+            <Pack ParameterType="System.String" Required="true" />
+        </ParameterGroup>
+        <Task>
+            <Using Namespace="System.IO" />
+            <Code Type="Fragment" Language="cs"><![CDATA[
+                if (Sources.Length != Names.Length) { Log.LogError("FishWritePack: " + Sources.Length + " files and " + Names.Length + " names"); return false; }
+                var buffer = new MemoryStream();
+                using (var w = new BinaryWriter(buffer, System.Text.Encoding.UTF8, true))
+                {
+                    w.Write(new byte[] { (byte)'F', (byte)'P', (byte)'K', (byte)'1' });
+                    w.Write(Sources.Length);
+                    var files = new byte[Sources.Length][];
+                    for (int i = 0; i < Sources.Length; i++)
+                    {
+                        var name = Names[i].ItemSpec.Replace('\\', '/');
+                        if (name.StartsWith(Prefix)) name = name.Substring(Prefix.Length);
+                        files[i] = File.ReadAllBytes(Sources[i].ItemSpec);
+                        w.Write(name);
+                        w.Write(files[i].Length);
+                    }
+                    foreach (var f in files) w.Write(f);
+                }
+                var bytes = buffer.ToArray();
+                bool same = File.Exists(Pack) && new FileInfo(Pack).Length == bytes.Length && System.Linq.Enumerable.SequenceEqual(File.ReadAllBytes(Pack), bytes);
+                if (!same)
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(Pack)));
+                    File.WriteAllBytes(Pack, bytes);
+                }
+                Log.LogMessage(MessageImportance.High, "Content/fish.pack: " + Sources.Length + " files, " + (bytes.Length / 1048576.0).ToString("F1") + " MB" + (same ? " (unchanged)" : ""));
+            ]]></Code>
+        </Task>
+    </UsingTask>
+</Project>

@@ -6,7 +6,7 @@ using System.Linq;
 // engine's baked FadeSpriteBatchEffect — can compile raw assets to XNBs via a
 // single canonical path instead of raw `dotnet mgcb`.
 //
-//   fadecontent --platform <Desktop|DesktopVK|Web> --source <assetsDir>
+//   fadecontent --platform <Desktop|DesktopVK|Web|Web2> --source <assetsDir>
 //               --output <xnbDir> --intermediate <objDir>
 //               [--ogg-output <oggDir> [--ogg-quality <-1..10>]]
 //               [--compress-output <brDir>]
@@ -23,6 +23,8 @@ using System.Linq;
 //   DesktopVK  DesktopVK pipeline — SPIR-V via DXC (no Wine), SM 6.0
 //   Web        DesktopGL pipeline, then patched in place for KNI BlazorGL
 //              (MGFX v11->v10, SoundEffect loopLength)
+//   Web2       WebGL2 pipeline (MonoGame 3.8.7, MonoGame's own browser platform). Needs this CLI
+//              built with -p:FadeMonoGamePlatform=Web2, which is what gives it the 3.8.7 pipeline.
 //
 //   fadecontent strings check ...   the localization build check; see Strings/StringsCli.cs
 
@@ -72,9 +74,10 @@ if (string.IsNullOrEmpty(source))
 // Vulkan build loads and fails on at runtime, with nothing said at build time.
 if (!(string.Equals(platform, "Desktop", StringComparison.OrdinalIgnoreCase)
    || string.Equals(platform, "DesktopVK", StringComparison.OrdinalIgnoreCase)
-   || string.Equals(platform, "Web", StringComparison.OrdinalIgnoreCase)))
+   || string.Equals(platform, "Web", StringComparison.OrdinalIgnoreCase)
+   || string.Equals(platform, "Web2", StringComparison.OrdinalIgnoreCase)))
 {
-    Console.Error.WriteLine($"[E] unknown --platform '{platform}'; expected Desktop, DesktopVK or Web");
+    Console.Error.WriteLine($"[E] unknown --platform '{platform}'; expected Desktop, DesktopVK, Web or Web2");
     return 2;
 }
 
@@ -141,7 +144,7 @@ try
     if (oggOutput != null)
         asOgg = OggAudioEncoder.EncodeAll(Path.Combine(output, "Content"), oggOutput, oggQualityValue);
     if (compressOutput != null)
-        XnbCompressor.CompressAll(Path.Combine(output, "Content"), compressOutput, new HashSet<string>(asOgg));
+        XnbCompressor.CompressAll(Path.Combine(output, "Content"), compressOutput, new HashSet<string>(asOgg), platform);
     return 0;
 }
 catch (Exception ex)

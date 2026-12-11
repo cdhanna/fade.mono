@@ -1,4 +1,4 @@
-#if !BROWSER
+#if !KNI
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -157,16 +157,43 @@ public sealed class FadeContentManager : ContentManager
         }
         // No .xnb. An .xnb.br is any asset of a compressed release; an .ogg is a sound of an Ogg
         // release. Neither, and the stock "content file was not found" goes up as it always did.
+#if BROWSER
+        // The Web2 build ships GZip instead (CompressedContent.GzipSuffix): no Brotli in the browser.
+        catch (ContentLoadException) when (TryOpenTitleFile(assetName + CompressedContent.GzipSuffix, out var gz))
+        {
+            return InflateGzip(gz);
+        }
+#else
         catch (ContentLoadException) when (TryOpenTitleFile(assetName + CompressedContent.Suffix, out var compressed))
         {
-            return Inflate(compressed);
+            return Inflate(new System.IO.Compression.BrotliStream(compressed, System.IO.Compression.CompressionMode.Decompress));
         }
+#endif
         catch (ContentLoadException) when (TryOpenTitleFile(assetName + ".ogg", out var ogg))
         {
             using (ogg)
-                return new MemoryStream(DecodeToXnb(ogg), writable: false);
+                return new MemoryStream(DecodeToXnb(Seekable(ogg)), writable: false);
         }
     }
+
+#if BROWSER
+    /// <summary>
+    /// The bytes of a sound's .ogg, for SoLoud to read itself; null when the asset is not an Ogg sound (it has an
+    /// .xnb, or there is no .ogg). See SoLoudAudio.LoadClip.
+    /// </summary>
+    public byte[] ReadOgg(string assetName)
+    {
+        var name = Normalize(assetName);
+        if (File.Exists(Path.Combine("/", RootDirectory, name + ".xnb"))) return null;
+        if (!TryOpenTitleFile(name + ".ogg", out var ogg)) return null;
+        using (ogg)
+        {
+            var bytes = new MemoryStream();
+            ogg.CopyTo(bytes);
+            return bytes.ToArray();
+        }
+    }
+#endif
 
     private bool TryOpenTitleFile(string relativePath, out Stream stream)
     {
@@ -185,14 +212,41 @@ public sealed class FadeContentManager : ContentManager
     // An XNB that a release built with $(FadeMonoCompressContent) shipped Brotli-compressed (see
     // CompressedContent): inflated whole, so MonoGame gets an ordinary seekable stream of the
     // very bytes the pipeline wrote. Measured: the fish game's 16 MB of textures in about 0.34 MB.
-    private static Stream Inflate(Stream compressed)
+    // `decompressing` wraps the shipped file, and is disposed with it.
+    // By its header, not its name: a host that serves a .gz with Content-Encoding: gzip (itch.io
+    // does) has the browser inflate it on the way in, and what lands here is the XNB itself.
+    private static Stream InflateGzip(Stream gz)
+    {
+        var bytes = new MemoryStream();
+        using (gz)
+            gz.CopyTo(bytes);
+        bytes.Position = 0;
+        var buffer = bytes.GetBuffer();
+        if (bytes.Length >= 2 && buffer[0] == 0x1F && buffer[1] == 0x8B)
+            return Inflate(new System.IO.Compression.GZipStream(bytes, System.IO.Compression.CompressionMode.Decompress));
+        return bytes;
+    }
+
+    private static Stream Inflate(Stream decompressing)
     {
         var xnb = new MemoryStream();
-        using (compressed)
-        using (var brotli = new System.IO.Compression.BrotliStream(compressed, System.IO.Compression.CompressionMode.Decompress))
-            brotli.CopyTo(xnb);
+        using (decompressing)
+            decompressing.CopyTo(xnb);
         xnb.Position = 0;
         return xnb;
+    }
+
+    // In the browser NVorbis cannot read the Ogg pages from a title stream (it fails with "Could
+    // not load the specified container"); from a copy in memory it can.
+    private static Stream Seekable(Stream stream)
+    {
+#if !BROWSER
+        if (stream.CanSeek) return stream;
+#endif
+        var copy = new MemoryStream();
+        stream.CopyTo(copy);
+        copy.Position = 0;
+        return copy;
     }
 
     private static string Normalize(string assetName) => assetName.Replace('\\', '/');
@@ -446,6 +500,99 @@ public sealed class FadeContentManager : ContentManager
         {
             int s = (int)MathF.Round(src[i] * 32767f);
             dst[at + i] = (short)Math.Clamp(s, short.MinValue, short.MaxValue);
+        }
+    }
+
+    /// <summary>
+    /// Starts decoding a sound that shipped as .ogg, a piece at a time (<see cref="OggDecodeJob"/>). Null when the
+    /// asset is not an .ogg (an .xnb, or one that is not there): load it the usual way.
+    /// </summary>
+    public OggDecodeJob StartOggDecode(string assetName)
+    {
+        assetName = Normalize(assetName);
+        if (TryOpenTitleFile(assetName + ".xnb", out var xnb)) { xnb.Dispose(); return null; }
+        if (!TryOpenTitleFile(assetName + ".ogg", out var ogg)) return null;
+        try
+        {
+            Stream seekable;
+            using (ogg) seekable = Seekable(ogg);
+            return new OggDecodeJob(assetName, seekable);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[fade] could not start decoding '{assetName}.ogg': {ex.Message}");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// A sound that shipped as .ogg, decoded a piece at a time, so that the browser, which has one thread for the
+    /// game, can keep drawing frames while it goes (AudioSystem's queue, in the Web2 build). The SoundEffect it makes
+    /// is the one that loading the .ogg as content makes (DecodeToXnb): the same samples, length and loop.
+    /// </summary>
+    public sealed class OggDecodeJob : IDisposable
+    {
+        private readonly Stream _file;
+        private readonly VorbisReader _reader;
+        private readonly float[] _buf;
+        private readonly long _want; // interleaved samples the tags say there are, or -1
+        private short[] _pcm;
+        private long _at;
+
+        public string AssetName { get; }
+        public bool Done { get; private set; }
+
+        internal OggDecodeJob(string assetName, Stream file)
+        {
+            AssetName = assetName;
+            _file = file;
+            _reader = new VorbisReader(file, closeOnDispose: false);
+            long samples = TagLong(_reader, OggAudioTags.Samples, -1);
+            _want = samples >= 0 ? samples * _reader.Channels : -1;
+            _pcm = new short[_want >= 0 ? _want : Math.Max(_reader.TotalSamples, 0) * _reader.Channels];
+            _buf = new float[_reader.Channels * 4096];
+        }
+
+        /// <summary>Decodes for about this long, and says whether it is done.</summary>
+        public bool Step(double budgetMs)
+        {
+            var clock = Stopwatch.StartNew();
+            while (!Done)
+            {
+                int read = _reader.ReadSamples(_buf, 0, _buf.Length);
+                if (read <= 0) { Done = true; break; }
+                int take = read;
+                if (_want >= 0) take = (int)Math.Min(read, _want - _at);
+                else if (_at + read > _pcm.Length) Array.Resize(ref _pcm, (int)Math.Max(_pcm.Length * 2L, _at + read));
+                Convert(_buf, take, _pcm, _at);
+                _at += take;
+                if (_want >= 0 && _at >= _want) Done = true;
+                if (clock.Elapsed.TotalMilliseconds >= budgetMs) break;
+            }
+            return Done;
+        }
+
+        /// <summary>Decodes what is left, and makes the sound.</summary>
+        public Microsoft.Xna.Framework.Audio.SoundEffect Finish()
+        {
+            while (!Done) Step(double.MaxValue);
+            // DecodeExactly leaves silence where NVorbis runs short; DecodeAll trims to what was read
+            if (_want < 0 && _at != _pcm.Length) Array.Resize(ref _pcm, (int)_at);
+            int channels = _reader.Channels;
+            long samples = _pcm.Length / channels;
+            int loopStart  = (int)TagLong(_reader, OggAudioTags.LoopStart, 0);
+            int loopLength = (int)TagLong(_reader, OggAudioTags.LoopLength, samples);
+            var bytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(_pcm.AsSpan()).ToArray();
+            var sound = new Microsoft.Xna.Framework.Audio.SoundEffect(bytes, 0, bytes.Length, _reader.SampleRate,
+                (Microsoft.Xna.Framework.Audio.AudioChannels)channels, loopStart, loopLength) { Name = AssetName };
+            Dispose();
+            return sound;
+        }
+
+        public void Dispose()
+        {
+            _reader.Dispose();
+            _file.Dispose();
         }
     }
 

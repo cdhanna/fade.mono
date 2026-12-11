@@ -329,14 +329,26 @@ public class Game1 : Microsoft.Xna.Framework.Game
         ApplyBakedWindowSettings(keepSize: sizeGiven);
 #endif
         Content.RootDirectory = "Content";
-#if !BROWSER
+#if WEB2
+        IsFixedTimeStep = false; // the steps are counted in Update instead: see THE BROWSER'S FIXED STEP
+#endif
+#if !KNI
         // Stock behaviour for every .xnb; also loads the .ogg sounds of a release built with
-        // $(FadeMonoEncodeAudioToOgg). See FadeContentManager.
+        // $(FadeMonoEncodeAudioToOgg). See FadeContentManager. Web2 as well: MonoGame's browser
+        // host stages Content/ into the page's in-memory file system before the game starts, so
+        // the files are read the same way as on the desktop.
         Content = new FadeContentManager(Services, "Content");
+#endif
+#if !BROWSER || WEB2
         // MonoGame's sound or SoLoud's, as $(FadeAudioBackend) or FADE_AUDIO says. See SoLoudAudio.
+        // In the browser only on Web2, which links a SoLoud built for WebAssembly (build/soloud-wasm.sh); KNI has none.
+#if BROWSER
+        SoLoudAudio.Configure(null); // FADE_AUDIO, which the page's Program.cs sets
+#else
         SoLoudAudio.Configure(BakedSetting("FadeAudioBackend"));
 #endif
-#if BROWSER
+#endif
+#if KNI
         // Browser has no filesystem to serve XNBs from. Swap the default
         // ContentManager for one backed by a dict the page fills via
         // RegisterAsset() before LoadProgram. The base Game.Content setter
@@ -347,7 +359,7 @@ public class Game1 : Microsoft.Xna.Framework.Game
         IsMouseVisible = true;
     }
 
-#if BROWSER
+#if KNI
     // Cached strongly-typed handle to the BrowserContentManager that
     // Content was swapped to in the ctor. JS-bridged callers
     // (WebRuntime.MonoGame Index.razor.cs RegisterContent) reach the
@@ -455,8 +467,11 @@ public class Game1 : Microsoft.Xna.Framework.Game
         }
     }
 
+#endif
+
     /// <summary>
-    /// Record a new window size and re-fit the letterboxed image to it.
+    /// Record a new window size and re-fit the letterboxed image to it. Every platform: the
+    /// browser's canvas changes size under the game the way a dragged window does.
     /// </summary>
     private void FitImageToWindow(int width, int height)
     {
@@ -479,6 +494,7 @@ public class Game1 : Microsoft.Xna.Framework.Game
         }
     }
 
+#if !BROWSER
     /// <summary>
     /// Run one whole frame at a window size the platform has not told MonoGame about yet.
     /// Called by <see cref="LiveResize"/> while the player is still dragging an edge.
@@ -1019,7 +1035,44 @@ public class Game1 : Microsoft.Xna.Framework.Game
     // Around the real update (UpdateFrame, which has a dozen ways out), for what has to happen on
     // every one of them: the frame timing log counts them and times the whole of each, and
     // PerfKnobs can make each one slower, and limit how many MonoGame runs before it draws.
+#if WEB2
+    // how long a frame spends decoding the sounds that are waiting, out of the 16.7 ms of a frame at 60
+    private const double DecodeBudgetMs = 6;
+#endif
+
+#if WEB2
+    // THE BROWSER'S FIXED STEP. the game is written for MonoGame's fixed timestep: every update is one step of
+    // TargetElapsedTime. MonoGame keeps to it by waiting, when a frame comes before a step has gone by, and in the
+    // browser it cannot sleep, so it spun on the clock: 60% of the page's one thread, measured 2026-12-10, which is
+    // the thread SoLoud mixes the sound on too. so here MonoGame's step is off (IsFixedTimeStep, in the constructor)
+    // and the steps are counted here instead: each browser frame runs as many whole steps as have gone by (none, and
+    // it is not drawn; at most MaxWebSteps), with a frame within a millisecond of one step taken as exactly one, so a
+    // 60 Hz display does one step a frame without drifting.
+    private TimeSpan _webOwed, _webTotal;
+    private const int MaxWebSteps = 4;
+
     protected override void Update(GameTime gameTime)
+    {
+        var step = TargetElapsedTime;
+        var elapsed = gameTime.ElapsedGameTime;
+        if (Math.Abs((elapsed - step).TotalMilliseconds) < 1) elapsed = step;
+        _webOwed += elapsed;
+        if (_webOwed > step * MaxWebSteps) _webOwed = step * MaxWebSteps;
+        var steps = 0;
+        while (_webOwed >= step)
+        {
+            _webOwed -= step;
+            _webTotal += step;
+            steps++;
+            UpdateStep(new GameTime(_webTotal, step));
+        }
+        if (steps == 0) SuppressDraw();
+    }
+
+    private void UpdateStep(GameTime gameTime)
+#else
+    protected override void Update(GameTime gameTime)
+#endif
     {
         var maxElapsed = PerfKnobs.MaxElapsedTime(TargetElapsedTime);
         if (MaxElapsedTime != maxElapsed) MaxElapsedTime = maxElapsed;
@@ -1204,6 +1257,10 @@ public class Game1 : Microsoft.Xna.Framework.Game
         TweenSystem.currentTime = AudioInstanceSystem.currentTime = gameTime.TotalGameTime.TotalMilliseconds;
         TweenSystem.ProcessTweens();
         AudioInstanceSystem.HandleAudio();
+#if WEB2
+        // the sounds that were loaded and not decoded yet, a few milliseconds of them a frame. see THE DECODE QUEUE in AudioSystem.
+        AudioSystem.DecodeSome(DecodeBudgetMs);
+#endif
         TextureSystem.RefreshTextures();
 
         // RefreshEffects branches internally — the !BROWSER side runs

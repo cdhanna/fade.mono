@@ -212,10 +212,10 @@ public static class PrefsSystem
         _taken = Array.Empty<bool>();
         _loaded = true; // there is nothing to read back
 
-#if !BROWSER
+#if !BROWSER || WEB2
         try
         {
-            if (File.Exists(FilePath)) File.Delete(FilePath);
+            DeleteStored();
         }
         catch (Exception ex)
         {
@@ -245,12 +245,13 @@ public static class PrefsSystem
         if (_loaded) return;
         _loaded = true;
 
-#if !BROWSER
+#if !BROWSER || WEB2
         try
         {
-            if (!File.Exists(FilePath)) return;
+            var text = ReadStored();
+            if (text == null) return;
 
-            var file = JsonableExtensions.FromJson<PrefsFile>(File.ReadAllText(FilePath));
+            var file = JsonableExtensions.FromJson<PrefsFile>(text);
             var values = file.values ?? Array.Empty<int>();
             var taken = file.taken ?? Array.Empty<int>();
 
@@ -306,7 +307,7 @@ public static class PrefsSystem
             return;
         }
 
-#if !BROWSER
+#if !BROWSER || WEB2
         try
         {
             var file = new PrefsFile
@@ -319,12 +320,7 @@ public static class PrefsSystem
                 file.taken[i] = _taken[i] ? 1 : 0;
             }
 
-            // Written beside the real file and then swapped in, so that a crash or a full
-            // disk half way through leaves the old preferences rather than half a file.
-            var path = FilePath;
-            var temp = path + ".tmp";
-            File.WriteAllText(temp, file.Jsonify());
-            File.Move(temp, path, overwrite: true);
+            WriteStored(file.Jsonify());
         }
         catch (Exception ex)
         {
@@ -332,6 +328,37 @@ public static class PrefsSystem
         }
 #endif
     }
+
+    // WHERE THE PREFERENCES ARE KEPT. The desktop: prefs.json, in the working directory (FilePath).
+    // Web2: the same JSON in the browser's localStorage, under the game's name and the same file
+    // name (see BrowserStorage), because the page's files are gone on the next visit. The KNI
+    // browser build keeps them for the visit only.
+#if WEB2
+    private static string StorageKey => BrowserStorage.KeyFor(Path.GetFileName(FilePath));
+
+    private static string ReadStored() => BrowserStorage.Read(StorageKey);
+
+    private static void WriteStored(string json) => BrowserStorage.Write(StorageKey, json);
+
+    private static void DeleteStored() => BrowserStorage.Remove(StorageKey);
+#elif !BROWSER
+    private static string ReadStored() => File.Exists(FilePath) ? File.ReadAllText(FilePath) : null;
+
+    private static void WriteStored(string json)
+    {
+        // Written beside the real file and then swapped in, so that a crash or a full
+        // disk half way through leaves the old preferences rather than half a file.
+        var path = FilePath;
+        var temp = path + ".tmp";
+        File.WriteAllText(temp, json);
+        File.Move(temp, path, overwrite: true);
+    }
+
+    private static void DeleteStored()
+    {
+        if (File.Exists(FilePath)) File.Delete(FilePath);
+    }
+#endif
 
     private static void Report(string message)
     {

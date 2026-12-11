@@ -49,7 +49,7 @@ public static class AudioMixSystem
 
     public static void Reset()
     {
-#if !BROWSER
+#if !KNI
         SoLoudAudio.ResetBuses();
 #endif
         _groups.Clear();
@@ -126,7 +126,7 @@ public static class AudioMixSystem
         var pitch = Math.Clamp(sound.pitch + group.pitch, -1f, 1f);
         var pan = Math.Clamp(sound.pan + group.pan, -1f, 1f);
 
-#if BROWSER
+#if KNI
         BrowserAudioBridge.SetVolume(sfxId, volume);
         BrowserAudioBridge.SetPitch(sfxId, pitch);
         BrowserAudioBridge.SetPan(sfxId, pan);

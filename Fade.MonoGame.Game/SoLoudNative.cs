@@ -1,4 +1,4 @@
-#if !BROWSER
+#if !KNI
 using System;
 using System.Runtime.InteropServices;
 
@@ -46,6 +46,13 @@ internal static class SoLoudNative
     [DllImport(Lib)] public static extern unsafe int Wav_loadMemEx(IntPtr wav, byte* mem, uint length, int copy, int takeOwnership);
     [DllImport(Lib)] public static extern double Wav_getLength(IntPtr wav);
     [DllImport(Lib)] public static extern void Wav_setInaudibleBehavior(IntPtr wav, int mustTick, int kill);
+
+    // a sound decoded as it plays (the browser's long ones; see SoLoudAudio.LoadClip)
+    [DllImport(Lib)] public static extern IntPtr WavStream_create();
+    [DllImport(Lib)] public static extern void WavStream_destroy(IntPtr stream);
+    [DllImport(Lib)] public static extern unsafe int WavStream_loadMemEx(IntPtr stream, byte* mem, uint length, int copy, int takeOwnership);
+    [DllImport(Lib)] public static extern double WavStream_getLength(IntPtr stream);
+    [DllImport(Lib)] public static extern void WavStream_setInaudibleBehavior(IntPtr stream, int mustTick, int kill);
 
     // buses
     [DllImport(Lib)] public static extern IntPtr Bus_create();

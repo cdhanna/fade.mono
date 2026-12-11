@@ -13,4 +13,14 @@ namespace Fade.MonoGame.Content;
 public static class CompressedContent
 {
     public const string Suffix = ".xnb.br";
+
+    /// <summary>
+    /// What the Web2 (browser) build ships instead: the same wrapping, but GZip. .NET in the
+    /// browser has no Brotli (it is a native library there), and GZip is built in.
+    /// </summary>
+    public const string GzipSuffix = ".xnb.gz";
+
+    /// <summary>The suffix the content CLI writes for a platform.</summary>
+    public static string SuffixFor(string platform) =>
+        string.Equals(platform, "Web2", System.StringComparison.OrdinalIgnoreCase) ? GzipSuffix : Suffix;
 }

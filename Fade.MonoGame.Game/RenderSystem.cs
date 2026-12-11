@@ -835,7 +835,7 @@ public static class RenderSystem
             }
 
         }
-#else
+#elif KNI
         // Browser: the playground recompiles .fx → MGFX XNB on file save and
         // re-registers the bytes via BrowserContentManager. RegisterAsset
         // marks the name as "reloaded" when it's replacing existing bytes;

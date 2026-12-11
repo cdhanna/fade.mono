@@ -1,0 +1,148 @@
+name: Web (Fish Fish Pop)
+
+# Builds the fish game for the browser: the Web2 build (Fade.MonoGame.Web2, MonoGame's own WebGL2
+# platform, MonoGame 3.8.7-preview.1), which is THE DEMO (see fish_headers_web.fbasic). It is the
+# same as `./build/web2.sh publish` on a laptop.
+# Run by hand: Actions -> Web (Fish Fish Pop) -> Run workflow.
+#
+# What the run leaves behind is up to its two boxes:
+#   artifact   the site (publish/web2/wwwroot) as the "fish-web" artifact, kept for ONE DAY, the
+#              shortest that GitHub allows. download it, and serve the folder over http to play it.
+#   itch       push the site to itch.io with butler, to the channel ITCH_CHANNEL of ITCH_TARGET.
+#
+# Repository SECRETS:
+#   CLOUDFLARE_API_TOKEN    R2 token, Object Read only (the art and the sound; same as steam.yml)
+#   CLOUDFLARE_ACCOUNT_ID   the Cloudflare account the bucket lives in
+#   BUTLER_API_KEY          only for the itch box: an itch.io API key (itch.io -> Settings -> API keys)
+#   ITCH_TARGET             only for the itch box: "<itch user>/<game's url name>", e.g. someone/fish-fish-pop
+#   ITCH_CHANNEL            optional: the butler channel. "html5" when it is not set.
+# All three are secrets, so the game's page and channel are masked in the logs too.
+#
+# The first push to itch makes the upload. On the game's edit page, set the game's kind to HTML,
+# and tick "This file will be played in the browser" beside that upload, once. Later pushes to the
+# same channel replace it and keep that.
+
+on:
+  workflow_dispatch:
+    inputs:
+      artifact:
+        description: 'Attach the site to the run as the "fish-web" artifact, kept for one day.'
+        type: boolean
+        required: false
+        default: true
+      itch:
+        description: 'Push the site to itch.io with butler. Needs the BUTLER_API_KEY and ITCH_TARGET secrets.'
+        type: boolean
+        required: false
+        default: false
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: web build
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # said before anything is built, so that a run with a box that cannot be done stops at once
+      - name: Look for the secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+          ITCH_TARGET: ${{ secrets.ITCH_TARGET }}
+          WANT_ITCH: ${{ inputs.itch }}
+        run: |
+          missing=0
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID are needed to fetch the game's assets."
+            missing=1
+          fi
+          if [ "$WANT_ITCH" = "true" ]; then
+            if [ -z "$BUTLER_API_KEY" ]; then echo "::error::The itch box needs the BUTLER_API_KEY secret."; missing=1; fi
+            if [ -z "$ITCH_TARGET" ]; then echo "::error::The itch box needs the ITCH_TARGET secret (<itch user>/<game>)."; missing=1; fi
+          fi
+          exit "$missing"
+
+      # .NET 10 builds the page; the content builder and the shader compiler run on .NET 8
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      # the WebAssembly build, and the Emscripten that build/soloud-wasm.sh compiles SoLoud with
+      - name: Install the wasm-tools workload
+        run: dotnet workload install wasm-tools
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-web-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.*.props') }}
+          restore-keys: |
+            nuget-web-${{ runner.os }}-
+
+      # SoLoud for the page only changes when its script does (it pins SoLoud's commit). build/web2.sh
+      # builds it when it is not there.
+      - name: Cache SoLoud for the page
+        uses: actions/cache@v4
+        with:
+          path: Fade.MonoGame.Web2/native/soloud.a
+          key: soloud-wasm-${{ runner.os }}-${{ hashFiles('build/soloud-wasm.sh') }}
+
+      # The bundle that build/assets.lock pins. See the same step in steam.yml.
+      - name: Fetch bucket assets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: bash build/fetch-assets.sh
+
+      # The content build compiles the game's shaders for WebGL2 through MGFXC, which shells out
+      # to the Windows fxc.exe. See the same step in ci.yml.
+      - name: Setup Wine for MGFXC (shader compilation)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wine64
+          wget -qO- https://monogame.net/downloads/net8_mgfxc_wine_setup.sh | bash
+          echo "MGFXC_WINE_PATH=$HOME/.winemonogame" >> "$GITHUB_ENV"
+
+      - name: Build the site
+        run: |
+          bash build/web2.sh publish
+          echo "### Web build" >> "$GITHUB_STEP_SUMMARY"
+          echo "$(du -sh publish/web2/wwwroot | cut -f1) in $(find publish/web2/wwwroot -type f | wc -l) files" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the site
+        if: inputs.artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fish-web
+          path: publish/web2/wwwroot/
+          if-no-files-found: error
+          # the shortest GitHub allows: it counts in whole days
+          retention-days: 1
+
+      - name: Push to itch.io
+        if: inputs.itch
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+          ITCH_TARGET: ${{ secrets.ITCH_TARGET }}
+          ITCH_CHANNEL: ${{ secrets.ITCH_CHANNEL || 'html5' }}
+        run: |
+          curl -fsSL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          mkdir -p "$RUNNER_TEMP/butler"
+          unzip -q butler.zip -d "$RUNNER_TEMP/butler"
+          chmod +x "$RUNNER_TEMP/butler/butler"
+          "$RUNNER_TEMP/butler/butler" -V
+          "$RUNNER_TEMP/butler/butler" push publish/web2/wwwroot "$ITCH_TARGET:$ITCH_CHANNEL" \
+            --userversion "${GITHUB_SHA::7}"
+          echo "Pushed to itch.io, version ${GITHUB_SHA::7}." >> "$GITHUB_STEP_SUMMARY"
