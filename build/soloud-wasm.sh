@@ -21,13 +21,29 @@ WORK=obj/soloud-wasm
 
 if [ -f "$OUT" ] && [ "${1:-}" != "--force" ]; then exit 0; fi
 
-# the Emscripten of the wasm-tools workload: the newest one installed for this machine
-PACKS="$(dirname "$(dotnet --list-sdks | tail -1 | sed -E 's/.*\[(.*)\]/\1/')")/packs"
+# the Emscripten of the wasm-tools workload of the SDK that `dotnet` runs here (global.json picks it, when there is
+# one): the one that links the page. several can be installed side by side, one for each SDK, and they do not mix.
+# its version is in that SDK's workload manifest; without the manifest, the newest one installed.
+SDK_VERSION=$(dotnet --version)
+DOTNET_DIR="$(dirname "$(dotnet --list-sdks | grep -F "$SDK_VERSION [" | tail -1 | sed -E 's/.*\[(.*)\]/\1/')")"
+PACKS="$DOTNET_DIR/packs"
 arch=$(uname -m); [ "$arch" = arm64 ] || arch=x64
 case "$(uname -s)" in Darwin) os=osx;; *) os=linux;; esac
-SDK=$(ls -d "$PACKS"/Microsoft.NET.Runtime.Emscripten.*.Sdk.$os-$arch/*/tools 2>/dev/null | sort -V | tail -1)
-if [ -z "$SDK" ]; then echo "No Emscripten found in $PACKS: dotnet workload install wasm-tools" >&2; exit 1; fi
-ver=$(basename "$(dirname "$(dirname "$SDK")")" | sed -E 's/Microsoft\.NET\.Runtime\.Emscripten\.([0-9.]+)\.Sdk.*/\1/')
+BAND=$(echo "$SDK_VERSION" | sed -E 's/^([0-9]+\.[0-9]+\.[0-9])[0-9]{2}.*/\100/')
+ver=""
+for m in "$DOTNET_DIR/sdk-manifests/$BAND" "$HOME/.dotnet/sdk-manifests/$BAND"; do
+    f=$(ls "$m"/microsoft.net.workload.emscripten.current/*/WorkloadManifest.json 2>/dev/null | sort -V | tail -1)
+    [ -n "$f" ] || continue
+    ver=$(grep -oE 'Microsoft\.NET\.Runtime\.Emscripten\.[0-9.]+\.Sdk' "$f" | head -1 | sed -E 's/Microsoft\.NET\.Runtime\.Emscripten\.([0-9.]+)\.Sdk/\1/')
+    [ -n "$ver" ] && break
+done
+if [ -n "$ver" ]; then
+    SDK=$(ls -d "$PACKS"/Microsoft.NET.Runtime.Emscripten.$ver.Sdk.$os-$arch/*/tools 2>/dev/null | tail -1)
+else
+    SDK=$(ls -d "$PACKS"/Microsoft.NET.Runtime.Emscripten.*.Sdk.$os-$arch/*/tools 2>/dev/null | sort -V | tail -1)
+    ver=$(basename "$(dirname "$(dirname "$SDK")")" | sed -E 's/Microsoft\.NET\.Runtime\.Emscripten\.([0-9.]+)\.Sdk.*/\1/')
+fi
+if [ -z "$SDK" ]; then echo "No Emscripten ${ver:-at all} in $PACKS for SDK $SDK_VERSION: dotnet workload install wasm-tools" >&2; exit 1; fi
 pack() { ls -d "$PACKS"/Microsoft.NET.Runtime.Emscripten.$ver.$1.$os-$arch/*/tools | tail -1; }
 export DOTNET_EMSCRIPTEN_LLVM_ROOT="$SDK/bin"
 export DOTNET_EMSCRIPTEN_BINARYEN_ROOT="$SDK"
