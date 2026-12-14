@@ -16,6 +16,12 @@ public class RenderOutput
     public int id;
 
     /// <summary>
+    /// True once this output was drawn with nothing visible on it (cleared, or never drawn to), so that it can be
+    /// passed over while it stays empty. See <see cref="RenderSystem.skipEmptyOutputs"/>.
+    /// </summary>
+    public bool emptyDrawn;
+
+    /// <summary>
     /// When this output is drawn, against the others: lower first, and outputs with the same
     /// order in the order they were made. Set by <c>set render target order</c>; 0 until then.
     /// </summary>
@@ -963,6 +969,28 @@ public static class RenderSystem
     /// </summary>
     public static bool pointerOverDebug;
 
+    /// <summary>
+    /// FADE_SKIP_EMPTY_OUTPUTS: an output with no visible sprite or text, that was already drawn empty, is not bound or
+    /// cleared again. A phone's GPU writes the whole of a target out to memory on every switch, so a dozen idle targets
+    /// (menus, credits, the shop...) cost it a frame's worth of bandwidth for nothing.
+    /// </summary>
+    public static bool skipEmptyOutputs = Environment.GetEnvironmentVariable("FADE_SKIP_EMPTY_OUTPUTS") is { } v && v != "0";
+    public static int outputsSkipped;
+
+    static bool OutputHasVisible(RenderOutput output)
+    {
+        var items = output.orderedItems;
+        for (var j = 0; j < items.Count; j++)
+        {
+            var item = items[j];
+            var hidden = item.type == RenderOutputItem.TYPE_TEXT
+                ? TextSystem.textSprites[item.index].sprite.hidden
+                : SpriteSystem.sprites[item.index].hidden;
+            if (!hidden) return true;
+        }
+        return false;
+    }
+
     public static void RenderAll2(SpriteBatch sb)
     {
         var localOutputs = SortedOutputs();
@@ -980,6 +1008,17 @@ public static class RenderSystem
         for (var i = 0; i < localOutputs.Count; i++)
         {
             var output = localOutputs[i];
+
+            if (skipEmptyOutputs && output.targets != null)
+            {
+                var visible = OutputHasVisible(output);
+                if (!visible && (output.emptyDrawn || !output.clearTarget))
+                {
+                    outputsSkipped++;
+                    continue;
+                }
+                output.emptyDrawn = !visible;
+            }
             
             // initialize the output.
             if (output.targets == null)

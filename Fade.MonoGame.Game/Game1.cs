@@ -247,12 +247,14 @@ public class Game1 : Microsoft.Xna.Framework.Game
             // MonoGame sleeps InactiveSleepTime (20 ms) on every frame while the window is not
             // in front, so a second in the background reads as about 40 frames.
             var background = IsActive ? "" : " | in background";
+            var skipped = RenderSystem.skipEmptyOutputs
+                ? string.Create(inv, $", {RenderSystem.outputsSkipped / (double)n:F1} empty skipped") : "";
             Console.WriteLine(string.Create(inv,
                 $"[perf] {_perfFrames} frames, worst {_perfFrameMax:F1} ms" +
                 $" | updates {_perfUpdatesSum / n:F1} per frame, max {_perfUpdatesMax}, {_perfUpdateMsSum / n:F2} ms" +
                 $" | program avg {_perfVmSum / n:F2} max {_perfVmMax:F1}" +
                 $" | draw avg {_perfDrawSum / n:F2} max {_perfDrawMax:F1}" +
-                $", {_perfDrawCallsSum / n:F0} draw calls (max {_perfDrawCallsMax}), {_perfTexturesSum / n:F0} textures, {_perfTargetsSum / n:F0} targets" +
+                $", {_perfDrawCallsSum / n:F0} draw calls (max {_perfDrawCallsMax}), {_perfTexturesSum / n:F0} textures, {_perfTargetsSum / n:F0} targets{skipped}" +
                 $" | other avg {_perfOtherSum / n:F2}" +
                 $" | audio avg {_perfAudioSum / n:F2} max {_perfAudioMax:F1} | gc {gc0 - _perfGc0}/{gc1 - _perfGc1}/{gc2 - _perfGc2}" +
                 $" | heap {GC.GetTotalMemory(false) >> 20} MB, memory load {memory.MemoryLoadBytes * 100 / Math.Max(memory.TotalAvailableMemoryBytes, 1)}%" +
@@ -267,6 +269,7 @@ public class Game1 : Microsoft.Xna.Framework.Game
             _perfUpdatesSum = _perfUpdatesMax = 0;
             _perfUpdateMsSum = _perfOtherSum = 0;
             _perfDrawCallsSum = _perfDrawCallsMax = _perfTexturesSum = _perfTargetsSum = 0;
+            RenderSystem.outputsSkipped = 0;
 
             // Where the program's time went, every 10 seconds. It used to be every 600 frames,
             // which at the 2 frames a second of a machine that cannot keep up is 5 minutes.

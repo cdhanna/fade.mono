@@ -721,6 +721,38 @@ public partial class FadeMonoGameCommands
         return GameSystem.game.IsActive ? 1 : 0;
     }
 
+    /// <summary>
+    /// <para>Was the last thing the player pointed with a finger, on a touch screen?</para>
+    /// <para>A finger is read as the mouse: a touch moves it and presses its left button. This says which it was.</para>
+    /// </summary>
+    /// <remarks>
+    /// Only a game running in a browser can be touched; everywhere else this is 0.
+    /// </remarks>
+    /// <returns>1 when the last input of the pointer was a touch, otherwise 0.</returns>
+    /// <seealso cref="SetTouchLongPress">set touch long press</seealso>
+    [FadeBasicCommand("touch input")]
+    public static int IsTouchInput()
+    {
+        return TouchSystem.IsTouch() ? 1 : 0;
+    }
+
+    /// <summary>
+    /// <para>Whether a finger held still on the screen presses the right mouse button.</para>
+    /// <para>While it is off, a finger only ever presses the left button.</para>
+    /// </summary>
+    /// <remarks>
+    /// A game can turn it on only where a right press means something, and say so every frame: only a change goes to
+    /// the page. A second finger, tapped while the right button is held, turns the mouse wheel: one notch away from the
+    /// player when it lands left of the first finger, toward the player when right of it. Does nothing off the web.
+    /// </remarks>
+    /// <param name="on">1 to make a long press the right button, 0 for the left.</param>
+    /// <seealso cref="IsTouchInput">touch input</seealso>
+    [FadeBasicCommand("set touch long press")]
+    public static void SetTouchLongPress(int on)
+    {
+        TouchSystem.SetLongPress(on != 0);
+    }
+
     [FadeBasicCommand("left shiftKey")]
     public static int shiftLeftKey()
     {

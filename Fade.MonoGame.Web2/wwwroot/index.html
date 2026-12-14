@@ -222,6 +222,173 @@
 
         reloadButton.addEventListener("click", () => globalThis.location.reload());
 
+        const pageOptions = new URLSearchParams(globalThis.location.search);
+
+        // TOUCH. the game is played with the mouse; a finger becomes the mouse here. SDL's own touch handling (in the
+        // runtime) does not give the game a click where the finger is, so a touch is stopped before it reaches the
+        // canvas and sent on as mouse events instead:
+        //   a TAP (let go before it moves) is a click of the left button where the finger was;
+        //   a DRAG (moved more than TOUCH_MOVE_PX) is the left button held from where it started;
+        //   a LONG PRESS (held still TOUCH_LONG_MS) is the RIGHT button held, only where the game says a right press
+        //     means something (`set touch long press`); elsewhere it is still a tap or a drag;
+        //   a SECOND FINGER tapped while the right button is held is a notch of the wheel: away from the player left of
+        //     the first finger, toward the player right of it (the way the game draws its two curls).
+        // the mouse moves to the finger a frame before its button goes down, so the game sees where it is first, and a
+        // button stays down for at least two frames, because the game looks at the mouse once a frame and a quick tap
+        // would otherwise come and go between two looks. `touch input` says whether the last thing that pointed was a
+        // finger (a real mouse moving says it was not). ?touch=sdl leaves touches to SDL, to compare.
+        const TOUCH_MOVE_PX = 8;
+        const TOUCH_LONG_MS = 400;
+        const touchState = { lastWasTouch: false, longPressRight: false };
+        globalThis.fishTouch = {
+            isTouch: () => touchState.lastWasTouch,
+            setLongPressRight: (on) => { touchState.longPressRight = !!on; }
+        };
+        globalThis.addEventListener("pointermove", (event) => {
+            if (event.isTrusted && event.pointerType === "mouse") touchState.lastWasTouch = false;
+        }, { capture: true });
+        globalThis.addEventListener("pointerdown", (event) => {
+            if (event.isTrusted && event.pointerType === "mouse") touchState.lastWasTouch = false;
+        }, { capture: true });
+
+        if (pageOptions.get("touch") !== "sdl") {
+            let frame = 0;
+            const countFrames = () => { frame++; requestAnimationFrame(countFrames); };
+            requestAnimationFrame(countFrames);
+            const nextFrame = () => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+            const untilFrame = async (n) => { while (frame < n) await nextFrame(); };
+
+            // the events go out in order, each after the last: a press waits for its frame, and a let go for its own
+            let queue = Promise.resolve();
+            const later = (fn) => { queue = queue.then(fn).catch((e) => console.error(e)); };
+
+            let buttonsDown = 0;
+            const mouse = (type, at, button) => {
+                if (type === "mousedown") buttonsDown |= button === 2 ? 2 : 1;
+                if (type === "mouseup") buttonsDown &= button === 2 ? ~2 : ~1;
+                canvas.dispatchEvent(new MouseEvent(type, {
+                    bubbles: true, cancelable: true, view: globalThis,
+                    clientX: at.clientX, clientY: at.clientY, screenX: at.screenX, screenY: at.screenY,
+                    button, buttons: buttonsDown
+                }));
+            };
+            const point = (t) => ({ clientX: t.clientX, clientY: t.clientY, screenX: t.screenX, screenY: t.screenY });
+
+            let finger = null;   // the identifier of the touch that is the mouse, or null
+            let state = null;    // "pending" (not yet a tap, a drag or a long press), "left" or "right"
+            let start = null, last = null;
+            let movedFrame = 0;  // the frame the mouse last moved to the finger
+            let downFrame = 0;   // the frame its button went down
+            let longTimer = 0;
+
+            const moveTo = (at) => { mouse("mousemove", at, 0); movedFrame = frame; };
+            const press = (at, button) => later(async () => {
+                await untilFrame(movedFrame + 1);
+                mouse("mousedown", at, button);
+                downFrame = frame;
+            });
+            const release = (at, button) => later(async () => {
+                await untilFrame(downFrame + 2);
+                mouse("mouseup", at, button);
+            });
+            const onCanvas = (event) => event.target === canvas;
+            const find = (list) => { for (const t of list) if (t.identifier === finger) return t; return null; };
+
+            globalThis.addEventListener("touchstart", (event) => {
+                if (!onCanvas(event)) return;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                touchState.lastWasTouch = true;
+                if (finger !== null) {
+                    // a second finger: a notch of the wheel while the right button is held, and nothing otherwise
+                    if (state !== "right") return;
+                    const second = event.changedTouches[0];
+                    const toward = second.clientX >= last.clientX;
+                    later(async () => {
+                        canvas.dispatchEvent(new WheelEvent("wheel", {
+                            bubbles: true, cancelable: true, view: globalThis,
+                            clientX: last.clientX, clientY: last.clientY,
+                            deltaMode: 0, deltaY: toward ? 100 : -100
+                        }));
+                        await nextFrame();
+                    });
+                    return;
+                }
+                const touch = event.changedTouches[0];
+                finger = touch.identifier;
+                start = last = point(touch);
+                state = "pending";
+                canvas.focus();
+                moveTo(start);
+                clearTimeout(longTimer);
+                longTimer = setTimeout(() => {
+                    if (state !== "pending" || !touchState.longPressRight) return;
+                    state = "right";
+                    press(start, 2);
+                    if (navigator.vibrate) navigator.vibrate(12);
+                }, TOUCH_LONG_MS);
+            }, { capture: true, passive: false });
+
+            globalThis.addEventListener("touchmove", (event) => {
+                if (finger === null) return;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                const touch = find(event.changedTouches);
+                if (!touch) return;
+                last = point(touch);
+                if (state === "pending") {
+                    const dx = last.clientX - start.clientX, dy = last.clientY - start.clientY;
+                    if (dx * dx + dy * dy > TOUCH_MOVE_PX * TOUCH_MOVE_PX) {
+                        clearTimeout(longTimer);
+                        state = "left";
+                        press(start, 0);
+                        const at = last;
+                        later(() => mouse("mousemove", at, 0));
+                    }
+                    return; // a finger that has not gone anywhere yet leaves the mouse where it went down
+                }
+                const at = last;
+                later(() => mouse("mousemove", at, 0));
+            }, { capture: true, passive: false });
+
+            const end = (event) => {
+                if (finger === null) return;
+                event.preventDefault();
+                event.stopImmediatePropagation();
+                const touch = find(event.changedTouches);
+                if (!touch) return; // a second finger let go
+                last = point(touch);
+                clearTimeout(longTimer);
+                if (state === "pending") {
+                    press(start, 0); // a tap
+                    release(start, 0);
+                } else {
+                    release(last, state === "right" ? 2 : 0);
+                }
+                finger = null;
+                state = null;
+            };
+            globalThis.addEventListener("touchend", end, { capture: true, passive: false });
+            globalThis.addEventListener("touchcancel", end, { capture: true, passive: false });
+        }
+
+        // ?perf=1: the frame timing log's line of each second (Game1's FADE_PERF_LOG, which Program.cs turns on) in a
+        // box in the corner, for a phone, which has no console to read it in.
+        if (pageOptions.get("perf")) {
+            const box = document.createElement("pre");
+            box.style.cssText = "position:fixed;left:0;top:0;z-index:2;margin:0;padding:4px;max-width:100vw;white-space:pre-wrap;" +
+                "font:10px/1.2 monospace;color:#fff;background:rgba(0,0,0,.6);pointer-events:none";
+            document.body.appendChild(box);
+            const log = console.log.bind(console);
+            console.log = (...args) => {
+                log(...args);
+                const line = String(args[0]);
+                if (!line.startsWith("[perf] ") || line.startsWith("[perf] slow")) return;
+                const parts = line.slice(7).split(" | ");
+                box.textContent = `dpr ${globalThis.devicePixelRatio} buffer ${canvas.width}x${canvas.height}\n` + parts.join("\n");
+            };
+        }
+
         const loadingBar = loadingScreen.querySelector(".monogame-loading-indicator");
         const loadingDetail = document.getElementById("fish-loading-detail");
         // the bar: a fraction fills it to there; null sets it back to going back and forth.

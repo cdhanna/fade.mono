@@ -29,8 +29,31 @@ Environment.SetEnvironmentVariable("FADE_AUDIO", audio == "" ? "soloud" : audio)
 var audioBuffer = LoadingScreen.Option("audiobuffer");
 Environment.SetEnvironmentVariable("FADE_AUDIO_BUFFER", audioBuffer == "" ? "1024" : audioBuffer);
 
+// FOR MEASURING. ?perf=1 on the address turns on the frame timing log (FADE_PERF_LOG in Game1; a number is its
+// slow-frame threshold in ms), which goes to the console and to the box index.html shows in the corner.
+// ?effectscale=N runs the screen effect on a buffer N times the render size (FADE_SCREEN_EFFECT_SCALE; see RenderSystem).
+var perf = LoadingScreen.Option("perf");
+if (perf != "") Environment.SetEnvironmentVariable("FADE_PERF_LOG", perf);
+// THE BACK BUFFER: 1140 x 640, the size the game draws everything at before the screen effect (see fish.fbasic).
+// ?screen=1920x1080 tries another.
+var screen = LoadingScreen.Option("screen").Split('x');
+Environment.SetEnvironmentVariable("FISH_SCREEN_W", screen.Length == 2 ? screen[0] : "1140");
+Environment.SetEnvironmentVariable("FISH_SCREEN_H", screen.Length == 2 ? screen[1] : "640");
+var effectScale = LoadingScreen.Option("effectscale");
+if (effectScale != "") Environment.SetEnvironmentVariable("FADE_SCREEN_EFFECT_SCALE", effectScale);
+// ?skipempty=1 passes over render targets with nothing showing on them (FADE_SKIP_EMPTY_OUTPUTS; see RenderSystem).
+var skipEmpty = LoadingScreen.Option("skipempty");
+if (skipEmpty != "") Environment.SetEnvironmentVariable("FADE_SKIP_EMPTY_OUTPUTS", skipEmpty);
+// ?renderscale=1 draws the world with one pixel per pixel, not 2 by 2 (FISH_RENDER_SCALE in fish.fbasic): every
+// render target a quarter of the size.
+var renderScale = LoadingScreen.Option("renderscale");
+if (renderScale != "") Environment.SetEnvironmentVariable("FISH_RENDER_SCALE", renderScale);
+
 // `open url` opens the page in a new tab. see UrlSystem.
 UrlSystem.BrowserOpen = BrowserWindow.OpenTab;
+// `touch input` and `set touch long press`: the page's finger, which it sends to the game as the mouse. see TOUCH in index.html.
+TouchSystem.LastInputWasTouch = PageTouch.IsTouch;
+TouchSystem.LongPressIsRight = PageTouch.SetLongPressRight;
 
 // THE PACK. every content file comes in one download, Content/fish.pack (see the project), which the page starts
 // as it opens (index.html). it goes back into the page's file system here, where the game opens them, before
@@ -114,6 +137,16 @@ static partial class LoadingScreen
 
     [JSImport("globalThis.fishLoading.progress")]
     public static partial void Progress(double? fraction);
+}
+
+// the finger. see TOUCH in index.html.
+static partial class PageTouch
+{
+    [JSImport("globalThis.fishTouch.isTouch")]
+    public static partial bool IsTouch();
+
+    [JSImport("globalThis.fishTouch.setLongPressRight")]
+    public static partial void SetLongPressRight(bool on);
 }
 
 // the download index.html started. see THE PACK there.

@@ -135,10 +135,15 @@ endfunction
 function mpBtnPart(mbpI)
     mbpPart = mbpI + 2
     if mbpI = 3 then mbpPart = 7
+    if mbpI = 4 then mbpPart = 5 `undo and redo, for a finger. see THE FINGER.
+    if mbpI = 5 then mbpPart = 6
 endfunction mbpPart
 
 function mpHintBox(mhbPart)
     if MOUSE_ON = 0 then exitfunction 0
+    if mhbPart = 5 or mhbPart = 6
+        if TOUCH_ON = 0 then exitfunction 0
+    endif
     if HINT_VISIBLE = 0 then exitfunction 0
     if HINT_GAME_ON = 0 then exitfunction 0
     if HINT_PART_ALPHA#(mhbPart) <= 10 then exitfunction 0
@@ -233,8 +238,11 @@ function mpButtonsStep()
             showInfoBorder(MP_BTN_BORDER(mbsI), 1)
             ` the words of a hint brighten with it. undo and redo color their own, to say whether there is anything to undo.
             if mbsI < MP_BTN_HINTS
-                mbsTextId = HINT_PART_TEXTS(mpBtnPart(mbsI))
-                color text mbsTextId, rgb(64 + 191 * mbsHot#, 128 + 127 * mbsHot#, 255)
+                mbsPart = mpBtnPart(mbsI)
+                if mbsPart <> 5 and mbsPart <> 6
+                    mbsTextId = HINT_PART_TEXTS(mbsPart)
+                    color text mbsTextId, rgb(64 + 191 * mbsHot#, 128 + 127 * mbsHot#, 255)
+                endif
             endif
         else
             hide sprite MP_BTN_SPRITE(mbsI)
@@ -254,8 +262,17 @@ function mpHintClicks()
         if MOUSE_CLICKED
             mhcOn = mpHintBox(mhcI)
             if mhcOn
+                ` a finger is bigger than the box. see THE FINGER.
+                if TOUCH_ON
+                    MP_BOX_X = MP_BOX_X - TOUCH_PAD_X
+                    MP_BOX_W = MP_BOX_W + TOUCH_PAD_X * 2
+                    MP_BOX_Y = MP_BOX_Y - TOUCH_PAD_Y
+                    MP_BOX_H = MP_BOX_H + TOUCH_PAD_Y
+                endif
                 mhcHit = mouseClick(MP_BOX_X, MP_BOX_Y, MP_BOX_W, MP_BOX_H)
                 if mhcHit
+                    if mhcI = 5 then press action ACT_UNDO
+                    if mhcI = 6 then press action ACT_REDO
                     if mhcI = 2 then press action ACT_INFO
                     if mhcI = 3
                         if LESSON_ON
@@ -1550,6 +1567,23 @@ function mpMenuStep()
         exitfunction
     endif
 
+    ` A FINGER: a long press is the right button only where the right button would hold a fish (see THE FINGER), so that
+    ` a finger held still anywhere else is no pause menu. mouseStep tells the page, next frame.
+    if TOUCH_ON
+        mmsTOk = 1
+        if INFO_MODE or SPACE_SHOWN or DEMO_MODE then mmsTOk = 0
+        if QD_ON or MP_DOWN or MP_RAD_ON or MP_RDOWN then mmsTOk = 0
+        if MOVE_ABILITY_COUNT <= 0 then mmsTOk = 0
+        if mmsTOk
+            mmsTOn = mpCellAt(MOUSE_X, MOUSE_Y)
+            if mmsTOn and MP_AT_CX >= 0 and MP_AT_CX < CELL_COLUMN_COUNT
+                mmsTCell = MP_AT_CX + MP_AT_CY * CELL_COLUMN_COUNT
+                mmsTGap = tutorialIsGap(mmsTCell)
+                if mmsTGap = 0 then TOUCH_LONG_FRAME = mmsFrame
+            endif
+        endif
+    endif
+
     ` the right button: back out of info mode, or out of the room in space; on a fish, the bubbles around it; open, it
     ` puts them away; and anywhere else, the pause menu
     if mmsRight
@@ -2308,6 +2342,7 @@ function mpShapeDraw()
     endif
 
     mpRotateExtras(msdLive)
+    touchCurlStep()
 
     ` the box, lit all the way round (Chris, 2026-12-04)
     if msdLive and MP_SHAPE_ON
@@ -2368,6 +2403,7 @@ function mpRotateExtras(mreLive)
     ` the sign: dim, with no spot behind it, so that it is not a thing to click; gone while the box is drawn
     mreLabel# = 0
     if mreLive and MP_ROT_LABEL and MP_SHAPE_ON = 0 then mreLabel# = MP_ROT_LABEL_ALPHA
+    if TOUCH_ON then mreLabel# = 0 `a finger has no wheel: the curls say it (touchCurlStep)
     if mreLabel# > 0
         ` on a tag, whose edge toward the fish is where it is, so that it runs away from the fish whatever the length of
         ` its words
@@ -3322,4 +3358,96 @@ function mpUpgradeStep()
     show text MP_UP_TEXT
     mupClick = mouseClick(MP_BOX_X, MP_BOX_Y, MP_BOX_W, MP_BOX_H)
     if mupClick then press action ACT_INFO
+endfunction
+
+
+` THE CURLS, once a frame from mpShapeDraw: while a finger holds a fish (TOUCH_ON, the right button down) and a "rotate"
+` is in the hand, a curl on each side of it, turning the way that a second finger tapped on that side turns the box: on
+` the right, clockwise; on the left, the other way. see THE FINGER in fish_headers_mouseplay.
+function touchCurlStep()
+    tcsN = TOUCH_CURL_BARS + 2
+    if TOUCH_CURL_MADE = 0
+        TOUCH_CURL_MADE = 1
+        for tcsI = 0 to tcsN * 2 - 1
+            reserve sprite id(tcsSpr)
+            sprite tcsSpr, 0, 0, TEX_PIXEL
+            set sprite offset tcsSpr, .5, .5
+            order sprite tcsSpr, ORDER_QTALK + 9
+            hide sprite tcsSpr
+            TOUCH_CURL_SPRITES(tcsI) = tcsSpr
+        next
+    endif
+
+    tcsWant# = 0
+    if TOUCH_ON and MP_RDOWN and MENU_MODE = 0 and MP_RAD_LOCK = 0
+        if MP_SHAPE_RSLOT >= 0 then tcsWant# = 1
+    endif
+    TOUCH_CURL_ALPHA# = TOUCH_CURL_ALPHA# + (tcsWant# - TOUCH_CURL_ALPHA#) * .3
+    if tcsWant# = 0 and TOUCH_CURL_ALPHA# < .03 then TOUCH_CURL_ALPHA# = 0
+    if TOUCH_CURL_ALPHA# <= 0
+        for tcsI = 0 to tcsN * 2 - 1
+            hide sprite TOUCH_CURL_SPRITES(tcsI)
+        next
+        exitfunction
+    endif
+
+    tcsOX = MP_RDOWN_CELL mod CELL_COLUMN_COUNT
+    tcsOY = MP_RDOWN_CELL / CELL_COLUMN_COUNT
+    tcsCell# = getCellX(1) - getCellX(0)
+    tcsDim = 0
+    if MP_SHAPE_RSLOT >= 0
+        if MOVE_ABILITY_BINDINGS(MP_SHAPE_RSLOT).movesLeft > 0 then tcsDim = 1
+    endif
+    tcsBreath# = sin(game ms() * .006) * .5 + .5
+    tcsA# = TOUCH_CURL_ALPHA# * (190 + 50 * tcsBreath#)
+    tcsR = 255
+    tcsG = 225
+    tcsB = 150
+    if tcsDim
+        tcsR = 130
+        tcsG = 140
+        tcsB = 165
+    endif
+    tcsRad# = TOUCH_CURL_R#
+    tcsSweep# = 2.1 `each end of the arc from its middle, in radians: most of the way round
+    for tcsSide = 0 to 1
+        ` side 0 on the right, turning clockwise (the angle grows, y being down); side 1 on the left, the other way
+        tcsDir# = 1 - tcsSide * 2
+        tcsCX# = getCellX(tcsOX) + tcsDir# * TOUCH_CURL_OUT# * tcsCell#
+        tcsCY# = getCellY(tcsOY)
+        tcsMid# = 3.1416 * tcsSide `pointing away from the fish
+        tcsBase = tcsSide * tcsN
+        for tcsI = 0 to TOUCH_CURL_BARS - 1
+            tcsA0# = tcsMid# + tcsDir# * (tcsI * 2 * tcsSweep# / TOUCH_CURL_BARS - tcsSweep#)
+            tcsA1# = tcsMid# + tcsDir# * ((tcsI + 1) * 2 * tcsSweep# / TOUCH_CURL_BARS - tcsSweep#)
+            tcsX0# = tcsCX# + cos(tcsA0#) * tcsRad#
+            tcsY0# = tcsCY# + sin(tcsA0#) * tcsRad#
+            tcsX1# = tcsCX# + cos(tcsA1#) * tcsRad#
+            tcsY1# = tcsCY# + sin(tcsA1#) * tcsRad#
+            tcsDX# = tcsX1# - tcsX0#
+            tcsDY# = tcsY1# - tcsY0#
+            tcsLen# = sqrt(tcsDX# * tcsDX# + tcsDY# * tcsDY#)
+            tcsSpr = TOUCH_CURL_SPRITES(tcsBase + tcsI)
+            position sprite tcsSpr, (tcsX0# + tcsX1#) * .5, (tcsY0# + tcsY1#) * .5
+            size sprite tcsSpr, tcsLen# + 1, 2
+            rotate sprite tcsSpr, atan2(tcsDY#, tcsDX#)
+            color sprite tcsSpr, rgb(tcsR, tcsG, tcsB, tcsA#)
+            show sprite tcsSpr
+        next
+        ` the head, at the end that it turns toward: two strokes back from its point, along the way that it goes
+        tcsEnd# = tcsMid# + tcsDir# * tcsSweep#
+        tcsTipX# = tcsCX# + cos(tcsEnd#) * tcsRad#
+        tcsTipY# = tcsCY# + sin(tcsEnd#) * tcsRad#
+        tcsGo# = tcsEnd# + tcsDir# * 1.5708 `the way that the curl goes, at its end
+        tcsArm# = 5.0
+        for tcsK = 0 to 1
+            tcsArmAng# = tcsGo# + 3.1416 + (tcsK * 2 - 1) * .75
+            tcsSpr = TOUCH_CURL_SPRITES(tcsBase + TOUCH_CURL_BARS + tcsK)
+            position sprite tcsSpr, tcsTipX# + cos(tcsArmAng#) * tcsArm# * .5, tcsTipY# + sin(tcsArmAng#) * tcsArm# * .5
+            size sprite tcsSpr, tcsArm# + 1, 2
+            rotate sprite tcsSpr, tcsArmAng#
+            color sprite tcsSpr, rgb(tcsR, tcsG, tcsB, tcsA#)
+            show sprite tcsSpr
+        next
+    next
 endfunction
